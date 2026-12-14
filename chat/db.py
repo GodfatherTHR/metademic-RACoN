@@ -1,0 +1,294 @@
+"""PostgreSQL storage for the RACoN web chat.
+
+These tables are deliberately separate from the coordinator's own schema: the web chat is
+a public-facing surface with its own users, sessions, conversations and messages, and it
+must never be able to alter the orchestration tables it shares a database with.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import subprocess
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterator, Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    func,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from config import settings
+
+logger = logging.getLogger("racon.chat.db")
+
+_LOCK = threading.RLock()
+_engine: Optional[Engine] = None
+_factory: Optional[sessionmaker] = None
+_engine_url: Optional[str] = None
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class WebChatUser(Base):
+    """A person who signed up for the public web chat."""
+
+    __tablename__ = "web_chat_users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WebChatSession(Base):
+    """A browser session. Anonymous sessions carry the free-prompt allowance."""
+
+    __tablename__ = "web_chat_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    prompts_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class WebChatConversation(Base):
+    """One chat thread belonging to a user, or to a guest session before login."""
+
+    __tablename__ = "web_chat_conversations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("web_chat_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="New chat")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class WebChatMessage(Base):
+    """One message in a conversation, with the surface that produced it."""
+
+    __tablename__ = "web_chat_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("web_chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="user")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+def _postgres_credentials() -> dict[str, str]:
+    return {
+        "user": os.environ.get("POSTGRES_USER", "racon").strip() or "racon",
+        "password": os.environ.get("POSTGRES_PASSWORD", ""),
+        "database": os.environ.get("POSTGRES_DB", "racon").strip() or "racon",
+        "port": os.environ.get("POSTGRES_PORT", "5432").strip() or "5432",
+    }
+
+
+def _container_ip(container: str) -> Optional[str]:
+    """Ask Docker for the database container's address on its compose network.
+
+    The coordinator's PostgreSQL publishes no host port, so the chat reaches it over the
+    bridge. The address is resolved on demand instead of hard-coded because a recreate
+    can move it.
+    """
+    if not shutil.which("docker"):
+        return None
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "inspect",
+                "-f",
+                "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                container,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Could not inspect %s: %s", container, exc)
+        return None
+    if result.returncode != 0:
+        logger.warning("docker inspect %s failed: %s", container, result.stderr.strip())
+        return None
+    addresses = [item.strip() for item in result.stdout.split() if item.strip()]
+    return addresses[0] if addresses else None
+
+
+def build_database_url() -> str:
+    if settings.database_url:
+        return settings.database_url
+    creds = _postgres_credentials()
+    host = _container_ip(settings.postgres_container) or settings.postgres_container
+    return (
+        f"postgresql+psycopg2://{creds['user']}:{creds['password']}"
+        f"@{host}:{creds['port']}/{creds['database']}"
+    )
+
+
+def _new_engine(url: str) -> Engine:
+    return create_engine(
+        url,
+        future=True,
+        pool_pre_ping=True,
+        pool_recycle=1800,
+        pool_size=5,
+        max_overflow=10,
+    )
+
+
+def init_db() -> Engine:
+    global _engine, _factory, _engine_url
+    with _LOCK:
+        url = build_database_url()
+        _engine = _new_engine(url)
+        _factory = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+        _engine_url = url
+        Base.metadata.create_all(bind=_engine)
+        safe = url.split("@")[-1]
+        logger.info("Web chat database ready at %s", safe)
+        return _engine
+
+
+def _rebuild_engine() -> None:
+    """Re-resolve the database address after a connection failure."""
+    global _engine, _factory, _engine_url
+    with _LOCK:
+        url = build_database_url()
+        if url == _engine_url and _engine is not None:
+            return
+        old = _engine
+        _engine = _new_engine(url)
+        _factory = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+        _engine_url = url
+        if old is not None:
+            old.dispose()
+        logger.warning("Web chat database address re-resolved to %s", url.split("@")[-1])
+
+
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    """Yield a committed session, reconnecting first if the container address moved."""
+    global _factory
+    if _factory is None:
+        init_db()
+    assert _factory is not None
+    session: Session = _factory()
+    try:
+        # Take the connection before the caller runs anything, so a database container
+        # that was recreated at a new address is detected here and not mid-request.
+        session.connection()
+    except OperationalError as exc:
+        logger.warning("Database connection failed (%s); re-resolving the host", exc)
+        session.close()
+        _rebuild_engine()
+        assert _factory is not None
+        session = _factory()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def new_expiry() -> datetime:
+    return utcnow() + timedelta(days=settings.session_ttl_days)
+
+
+def message_to_dict(message: WebChatMessage) -> dict[str, Any]:
+    return {
+        "id": message.id,
+        "conversation_id": message.conversation_id,
+        "role": message.role,
+        "content": message.content,
+        "source": message.source,
+        "model": message.model,
+        "node_id": message.node_id,
+        "duration_ms": message.duration_ms,
+        "created_at": message.created_at.isoformat() if message.created_at else None,
+    }
+
+
+def conversation_to_dict(conversation: WebChatConversation) -> dict[str, Any]:
+    return {
+        "id": conversation.id,
+        "title": conversation.title,
+        "created_at": conversation.created_at.isoformat() if conversation.created_at else None,
+        "updated_at": conversation.updated_at.isoformat() if conversation.updated_at else None,
+    }
+
+
+__all__ = [
+    "Base",
+    "WebChatConversation",
+    "WebChatMessage",
+    "WebChatSession",
+    "WebChatUser",
+    "conversation_to_dict",
+    "init_db",
+    "message_to_dict",
+    "new_expiry",
+    "session_scope",
+    "utcnow",
+]

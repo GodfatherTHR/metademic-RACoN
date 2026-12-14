@@ -1,0 +1,18 @@
+{
+  "name": "RACoN Chat",
+  "short_name": "RACoN",
+  "description": "Chat with the RACoN network — your PCs, one private AI network.",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#12100c",
+  "theme_color": "#12100c",
+  "icons": [
+    {
+      "src": "/assets/racon-avatar-256.webp",
+      "sizes": "256x256",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}

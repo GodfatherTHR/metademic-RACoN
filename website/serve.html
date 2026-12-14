@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12100c">
+  <meta name="description" content="Serve RACoN chat answers right from this phone browser. One tap — your phone becomes a node.">
+  <title>Serve from this phone — RACoN</title>
+  <link rel="icon" href="/assets/racon-avatar-256.webp" sizes="256x256" type="image/webp">
+  <link rel="manifest" href="/join.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/racon-avatar-256.webp">
+  <link rel="stylesheet" href="/join.css?v=2">
+  <!-- transformers.web.min.js is an ES module; engine.js imports it on demand
+       (loading it as a classic script throws "Cannot use import.meta").
+       Import map resolves its bare specifiers to the vendored builds. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "onnxruntime-common": "/serve/vendor/ort-common/index.js",
+      "onnxruntime-web/webgpu": "/serve/vendor/ort-webgpu.mjs"
+    }
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#serve-btn">Skip to start serving</a>
+
+  <header class="bar">
+    <a class="brand" href="/" aria-label="RACoN home">
+      <img src="/assets/racon-avatar-256.webp" alt="" width="34" height="34">
+      <span>RACoN <em>serve</em></span>
+    </a>
+    <nav class="bar-links" aria-label="Quick links">
+      <a href="/join">Join guide</a>
+      <a href="/chat">Chat</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <p class="kicker">Direct from your browser — no app, no LAN</p>
+      <h1>Serve answers<br>from this tab.</h1>
+      <p class="lede">Tap below and this phone becomes a RACoN node: it downloads a
+        SmolLM2-360M model (~370 MB once on Wi-Fi, then cached), enrolls with the coordinator over the
+        public tunnel, and answers real chats. <strong>Keep this tab open while serving.</strong></p>
+    </section>
+
+    <section class="card" aria-labelledby="model-title">
+      <h2 id="model-title"><span class="step">⬇</span> Choose a model</h2>
+      <p class="muted" style="margin-top:0">Downloaded once from Hugging Face, then cached on this device.
+        Pick a preset, paste any <code>onnx-community</code> repo id, or import model files you already have.</p>
+
+      <div class="model-presets" id="model-presets" role="radiogroup" aria-label="Model presets"></div>
+
+      <label class="field" style="margin-top:14px">
+        <span>Custom Hugging Face model (org/repo)</span>
+        <span class="copyrow">
+          <input id="custom-model" type="text" placeholder="onnx-community/Qwen2.5-0.5B-Instruct-ONNX" autocomplete="off" spellcheck="false">
+        </span>
+      </label>
+
+      <div class="import-zone" id="import-zone">
+        <p><strong>Import your own model files</strong></p>
+        <p class="hint">Select the model folder (config.json, tokenizer files, onnx/*.onnx) — stored on-device, works offline after.</p>
+        <label class="cta ghost small" for="import-files" style="cursor:pointer">Choose model files…</label>
+        <input id="import-files" type="file" webkitdirectory multiple hidden>
+        <p class="hint" id="import-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="serve-title">
+      <h2 id="serve-title"><span class="step">▶</span> Start serving</h2>
+
+      <div class="serve-stage">
+        <div class="serve-dot" id="serve-dot" aria-hidden="true"></div>
+        <div class="serve-state">
+          <p class="serve-head" id="serve-head">Stopped</p>
+          <p class="serve-sub" id="serve-sub">The model downloads on first start (Wi-Fi recommended), then this tab answers chats.</p>
+        </div>
+      </div>
+
+      <div class="progress" id="progress" hidden>
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+      <p class="progress-label" id="progress-label" role="status" aria-live="polite"></p>
+
+      <button class="cta primary wide" id="serve-btn" type="button">Start serving from this phone</button>
+      <button class="cta ghost wide" id="stop-btn" type="button" hidden>Stop serving</button>
+      <button class="cta ghost wide" id="install-btn" type="button" hidden style="margin-top:10px">Install RACoN Serve as an app</button>
+
+      <ul class="chips" style="margin-top:16px" aria-label="Serve details">
+        <li>Model <b>SmolLM2-360M Q4</b></li>
+        <li>First download <b>~370 MB</b> (Wi-Fi)</li>
+        <li>Tab must stay <b>open</b></li>
+        <li>Works over <b>any internet</b></li>
+      </ul>
+
+      <div class="log" id="serve-log" aria-live="polite"></div>
+
+      <p class="hint" style="margin-top:14px">Make it an app: Chrome/Android → <strong>⋮ → Install app</strong>;
+        Safari/iPhone → <strong>Share → Add to Home Screen</strong>. Then serving is one tap from your home screen.</p>
+    </section>
+
+    <section class="card" aria-labelledby="how-title">
+      <h2 id="how-title"><span class="step">?</span> How it works</h2>
+      <ol class="steps">
+        <li><strong>Enroll.</strong> This tab creates an Ed25519 identity (saved on-device) and signs an enrollment with the public join code. The coordinator auto-approves it.</li>
+        <li><strong>Heartbeat.</strong> Every 5 seconds it reports liveness + the model it can serve. When the tab closes, the node goes offline within 30 seconds.</li>
+        <li><strong>Pull &amp; answer.</strong> It polls for chat tasks, generates tokens on-device (WASM/WebGPU), streams deltas back, and signs the result.</li>
+        <li><strong>Queue, never fail.</strong> Busy phones queue prompts FIFO; the web chat routes to a free node first, then queues, then the server model.</li>
+      </ol>
+      <p class="hint">Battery &amp; heat: generation uses CPU/GPU. Plug in for long sessions; stop anytime with the button above — nothing is installed.</p>
+    </section>
+
+    <footer class="foot">
+      <p>Your PCs. One private AI network. · <a href="/">racon.metademic.org</a> · <a href="/join">Join guide</a> · <a href="/chat">Chat</a></p>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <style>
+    .serve-stage{display:flex;gap:14px;align-items:flex-start;margin-bottom:18px}
+    .serve-dot{flex:0 0 auto;width:16px;height:16px;border-radius:50%;background:var(--faint);margin-top:6px}
+    .serve-dot.is-on{background:var(--ok);box-shadow:0 0 0 5px rgb(126 226 160/.18)}
+    .serve-dot.is-busy{background:var(--signal);box-shadow:0 0 0 5px rgb(255 179 64/.18)}
+    .serve-head{margin:0;font-family:var(--font-display);font-weight:600;font-size:1.15rem}
+    .serve-sub{margin:4px 0 0;color:var(--muted);font-size:.95rem}
+    .progress{height:10px;border-radius:999px;background:var(--ink);border:1px solid var(--line);overflow:hidden;margin-bottom:8px}
+    .progress-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--signal),var(--signal-2));transition:width .25s}
+    .progress-label{margin:0 0 14px;color:var(--muted);font-size:.88rem;min-height:1.3em}
+    .log{margin-top:16px;max-height:180px;overflow-y:auto;padding:12px 14px;border-radius:var(--radius-s);background:var(--ink);border:1px solid var(--line);font-family:var(--font-mono);font-size:.8rem;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+    .log:empty{display:none}
+    .model-presets{display:flex;flex-direction:column;gap:10px}
+    .preset{display:flex;align-items:center;gap:12px;padding:14px;border-radius:var(--radius-s);border:1px solid var(--line);background:var(--ink);cursor:pointer;text-align:left;width:100%;color:var(--paper)}
+    .preset.is-on{border-color:var(--signal);background:rgb(255 179 64/.08)}
+    .preset .p-name{font-weight:600}
+    .preset .p-meta{color:var(--faint);font-size:.85rem;display:block}
+    .preset .p-radio{flex:0 0 auto;width:20px;height:20px;border-radius:50%;border:2px solid var(--line-2);display:grid;place-items:center}
+    .preset.is-on .p-radio{border-color:var(--signal)}
+    .preset.is-on .p-radio::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--signal)}
+    .copyrow input{flex:1 1 auto;min-width:0;padding:10px 14px;border-radius:var(--radius-s);background:var(--ink);border:1px solid var(--line);color:var(--paper);font-family:var(--font-mono);font-size:.86rem}
+    .import-zone{margin-top:18px;padding:16px;border:1px dashed var(--line-2);border-radius:var(--radius-s);background:var(--ink)}
+    .import-zone.is-over{border-color:var(--signal);background:rgb(255 179 64/.08)}
+    .import-zone p{margin:0 0 8px}
+  </style>
+
+  <script src="/serve/worker.js?v=5" defer></script>
+  <script src="/serve/engine.js?v=8" defer></script>
+  <script src="/serve/serve.js?v=4" defer></script>
+</body>
+</html>

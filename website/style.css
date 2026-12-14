@@ -328,9 +328,34 @@ a:active {
 
 .hero {
   padding-block: 0;
+  position: relative;
+  isolation: isolate;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background:
+    linear-gradient(to bottom,
+      oklch(35% 0.105 256 / 0.88),
+      oklch(35% 0.105 256 / 0.80) 45%,
+      oklch(35% 0.105 256 / 0.86)),
+    url("/assets/mesh-bg-1600.webp") center / cover no-repeat;
+}
+
+.hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(var(--color-grid) 1px, transparent 1px) 0 0 / 100% 32px;
+  pointer-events: none;
 }
 
 .hero-inner {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -348,6 +373,7 @@ a:active {
   background: var(--color-paper-3);
   color: var(--color-ink);
   height: clamp(280px, 42dvh, 520px);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.35);
 }
 
 .hero-plate::after {

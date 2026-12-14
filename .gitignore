@@ -87,6 +87,8 @@ mesh-llm/
 # Never commit live credentials, tunnel material, or production data.
 .env.*
 !.env.example
+chat/chat.env
+website/serve/vendor/
 *credentials*.json
 cloudflared/*.json
 cloudflared/cert.pem

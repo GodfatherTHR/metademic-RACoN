@@ -1,0 +1,28 @@
+[Unit]
+Description=RACoN public web chat
+Documentation=file:///opt/racon/chat/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=jaz
+Group=jaz
+WorkingDirectory=/opt/racon/chat
+EnvironmentFile=/opt/racon/chat/chat.env
+ExecStart=/opt/racon/chat/.venv/bin/python -m uvicorn app:app \
+    --host ${RACON_CHAT_HOST} \
+    --port ${RACON_CHAT_PORT} \
+    --proxy-headers \
+    --forwarded-allow-ips "*"
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

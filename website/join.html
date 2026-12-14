@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12100c">
+  <meta name="description" content="Turn your phone into a RACoN worker node. Small model, one link, your phone helps answer chats.">
+  <title>Join RACoN from your phone</title>
+  <link rel="icon" href="/assets/racon-avatar-256.webp" sizes="256x256" type="image/webp">
+  <link rel="manifest" href="/join.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/racon-avatar-256.webp">
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/join.css?v=1">
+</head>
+<body>
+  <a class="skip" href="#join-form">Skip to connect steps</a>
+
+  <header class="bar">
+    <a class="brand" href="/" aria-label="RACoN home">
+      <img src="/assets/racon-avatar-256.webp" alt="" width="34" height="34">
+      <span>RACoN <em>mobile</em></span>
+    </a>
+    <nav class="bar-links" aria-label="Quick links">
+      <a href="/">Home</a>
+      <a href="/chat">Chat</a>
+      <a href="/api.html">API</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <p class="kicker">Your phone can answer chats</p>
+      <h1>Put your phone<br>on the network.</h1>
+      <p class="lede">No app to install, no LAN needed: open
+        <strong><a href="/serve">RACoN Serve</a></strong> in this phone's browser, tap
+        <strong>Start serving</strong>, and it becomes a node. Or add it to your home
+        screen as an app below. <strong>Fast, small, and private</strong> — answers
+        never leave your phone.</p>
+      <div class="hero-cta">
+        <a class="cta primary" href="/serve">Serve from this browser</a>
+        <a class="cta ghost" href="#app">Install as an app</a>
+        <a class="cta ghost" href="#connect">PC / desktop guide</a>
+      </div>
+      <ul class="chips" aria-label="At a glance">
+        <li><b>Any browser</b> — no install</li>
+        <li><b>SmolLM2-360M</b> on-device</li>
+        <li><b>Any internet</b> connection</li>
+        <li><b>Stop anytime</b></li>
+      </ul>
+    </section>
+
+    <section class="card" id="connect" aria-labelledby="connect-title">
+      <h2 id="connect-title"><span class="step">1</span> Pick your phone</h2>
+
+      <div class="tabs" role="tablist" aria-label="Phone type">
+        <button class="tab is-on" id="tab-android" type="button" role="tab" aria-selected="true">Android</button>
+        <button class="tab" id="tab-iphone" type="button" role="tab" aria-selected="false">iPhone</button>
+        <button class="tab" id="tab-pc" type="button" role="tab" aria-selected="false">PC / Mac</button>
+        <button class="tab" id="tab-termux" type="button" role="tab" aria-selected="false">Termux</button>
+      </div>
+
+      <div class="panel" id="panel-android" role="tabpanel">
+        <ol class="steps">
+          <li>
+            <strong>Open RACoN Serve</strong> in Chrome:
+            <div class="copyrow">
+              <code id="cmd-android-serve">https://racon.metademic.org/serve</code>
+              <button class="copy" type="button" data-copy="cmd-android-serve">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Tap “Start serving from this phone”.</strong> First time downloads the
+            SmolLM2-360M model (~370 MB once on Wi-Fi, then cached), then enrolls this tab as a node.
+          </li>
+          <li>
+            <strong>Install it as an app</strong> so serving is one tap from your home screen:
+            Chrome menu <strong>⋮ → Install app</strong> (see step ★ below).
+          </li>
+          <li>
+            <strong>Keep the tab open while serving.</strong> Plug in for long sessions —
+            generation uses CPU and warms the phone. Stop anytime with the button on the page.
+          </li>
+        </ol>
+        <p class="hint">Works over any internet connection — no same-Wi-Fi requirement. Answers are generated on your phone; only the coordinator's routing metadata leaves the device.</p>
+      </div>
+
+      <div class="panel" id="panel-iphone" role="tabpanel" hidden>
+        <ol class="steps">
+          <li>
+            <strong>Open RACoN Serve in Safari:</strong>
+            <div class="copyrow">
+              <code id="cmd-ios-serve">https://racon.metademic.org/serve</code>
+              <button class="copy" type="button" data-copy="cmd-ios-serve">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Tap “Start serving from this phone”.</strong> First time downloads the
+            SmolLM2-360M model (~370 MB once on Wi-Fi, then cached). Works on iPhone 11 and up.
+          </li>
+          <li>
+            <strong>Add to Home Screen</strong> so serving is one tap: Safari
+            <strong>Share → Add to Home Screen</strong> (step ★ below).
+          </li>
+          <li>
+            <strong>Keep the tab open while serving</strong> — iOS pauses background tabs,
+            so serve with the app in front of you, plugged in. Stop anytime on the page.
+          </li>
+        </ol>
+        <p class="hint">No App Store app needed, and no same-Wi-Fi requirement — the tab talks to the coordinator over the public tunnel.</p>
+      </div>
+
+      <div class="panel" id="panel-pc" role="tabpanel" hidden>
+        <ol class="steps">
+          <li>
+            <strong>Pull the small model</strong> (great for laptops too):
+            <div class="copyrow">
+              <code id="cmd-pc-pull">ollama pull smollm2:135m</code>
+              <button class="copy" type="button" data-copy="cmd-pc-pull">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Run the worker</strong> — it advertises Ollama models
+            automatically and falls back to builtin llama.cpp GGUFs when Ollama is off:
+            <div class="copyrow">
+              <code id="cmd-pc-worker">npx -y @metademic/racon worker --service</code>
+              <button class="copy" type="button" data-copy="cmd-pc-worker">Copy</button>
+            </div>
+            <span class="hint">Windows installer and Linux .deb are below as well.</span>
+          </li>
+        </ol>
+      </div>
+
+      <div class="panel" id="panel-termux" role="tabpanel" hidden>
+        <ol class="steps">
+          <li>
+            <strong>Install prerequisites in Termux</strong> (F-Droid build):
+            <div class="copyrow">
+              <code id="cmd-termux-pkg">pkg update -y; pkg install -y nodejs llama-cpp termux-api</code>
+              <button class="copy" type="button" data-copy="cmd-termux-pkg">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Download a phone GGUF from this site</strong> into the worker's model dir:
+            <div class="copyrow">
+              <code id="cmd-termux-gguf">mkdir -p ~/.local/share/RACoN/models; cd ~/.local/share/RACoN/models; curl -LO https://racon.metademic.org/downloads/SmolLM2-360M-Instruct-Q4_K_M.gguf</code>
+              <button class="copy" type="button" data-copy="cmd-termux-gguf">Copy</button>
+            </div>
+            <span class="hint">~259 MB. For better answers use <code>Qwen3.5-0.8B-Q3_K_M.gguf</code> (~449 MB) instead — checksums are in the downloads manifest.</span>
+          </li>
+          <li>
+            <strong>Run the worker as a service</strong> (wake-lock keeps it alive; no systemd needed):
+            <div class="copyrow">
+              <code id="cmd-termux-worker">npx -y @metademic/racon service install</code>
+              <button class="copy" type="button" data-copy="cmd-termux-worker">Copy</button>
+            </div>
+            <span class="hint">Your phone enrolls automatically (public join code) and answers chats from the network. Manage it with <code>racon-cli service status|stop|start</code>.</span>
+          </li>
+        </ol>
+      </div>
+
+      <form class="join-form" id="join-form">
+        <h3>2 · Check your node</h3>
+        <label class="field">
+          <span>Your node name (optional)</span>
+          <input id="node-name" type="text" maxlength="40" placeholder="e.g. Kitchen phone" autocomplete="off">
+        </label>
+        <button class="cta primary wide" type="submit">Check if this node is live</button>
+        <p class="result" id="join-result" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="card" id="app" aria-labelledby="app-title">
+      <h2 id="app-title"><span class="step">★</span> Make it an app on your phone</h2>
+      <p class="muted">Pin <strong>RACoN Serve</strong> (to answer chats) and <strong>RACoN Chat</strong>
+        (to ask them) to your home screen. They behave like native apps — own icon, full-screen,
+        one tap to open. Pick your browser:</p>
+
+      <div class="shortcuts">
+        <article class="sc">
+          <h3>Chrome · Android</h3>
+          <ol>
+            <li>Open <a href="/serve">racon.metademic.org/serve</a> in Chrome.</li>
+            <li>Tap <strong>⋮</strong> (top right) → <strong>Install app</strong>.</li>
+            <li>Tap <strong>Install</strong>. Repeat for <a href="/chat">/chat</a> if you want both.</li>
+          </ol>
+          <button class="cta ghost small install-btn" type="button" hidden>Install RACoN</button>
+        </article>
+
+        <article class="sc">
+          <h3>Safari · iPhone</h3>
+          <ol>
+            <li>Open <a href="/serve">racon.metademic.org/serve</a> in Safari.</li>
+            <li>Tap <strong>Share</strong> <span aria-hidden="true">⎋↑</span> at the bottom.</li>
+            <li>Choose <strong>Add to Home Screen</strong> → <strong>Add</strong>. Repeat for <a href="/chat">/chat</a>.</li>
+          </ol>
+        </article>
+
+        <article class="sc">
+          <h3>Desktop (any browser)</h3>
+          <ol>
+            <li>Open <a href="/serve">racon.metademic.org/serve</a> or <a href="/chat">/chat</a>.</li>
+            <li>Click the <strong>install icon</strong> in the address bar (or ⋮ → <strong>Install RACoN</strong>).</li>
+            <li>It opens in its own window, pinned like an app on taskbar/dock.</li>
+          </ol>
+        </article>
+      </div>
+      <p class="hint">Serve tip: after installing, open <strong>RACoN Serve</strong> from your home screen and tap <strong>Start serving</strong> — the model is already cached, so you're a node in seconds. Add <a href="/admin">Admin</a> too if you run the coordinator.</p>
+    </section>
+
+    <section class="card" id="download" aria-labelledby="download-title">
+      <h2 id="download-title"><span class="step">↓</span> Downloads</h2>
+      <ul class="downloads">
+        <li><a href="/downloads/SmolLM2-360M-Instruct-Q4_K_M.gguf" download>SmolLM2-360M GGUF (Q4_K_M)</a><span>phones · 259 MB</span></li>
+        <li><a href="/downloads/Qwen3.5-0.8B-Q3_K_M.gguf" download>Qwen3.5-0.8B GGUF (Q3_K_M)</a><span>better quality · 449 MB</span></li>
+        <li><a href="/downloads/RACoN-linux-x86_64-v1.5.3.tar.gz" download>Linux worker — tarball (v1.5.3)</a><span>PC / server</span></li>
+        <li><a href="/downloads/racon_1.5.3_amd64.deb" download>Linux worker — .deb (v1.5.3)</a><span>Debian / Ubuntu</span></li>
+        <li><a href="/downloads/RACoN_Setup_v1.5.1.exe" download>Windows installer (v1.5.1)</a><span>100 MB</span></li>
+        <li><code>npx -y @metademic/racon worker --service</code><span>Any OS with Node</span></li>
+      </ul>
+      <p class="hint">Browser node: <a href="/serve">Serve from this browser</a> — SmolLM2-360M runs fully on-device (~370 MB once, cached after).</p>
+    </section>
+
+    <footer class="foot">
+      <p>Your PCs. One private AI network. · <a href="/">racon.metademic.org</a> · <a href="/chat">Chat</a> · <a href="/api.html">API</a></p>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/join.js?v=2" defer></script>
+</body>
+</html>

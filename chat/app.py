@@ -1,0 +1,705 @@
+"""RACoN public web chat.
+
+A visitor can send three prompts without an account. After that the chat asks them to
+sign in. Answers come from an active, free RACoN node when one exists, and from the
+server's own Ollama model when none does.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+import uuid
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncIterator, Optional
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+import engine
+from config import settings
+from db import (
+    WebChatConversation,
+    WebChatMessage,
+    WebChatSession,
+    WebChatUser,
+    conversation_to_dict,
+    init_db,
+    message_to_dict,
+    new_expiry,
+    session_scope,
+    utcnow,
+)
+from security import (
+    hash_password,
+    hash_token,
+    new_session_token,
+    normalise_email,
+    validate_email,
+    validate_password,
+    verify_password,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("racon.chat")
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+SEND_LIMIT_PER_MINUTE = 20
+AUTH_LIMIT_PER_MINUTE = 10
+_BUCKET_CAP = 5000
+
+_send_hits: dict[str, deque] = defaultdict(deque)
+_auth_hits: dict[str, deque] = defaultdict(deque)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    init_db()
+    logger.info(
+        "RACoN web chat listening on %s:%s (server model %s)",
+        settings.host,
+        settings.port,
+        settings.server_model,
+    )
+    yield
+
+
+app = FastAPI(
+    title="RACoN Web Chat",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=lifespan,
+)
+app.mount("/chat/assets", StaticFiles(directory=str(STATIC_DIR)), name="chat_assets")
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    return (request.client.host if request.client else "")[:64]
+
+
+def _rate_limited(bucket: dict[str, deque], key: str, limit: int) -> bool:
+    now = time.monotonic()
+    if len(bucket) > _BUCKET_CAP:
+        bucket.clear()
+    hits = bucket[key]
+    while hits and now - hits[0] > 60.0:
+        hits.popleft()
+    if len(hits) >= limit:
+        return True
+    hits.append(now)
+    return False
+
+
+def _cookie_secure_override() -> Optional[bool]:
+    raw = os.environ.get("RACON_CHAT_COOKIE_SECURE", "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def _cookie_is_secure(request: Request) -> bool:
+    override = _cookie_secure_override()
+    if override is not None:
+        return override
+    if request.url.scheme == "https":
+        return True
+    return request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+def _set_cookie(response: Any, request: Request, token: str) -> None:
+    response.set_cookie(
+        settings.cookie_name,
+        token,
+        max_age=settings.session_ttl_days * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_is_secure(request),
+        path="/chat",
+    )
+
+
+def _clear_cookie(response: Any) -> None:
+    response.delete_cookie(settings.cookie_name, path="/chat")
+
+
+def _load_session(request: Request) -> Optional[WebChatSession]:
+    token = request.cookies.get(settings.cookie_name)
+    if not token:
+        return None
+    digest = hash_token(token)
+    with session_scope() as db:
+        row = db.execute(
+            select(WebChatSession).where(WebChatSession.token_hash == digest)
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        if row.expires_at and row.expires_at < utcnow():
+            db.delete(row)
+            return None
+        row.last_seen_at = utcnow()
+        return row
+
+
+def _create_session(request: Request, user_id: Optional[str], is_guest: bool) -> tuple[WebChatSession, str]:
+    token, digest = new_session_token()
+    row = WebChatSession(
+        id=str(uuid.uuid4()),
+        token_hash=digest,
+        user_id=user_id,
+        is_guest=is_guest,
+        prompts_used=0,
+        expires_at=new_expiry(),
+        user_agent=request.headers.get("user-agent", "")[:255],
+        ip_address=_client_ip(request),
+    )
+    with session_scope() as db:
+        db.add(row)
+    return row, token
+
+
+def _load_user(user_id: Optional[str]) -> Optional[WebChatUser]:
+    if not user_id:
+        return None
+    with session_scope() as db:
+        return db.get(WebChatUser, user_id)
+
+
+def _allowance(row: Optional[WebChatSession]) -> dict[str, Any]:
+    if row is None:
+        # A visitor with no session yet has the full allowance; the session is created
+        # when they send their first prompt.
+        return {"limit": settings.free_prompts, "used": 0, "remaining": settings.free_prompts}
+    if not row.is_guest:
+        return {"limit": settings.free_prompts, "used": 0, "remaining": None}
+    used = int(row.prompts_used or 0)
+    return {
+        "limit": settings.free_prompts,
+        "used": used,
+        "remaining": max(0, settings.free_prompts - used),
+    }
+
+
+def _owns(conversation: WebChatConversation, row: Optional[WebChatSession]) -> bool:
+    if row is None:
+        return False
+    if row.user_id:
+        return conversation.user_id == row.user_id
+    return conversation.user_id is None and conversation.session_id == row.id
+
+
+def _claim_guest_conversations(
+    row: WebChatSession, user_id: str, new_session_id: str
+) -> int:
+    """Carry a visitor's pre-login chats into their account.
+
+    The threads are re-homed onto the new session as well as the user: the old session is
+    deleted straight after, and its foreign key cascades to anything still attached.
+    """
+    with session_scope() as db:
+        rows = db.execute(
+            select(WebChatConversation).where(
+                WebChatConversation.session_id == row.id,
+                WebChatConversation.user_id.is_(None),
+            )
+        ).scalars().all()
+        for conversation in rows:
+            conversation.user_id = user_id
+            conversation.session_id = new_session_id
+        return len(rows)
+
+
+def _discard_session(row: Optional[WebChatSession]) -> None:
+    """Drop the session the browser used before it signed in."""
+    if row is None:
+        return
+    with session_scope() as db:
+        current = db.get(WebChatSession, row.id)
+        if current is not None:
+            db.delete(current)
+
+
+def _title_from(content: str) -> str:
+    flat = " ".join(content.split())
+    return flat[:60] + ("…" if len(flat) > 60 else "")
+
+
+# --------------------------------------------------------------------------- models
+
+
+class Credentials(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=200)
+    display_name: Optional[str] = Field(default=None, max_length=80)
+
+
+class NewConversation(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=160)
+
+
+class SendMessage(BaseModel):
+    conversation_id: Optional[str] = Field(default=None, max_length=36)
+    content: str = Field(..., min_length=1, max_length=settings.max_message_chars)
+
+
+# --------------------------------------------------------------------------- pages
+
+
+@app.api_route("/chat", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/chat/", methods=["GET", "HEAD"], include_in_schema=False)
+async def chat_page() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "chat.html"))
+
+
+@app.get("/chat/api/health")
+async def health() -> dict[str, Any]:
+    return {"status": "ok", "service": "racon-web-chat", "server_model": settings.server_model}
+
+
+# --------------------------------------------------------------------------- state
+
+
+@app.get("/chat/api/bootstrap")
+async def bootstrap(request: Request) -> dict[str, Any]:
+    row = _load_session(request)
+    user = _load_user(row.user_id) if row else None
+    availability = await engine.check_availability()
+    return {
+        "authenticated": user is not None,
+        "user": (
+            {"id": user.id, "email": user.email, "display_name": user.display_name}
+            if user
+            else None
+        ),
+        "allowance": _allowance(row),
+        "server_model": settings.server_model,
+        "network": {
+            "reachable": availability["reachable"],
+            "free_count": availability["free_count"],
+            "online_count": availability["online_count"],
+            "nodes": [
+                {
+                    "node_id": node.get("node_id"),
+                    "free": node.get("free"),
+                    "reason": node.get("reason"),
+                    "model": node.get("model"),
+                    "idle_pct": node.get("idle_pct"),
+                    "active_tasks": len(node.get("active_tasks") or []),
+                    "slots": node.get("slots"),
+                }
+                for node in availability["nodes"]
+            ],
+        },
+    }
+
+
+# --------------------------------------------------------------------------- auth
+
+
+@app.post("/chat/api/auth/signup")
+async def signup(payload: Credentials, request: Request):
+    if _rate_limited(_auth_hits, _client_ip(request), AUTH_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "Too many attempts. Try again in a minute.")
+    email = normalise_email(payload.email)
+    if not validate_email(email):
+        return _error(400, "invalid_email", "That email address does not look valid.")
+    if not validate_password(payload.password):
+        return _error(
+            400,
+            "weak_password",
+            "Use a password of at least 8 characters.",
+        )
+    display_name = (payload.display_name or "").strip() or email.split("@")[0]
+
+    with session_scope() as db:
+        existing = db.execute(
+            select(WebChatUser).where(WebChatUser.email == email)
+        ).scalar_one_or_none()
+        if existing is not None:
+            return _error(409, "email_taken", "That email is already registered. Sign in instead.")
+        user = WebChatUser(
+            id=str(uuid.uuid4()),
+            email=email,
+            display_name=display_name[:80],
+            password_hash=hash_password(payload.password),
+            last_login_at=utcnow(),
+        )
+        db.add(user)
+        user_id = user.id
+
+    previous = _load_session(request)
+    row, token = _create_session(request, user_id=user_id, is_guest=False)
+    claimed = _claim_guest_conversations(previous, user_id, row.id) if previous else 0
+    _discard_session(previous)
+    response = JSONResponse(
+        {
+            "authenticated": True,
+            "user": {"id": user_id, "email": email, "display_name": display_name[:80]},
+            "claimed_conversations": claimed,
+        }
+    )
+    _set_cookie(response, request, token)
+    return response
+
+
+@app.post("/chat/api/auth/login")
+async def login(payload: Credentials, request: Request):
+    if _rate_limited(_auth_hits, _client_ip(request), AUTH_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "Too many attempts. Try again in a minute.")
+    email = normalise_email(payload.email)
+    with session_scope() as db:
+        user = db.execute(
+            select(WebChatUser).where(WebChatUser.email == email)
+        ).scalar_one_or_none()
+        if user is None or not verify_password(payload.password, user.password_hash):
+            return _error(401, "invalid_credentials", "That email and password do not match.")
+        user.last_login_at = utcnow()
+        user_id = user.id
+        display_name = user.display_name
+
+    previous = _load_session(request)
+    row, token = _create_session(request, user_id=user_id, is_guest=False)
+    claimed = _claim_guest_conversations(previous, user_id, row.id) if previous else 0
+    _discard_session(previous)
+    response = JSONResponse(
+        {
+            "authenticated": True,
+            "user": {"id": user_id, "email": email, "display_name": display_name},
+            "claimed_conversations": claimed,
+        }
+    )
+    _set_cookie(response, request, token)
+    return response
+
+
+@app.post("/chat/api/auth/logout")
+async def logout(request: Request):
+    token = request.cookies.get(settings.cookie_name)
+    if token:
+        with session_scope() as db:
+            row = db.execute(
+                select(WebChatSession).where(WebChatSession.token_hash == hash_token(token))
+            ).scalar_one_or_none()
+            if row is not None:
+                db.delete(row)
+    response = JSONResponse({"authenticated": False})
+    _clear_cookie(response)
+    return response
+
+
+# --------------------------------------------------------------------------- chats
+
+
+@app.get("/chat/api/conversations")
+async def list_conversations(request: Request):
+    row = _load_session(request)
+    if row is None:
+        return {"conversations": []}
+    with session_scope() as db:
+        query = select(WebChatConversation)
+        if row.user_id:
+            query = query.where(WebChatConversation.user_id == row.user_id)
+        else:
+            query = query.where(
+                WebChatConversation.session_id == row.id,
+                WebChatConversation.user_id.is_(None),
+            )
+        rows = db.execute(query.order_by(WebChatConversation.updated_at.desc()).limit(100)).scalars().all()
+        return {"conversations": [conversation_to_dict(item) for item in rows]}
+
+
+@app.post("/chat/api/conversations")
+async def create_conversation(payload: NewConversation, request: Request):
+    row = _load_session(request)
+    if row is None:
+        row, token = _create_session(request, user_id=None, is_guest=True)
+    else:
+        token = None
+    conversation = WebChatConversation(
+        id=str(uuid.uuid4()),
+        user_id=row.user_id,
+        session_id=row.id,
+        title=(payload.title or "New chat").strip()[:160] or "New chat",
+    )
+    with session_scope() as db:
+        db.add(conversation)
+    response = JSONResponse({"conversation": conversation_to_dict(conversation)})
+    if token:
+        _set_cookie(response, request, token)
+    return response
+
+
+@app.delete("/chat/api/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str, request: Request):
+    row = _load_session(request)
+    if row is None:
+        return _error(401, "no_session", "Start a chat first.")
+    with session_scope() as db:
+        conversation = db.get(WebChatConversation, conversation_id)
+        if conversation is None or not _owns(conversation, row):
+            return _error(404, "not_found", "That chat does not exist.")
+        db.delete(conversation)
+    return {"deleted": conversation_id}
+
+
+@app.get("/chat/api/conversations/{conversation_id}/messages")
+async def list_messages(conversation_id: str, request: Request):
+    row = _load_session(request)
+    if row is None:
+        return _error(401, "no_session", "Start a chat first.")
+    with session_scope() as db:
+        conversation = db.get(WebChatConversation, conversation_id)
+        if conversation is None or not _owns(conversation, row):
+            return _error(404, "not_found", "That chat does not exist.")
+        rows = db.execute(
+            select(WebChatMessage)
+            .where(WebChatMessage.conversation_id == conversation_id)
+            .order_by(WebChatMessage.created_at.asc())
+        ).scalars().all()
+        return {
+            "conversation": conversation_to_dict(conversation),
+            "messages": [message_to_dict(item) for item in rows],
+        }
+
+
+def _frame(payload: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+
+
+def _caller_identity(request: Request, row: WebChatSession) -> dict[str, Any]:
+    """Who is asking, for the admin live-routing view.
+
+    Authenticated users are identified by email; guests have no identity, so
+    they show as anonymous with their public IP.
+    """
+    label = ""
+    auth = "anonymous"
+    if row.user_id:
+        with session_scope() as db:
+            user = db.get(WebChatUser, row.user_id)
+            if user is not None:
+                auth = "user"
+                label = user.display_name or user.email
+    return {"auth": auth, "label": label, "client_ip": _client_ip(request)}
+
+
+async def _answer_stream(
+    request: Request,
+    row: WebChatSession,
+    conversation_id: str,
+    user_message_id: str,
+    history: list[dict[str, Any]],
+    prompt: str,
+) -> AsyncIterator[bytes]:
+    started = time.monotonic()
+    parts: list[str] = []
+    source = "server"
+    node_id = ""
+    model = settings.server_model
+    message_id = str(uuid.uuid4())
+    persisted = False
+
+    def persist() -> int:
+        nonlocal persisted
+        content = "".join(parts).strip()
+        duration_ms = int((time.monotonic() - started) * 1000)
+        if content and not persisted:
+            persisted = True
+            with session_scope() as db:
+                db.add(
+                    WebChatMessage(
+                        id=message_id,
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=content,
+                        source=source,
+                        model=model,
+                        node_id=node_id,
+                        duration_ms=duration_ms,
+                    )
+                )
+                conversation = db.get(WebChatConversation, conversation_id)
+                if conversation is not None:
+                    conversation.updated_at = utcnow()
+        return duration_ms
+
+    # Pump the engine into a queue. Timing out on queue.get() must never cancel
+# the producer: asyncio.wait_for(gen.__anext__()) cancels the generator's
+# current await (a queue-slot wait or an httpx read), kills the stream, and
+# leaks the node slot token — the node still finishes its task, so admin
+# shows green while the visitor sees an empty stream.
+    queue: asyncio.Queue = asyncio.Queue()
+    _DONE = object()
+
+    async def _pump() -> None:
+        try:
+            async for event in engine.stream_answer(
+                engine.build_messages(history, prompt),
+                caller=_caller_identity(request, row),
+            ):
+                await queue.put(event)
+        except Exception as exc:  # noqa: BLE001 - forwarded to the consumer below
+            await queue.put({"type": "error", "message": f"The chat failed: {exc}"})
+        finally:
+            await queue.put(_DONE)
+
+    pump_task = asyncio.create_task(_pump())
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=10.0)
+            except asyncio.TimeoutError:
+                # A cold or busy node can sit silent for tens of seconds before
+                # its first token. Comment frames keep nginx and the tunnel
+                # from closing the idle SSE connection underneath the answer.
+                yield b": keepalive\n\n"
+                continue
+            if event is _DONE:
+                break
+            kind = event.get("type")
+            if kind == "meta":
+                source = str(event.get("source") or source)
+                node_id = str(event.get("node_id") or "")
+                model = str(event.get("model") or model)
+                yield _frame(
+                    {
+                        "type": "meta",
+                        "conversation_id": conversation_id,
+                        "user_message_id": user_message_id,
+                        "source": source,
+                        "node_id": node_id,
+                        "model": model,
+                        "fallback": bool(event.get("fallback")),
+                    }
+                )
+            elif kind == "delta":
+                text = str(event.get("content") or "")
+                if text:
+                    parts.append(text)
+                    yield _frame({"type": "delta", "content": text})
+            elif kind == "error":
+                yield _frame({"type": "error", "message": str(event.get("message") or "failed")})
+    except Exception as exc:  # noqa: BLE001 - the client must always learn why it stopped
+        logger.exception("Chat stream failed")
+        yield _frame({"type": "error", "message": f"The chat failed: {exc}"})
+    finally:
+        # A visitor who closes the tab mid-answer should still find the partial reply
+        # in their history, so the text is saved even when the stream is cancelled.
+        # The producer is cancelled too so it stops holding a node slot.
+        if not pump_task.done():
+            pump_task.cancel()
+        duration_ms = persist()
+
+    if persisted:
+        yield _frame(
+            {
+                "type": "done",
+                "message_id": message_id,
+                "conversation_id": conversation_id,
+                "source": source,
+                "node_id": node_id,
+                "model": model,
+                "duration_ms": duration_ms,
+                "allowance": _allowance(row),
+            }
+        )
+    yield b"data: [DONE]\n\n"
+
+
+@app.post("/chat/api/messages")
+async def send_message(payload: SendMessage, request: Request):
+    if _rate_limited(_send_hits, _client_ip(request), SEND_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "You are sending too fast. Wait a moment.")
+
+    row = _load_session(request)
+    token: Optional[str] = None
+    if row is None:
+        row, token = _create_session(request, user_id=None, is_guest=True)
+
+    if row.is_guest and int(row.prompts_used or 0) >= settings.free_prompts:
+        response = _error(
+            401,
+            "login_required",
+            f"You have used your {settings.free_prompts} free prompts. Sign in to keep chatting.",
+        )
+        if token:
+            _set_cookie(response, request, token)
+        return response
+
+    content = payload.content.strip()
+    if not content:
+        return _error(400, "empty_message", "Write something first.")
+
+    conversation_id = (payload.conversation_id or "").strip()
+    with session_scope() as db:
+        if conversation_id:
+            conversation = db.get(WebChatConversation, conversation_id)
+            if conversation is None or not _owns(conversation, row):
+                return _error(404, "not_found", "That chat does not exist.")
+        else:
+            conversation = WebChatConversation(
+                id=str(uuid.uuid4()),
+                user_id=row.user_id,
+                session_id=row.id,
+                title=_title_from(content),
+            )
+            db.add(conversation)
+            db.flush()
+        conversation_id = conversation.id
+
+        history = [
+            {"role": item.role, "content": item.content}
+            for item in db.execute(
+                select(WebChatMessage)
+                .where(WebChatMessage.conversation_id == conversation_id)
+                .order_by(WebChatMessage.created_at.asc())
+            ).scalars().all()
+        ]
+        user_message = WebChatMessage(
+            id=str(uuid.uuid4()),
+            conversation_id=conversation_id,
+            role="user",
+            content=content,
+            source="user",
+        )
+        db.add(user_message)
+        user_message_id = user_message.id
+        conversation.updated_at = utcnow()
+
+    if row.is_guest:
+        with session_scope() as db:
+            current = db.get(WebChatSession, row.id)
+            if current is not None:
+                current.prompts_used = int(current.prompts_used or 0) + 1
+                row.prompts_used = current.prompts_used
+
+    stream = StreamingResponse(
+        _answer_stream(request, row, conversation_id, user_message_id, history, content),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+    if token:
+        _set_cookie(stream, request, token)
+    return stream
