@@ -9,7 +9,7 @@
   "files": ["racon.mjs", "client.mjs", "agent.mjs", "tui.mjs", "tools.mjs", "clipboard.mjs", "worker.mjs", "service.mjs"],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/metademicteam/RACoN.git",
+    "url": "git+https://github.com/GodfatherTHR/metademic-RACoN.git",
     "directory": "apps/cli"
   },
   "homepage": "https://racon.metademic.org/#cli",

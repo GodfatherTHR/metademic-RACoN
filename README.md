@@ -2,6 +2,8 @@
 
 **Production-Oriented Local-First Distributed AI Compute Platform with Laya-Assisted Scheduling**
 
+> **Website:** [https://racon.metademic.org](https://racon.metademic.org) — downloads, API docs, and gateway health.
+>
 > **Stable release source.** This repository is the publishable source snapshot
 > (app 1.5.1 / CLI 1.5.2, branch `new_style` @ `61d397a` + uncommitted stable
 > changes). It intentionally contains **no** live credentials, tunnel keys,
