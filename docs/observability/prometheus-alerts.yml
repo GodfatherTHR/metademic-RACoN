@@ -1,0 +1,80 @@
+groups:
+  - name: racon-scheduling
+    rules:
+      - alert: RaconQueueDepthHigh
+        expr: sum(racon_worker_queue_depth) > 8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN task queue is growing
+          description: More than 8 tasks have been assigned but not claimed for 5 minutes.
+
+      - alert: RaconNoMeasuredWorkers
+        expr: count(racon_worker_idle_pct) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: No RACoN worker has capacity telemetry
+          description: The scheduler cannot place work because every worker lacks CPU, RAM and GPU readings.
+
+      - alert: RaconGlobalCapSaturated
+        expr: racon_global_tasks_in_flight >= racon_global_task_limit
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN global task cap is saturated
+          description: Consider raising RACON_MAX_CONCURRENT_TASKS or adding worker slots.
+
+  - name: racon-latency
+    rules:
+      - alert: RaconTaskLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(racon_task_duration_seconds_bucket[10m])) by (le)) > 120
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN p95 task duration exceeds 120 seconds
+          description: Check worker load, model swaps, and network latency.
+
+      - alert: RaconTTFTHigh
+        expr: histogram_quantile(0.95, sum(rate(racon_task_ttft_seconds_bucket[10m])) by (le)) > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN p95 time to first token exceeds 30 seconds
+          description: A warm model should start quickly; check loaded model reports and worker health.
+
+  - name: racon-model-lifecycle
+    rules:
+      - alert: RaconModelSwapChurn
+        expr: increase(racon_worker_model_swaps[10m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN is swapping models frequently
+          description: Route tasks to workers that already have the requested model loaded.
+
+      - alert: RaconSupervisorRestarts
+        expr: increase(racon_worker_supervisor_restarts[15m]) > 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: A RACoN worker runtime is restarting repeatedly
+          description: Check the worker runtime supervisor log and available memory.
+
+  - name: racon-ingress
+    rules:
+      - alert: RaconHeartbeatRejections
+        expr: increase(racon_heartbeat_rejected_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: RACoN rejected oversized heartbeats
+          description: Lower the worker model inventory or inspect the agent before its payload grows.

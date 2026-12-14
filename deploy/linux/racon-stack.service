@@ -1,0 +1,21 @@
+[Unit]
+Description=RACoN server stack (Docker Compose)
+Documentation=file:///opt/racon/docs/LINUX_SERVER.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/racon
+Environment=COMPOSE_PROJECT_NAME=racon
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+ExecStart=/usr/bin/env docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d --remove-orphans
+ExecStop=/usr/bin/env docker compose -f docker-compose.yml -f docker-compose.linux.yml stop
+ExecReload=/usr/bin/env docker compose -f docker-compose.yml -f docker-compose.linux.yml restart
+TimeoutStartSec=0
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target

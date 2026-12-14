@@ -1,0 +1,186 @@
+name: racon
+
+# RACoN server stack for a Windows/Linux host (this PC is the server).
+#
+#   docker compose up -d --build
+#   Web UI     http://<tailscale-ip>:3000/?token=<AUTH_TOKEN>
+#   Admin app  http://<tailscale-ip>:8765/admin
+#   Worker API http://<tailscale-ip>:8765  (agents enroll here)
+#
+# Remote workers only need RACON_COORDINATOR_URL=http://<tailscale-ip>:8765 in their
+# environment (or the desktop app's connection panel). PostgreSQL is the durable store.
+
+services:
+  # 1. PostgreSQL — durable node, job, task, routing and audit state.
+  racn-postgres:
+    image: postgres:16-alpine
+    container_name: racn-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-racon}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-racon}
+      - POSTGRES_DB=${POSTGRES_DB:-racon}
+    volumes:
+      - racon-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-racon} -d ${POSTGRES_DB:-racon}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # Intentionally not published on the host. The coordinator reaches it by service name
+    # on racon-net; use `docker exec -it racn-postgres psql ...` for administration.
+    networks:
+      - racon-net
+
+  # 2. RACoN unified server (desktop API + worker ingress + admin API + scheduler).
+  racn-coordinator:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    container_name: racn-coordinator
+    image: racon-server:1.4
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - RACON_HOST=0.0.0.0
+      - RACON_PORT=8765
+      - RACON_SERVER_MODE=true
+      - RACON_DATA_DIR=/data
+      - RACON_MODEL_DIR=/models
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-racon}:${POSTGRES_PASSWORD:-racon}@racn-postgres:5432/${POSTGRES_DB:-racon}
+      - RACON_DB_POOL_SIZE=10
+      - AUTH_TOKEN=${AUTH_TOKEN:?AUTH_TOKEN must be set in .env}
+      - RACON_CLIENT_TOKEN=${RACON_CLIENT_TOKEN:-}
+      - RACON_AUTO_APPROVE_WORKERS=${RACON_AUTO_APPROVE_WORKERS:-true}
+      - RACON_JOIN_CODE=${RACON_JOIN_CODE:-RCN-PUBLIC-JOIN}
+      - RACON_CORS_ORIGINS=${RACON_CORS_ORIGINS:-*}
+      # The image ships llama-server, so downloaded GGUF models are served directly.
+      # Do not inherit RACON_RUNTIME from the desktop .env: a host configured for Ollama
+      # would otherwise force every container request through a daemon the container
+      # cannot reach (http://host.docker.internal:11434). Operators who deliberately want
+      # Ollama in the container set RACON_SERVER_RUNTIME=ollama.
+      - RACON_RUNTIME=${RACON_SERVER_RUNTIME:-llama_cpp}
+      # Context ceiling for the OpenAI-compatible API. The llama.cpp adapter still caps
+      # the active window at each model's trained GGUF context, so a small model does not
+      # silently allocate a 262k KV cache. Set RACON_CONTEXT_SIZE in .env to change it.
+      - RACON_CONTEXT_SIZE=${RACON_CONTEXT_SIZE:-262144}
+      # Quantized KV cache keeps a long context inside the container's memory budget.
+      - RACON_KV_CACHE_TYPE=${RACON_KV_CACHE_TYPE:-q8_0}
+      - RACON_LLAMA_DIR=/opt/racon/llama
+      - RACON_OLLAMA_URL=${RACON_OLLAMA_URL:-http://host.docker.internal:11434}
+      # Pin the legacy OLLAMA_URL too: the shared .env normally contains 127.0.0.1 for the
+      # desktop app, which is the container itself, not the Windows host.
+      - OLLAMA_URL=http://host.docker.internal:11434
+      - HF_TOKEN=${HF_TOKEN:-}
+      - LLAMA_SERVER_URL=http://racn-llama:8080
+      - MODEL_REGISTRY_URL=http://racn-model-registry:8001
+      # Together AI agentic scheduler. The key stays in .env (gitignored) and is passed
+      # into the coordinator only; it is never bundled into the image or the web client.
+      - TOGETHER_ENABLED=${TOGETHER_ENABLED:-false}
+      - TOGETHER_API_KEY=${TOGETHER_API_KEY:-}
+      - TOGETHER_BASE_URL=${TOGETHER_BASE_URL:-https://api.together.xyz/v1}
+      - TOGETHER_AGENT_MODEL=${TOGETHER_AGENT_MODEL:-MiniMaxAI/MiniMax-M3.1-Flash}
+      - TOGETHER_REASONING_EFFORT=${TOGETHER_REASONING_EFFORT:-none}
+      - TOGETHER_TIMEOUT_S=${TOGETHER_TIMEOUT_S:-90}
+      - TOGETHER_DECISION_MAX_TOKENS=${TOGETHER_DECISION_MAX_TOKENS:-16}
+      - TOGETHER_AGENT_MAX_TOKENS=${TOGETHER_AGENT_MAX_TOKENS:-8192}
+      - RACON_AGENTIC_MAX_TASKS=${RACON_AGENTIC_MAX_TASKS:-6}
+      - RACON_AGENTIC_MAX_PARALLEL=${RACON_AGENTIC_MAX_PARALLEL:-4}
+      - RACON_AGENTIC_MERGE_MAX_TOKENS=${RACON_AGENTIC_MERGE_MAX_TOKENS:-2048}
+      - RACON_AGENTIC_WORKER_MODEL=${RACON_AGENTIC_WORKER_MODEL:-}
+      - RACON_AGENTIC_LOCAL_FIRST=${RACON_AGENTIC_LOCAL_FIRST:-true}
+      - RACON_MAX_CONCURRENT_TASKS=${RACON_MAX_CONCURRENT_TASKS:-8}
+      - RACON_NODE_TASK_SLOTS=${RACON_NODE_TASK_SLOTS:-1}
+      - RACON_LOCAL_TASK_SLOTS=${RACON_LOCAL_TASK_SLOTS:-1}
+      - RACON_LEASE_TTL_S=${RACON_LEASE_TTL_S:-30}
+      - RACON_CANCEL_TTL_S=${RACON_CANCEL_TTL_S:-120}
+      - RACON_WARM_FIRST_TOKEN_TIMEOUT=${RACON_WARM_FIRST_TOKEN_TIMEOUT:-30}
+      - RACON_CLUSTER_ENABLED=${RACON_CLUSTER_ENABLED:-false}
+      - RACON_CLUSTER_CONFIG=${RACON_CLUSTER_CONFIG:-}
+      - RACON_CLUSTER_MODEL_PATH=${RACON_CLUSTER_MODEL_PATH:-}
+      - RACON_CLUSTER_MODEL_ALIAS=${RACON_CLUSTER_MODEL_ALIAS:-racon-cluster}
+      - RACON_CLUSTER_USE_IDLE_NODES=${RACON_CLUSTER_USE_IDLE_NODES:-false}
+      - RACON_METRICS_PUBLIC=${RACON_METRICS_PUBLIC:-false}
+      - RACON_DEV_MODE=false
+    volumes:
+      - racon-data:/data
+      - racon-models:/models
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      racn-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 6
+    networks:
+      - racon-net
+
+  # 3. Web UI (nginx) — proxies /api, /v1, /admin and SSE to the coordinator.
+  racn-webapp:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    container_name: racn-webapp
+    image: racon-webapp:1.4
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      racn-coordinator:
+        condition: service_healthy
+    networks:
+      - racon-net
+
+  # 4. Model registry / GGUF storage view. Shares the model volume with the server.
+  racn-model-registry:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.model_registry
+    container_name: racn-model-registry
+    image: racn-model-registry:latest
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      - MODELS_DIR=/models
+    volumes:
+      - racon-models:/models
+    networks:
+      - racon-net
+
+  # 5. Optional llama.cpp proxy. Set LLAMA_BACKEND_URL to a real llama-server; without it
+  #    this service answers 503 instead of inventing completions.
+  racn-llama:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.llama
+    container_name: racn-llama
+    image: racn-llama:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - LLAMA_THREADS=${LLAMA_THREADS:-4}
+      - LLAMA_BACKEND_URL=${LLAMA_BACKEND_URL:-}
+      - LLAMA_BACKEND_API_KEY=${LLAMA_BACKEND_API_KEY:-}
+    volumes:
+      - racon-models:/models
+    networks:
+      - racon-net
+
+volumes:
+  racon-data:
+    driver: local
+  racon-models:
+    driver: local
+  racon-postgres-data:
+    driver: local
+
+networks:
+  racon-net:
+    driver: bridge

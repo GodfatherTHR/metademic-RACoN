@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f4a7a">
+  <title>RACoN API guide</title>
+  <meta name="description" content="Call the RACoN network through one OpenAI-compatible endpoint with an inference key.">
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
+  <script src="/js-flag.js"></script>
+  <link rel="stylesheet" href="/style.css?v=2.0">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="RACoN home">
+        <img src="/assets/racon-mark.jpg" alt="" width="36" height="36">
+        <span>RACoN</span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false">
+        Menu
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Main">
+        <a href="/#platforms">Platforms</a>
+        <a href="/#views">Views</a>
+        <a href="/api.html" aria-current="page">API</a>
+        <a class="btn btn--primary" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section" aria-labelledby="api-title">
+      <div class="container">
+        <header class="section-head">
+          <h1 class="page-title" id="api-title">API guide.</h1>
+          <p>One OpenAI-compatible endpoint for any agent.</p>
+        </header>
+
+        <div class="doc">
+          <section aria-labelledby="endpoint-title">
+            <h2 id="endpoint-title">Endpoint</h2>
+            <p>Send a <code>POST</code> to <code>https://racon.metademic.org/v1/chat/completions</code> with an inference key. Base URLs with or without <code>/v1</code> work, and trailing slashes are normalized.</p>
+            <div class="code-well">
+              <div class="code-head">
+                <span>curl</span>
+                <button class="copy-btn" type="button" data-copy-target="curl-example">Copy</button>
+              </div>
+              <pre><code id="curl-example">curl https://racon.metademic.org/v1/chat/completions \
+  -H "Authorization: Bearer rk_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"racon","messages":[{"role":"user","content":"Compare CPU vs GPU inference."}],"stream":true}'</code></pre>
+            </div>
+          </section>
+
+          <section aria-labelledby="models-title">
+            <h2 id="models-title">Models</h2>
+            <table class="register">
+              <thead>
+                <tr>
+                  <th scope="col">Model</th>
+                  <th scope="col">Execution</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="num">racon</td>
+                  <td data-label="Execution">Routes to one worker or a planned task graph.</td>
+                </tr>
+                <tr>
+                  <td class="num">racon-single</td>
+                  <td data-label="Execution">Pins a single worker.</td>
+                </tr>
+                <tr>
+                  <td class="num">racon-task</td>
+                  <td data-label="Execution">Uses the distributed planner.</td>
+                </tr>
+                <tr>
+                  <td class="num">racon-agent</td>
+                  <td data-label="Execution">Uses the agentic decision and merge layer when the server has a key.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section aria-labelledby="errors-title">
+            <h2 id="errors-title">Errors</h2>
+            <ul>
+              <li><code>401</code> wrong or missing key.</li>
+              <li><code>403</code> key scope does not allow the call.</li>
+              <li><code>429</code> rate limit reached.</li>
+              <li><code>503</code> no worker is available.</li>
+            </ul>
+            <p class="note">Public workloads may be visible to the operator. Do not send confidential, medical, financial, or credential data.</p>
+          </section>
+
+          <p><a href="/">Back to the overview</a></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p class="footer-word"><img src="/assets/racon-mark.jpg" alt="" width="48" height="48">RACoN</p>
+      <p>Local-first distributed AI compute for Windows and Ubuntu.</p>
+      <nav aria-label="Project">
+        <a href="https://github.com/metademicteam/RACoN">Source</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/LICENSE">License</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/docs/BUILD_LINUX.md">Build guide</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="/health">Gateway health</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="/app.js?v=2.0"></script>
+</body>
+</html>

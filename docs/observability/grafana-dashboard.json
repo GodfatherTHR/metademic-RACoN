@@ -1,0 +1,65 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "RACoN queue depth",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {"expr": "sum(racon_worker_queue_depth) by (node_id)", "legendFormat": "{{node_id}}"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Idle percentage by worker",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {"expr": "racon_worker_idle_pct", "legendFormat": "{{node_id}}"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Task p95 duration",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum(rate(racon_task_duration_seconds_bucket[10m])) by (le))", "legendFormat": "p95"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Task p95 time to first token",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum(rate(racon_task_ttft_seconds_bucket[10m])) by (le))", "legendFormat": "p95"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Router decisions and cache",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "targets": [
+        {"expr": "sum(rate(racon_router_decisions_total[5m])) by (mode, source)", "legendFormat": "{{mode}} / {{source}}"},
+        {"expr": "sum(rate(racon_router_cache_total[5m])) by (result)", "legendFormat": "cache {{result}}"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Leases and global cap",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "targets": [
+        {"expr": "sum(racon_leases_active) by (node_id)", "legendFormat": "leases {{node_id}}"},
+        {"expr": "racon_global_tasks_in_flight", "legendFormat": "in flight"},
+        {"expr": "racon_global_task_limit", "legendFormat": "limit"}
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["racon"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "title": "RACoN Scheduling and Capacity",
+  "uid": "racon-scheduling",
+  "version": 1
+}

@@ -1,0 +1,35 @@
+tunnel: <your-tunnel-id>
+credentials-file: __CREDENTIAL_FILE__
+
+# Cloudflare Tunnel ingress for racon.metademic.org on the Linux server.
+# install.sh replaces __SITE_PORT__ with the website port and __CREDENTIAL_FILE__ with the
+# installed tunnel credentials path.
+#
+#   /v1/*, /health, /admin, /api/*  -> unified RACoN backend on 127.0.0.1:8765
+#   everything else                 -> website container on 127.0.0.1:<site port>
+#
+# Worker ingress (/enroll, /heartbeat, /tasks/*) stays off the public tunnel. Workers reach
+# the coordinator over the tailnet or the local network.
+
+ingress:
+  - hostname: racon.metademic.org
+    path: ^/v1/.*
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/health$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/admin(/.*)?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/api/.*
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/chat/completions/?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/models/?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    service: http://127.0.0.1:__SITE_PORT__
+  - service: http_status:404

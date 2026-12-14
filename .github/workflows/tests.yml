@@ -1,0 +1,33 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    env:
+      PYTHONUNBUFFERED: "1"
+      QT_QPA_PLATFORM: offscreen
+      RACON_DATA_DIR: ${{ runner.temp }}/racon-data
+      RACON_LOG_DIR: ${{ runner.temp }}/racon-logs
+      RACON_MODEL_DIR: ${{ runner.temp }}/racon-models
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,gpu]"
+      - name: Unit and hardening suite
+        run: python -m pytest tests/ -q -m "not live_laya and not live_runtime and not live_gpu"

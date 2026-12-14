@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "RACoN Network API — Behind the Backend",
+    "output": "docs/architecture/racon-network-api.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "views": [
+      {
+        "id": "single-request",
+        "label": "Single request path",
+        "focus": ["client", "ingress", "auth", "gateway", "router", "dispatcher", "worker", "runtime"],
+        "note": "Follow one OpenAI-compatible call from the public edge to a worker token stream."
+      },
+      {
+        "id": "task-path",
+        "label": "Task decomposition",
+        "focus": ["gateway", "planner", "dispatcher", "worker", "engine"],
+        "note": "See how a complex prompt becomes scheduled tasks and a synthesized answer."
+      },
+      {
+        "id": "control-plane",
+        "label": "Keys and control plane",
+        "focus": ["auth", "postgres", "admin", "dispatcher"],
+        "note": "API keys, operator actions, and routing evidence sit beside the request path."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "OpenAI Client",
+      "sublabel": "opencode · racon",
+      "tag": "client",
+      "pos": [40, 240],
+      "size": [132, 64]
+    },
+    {
+      "id": "ingress",
+      "type": "security",
+      "label": "Tailscale Funnel",
+      "sublabel": "TLS :443 → :8765",
+      "tag": "public edge",
+      "pos": [220, 240],
+      "size": [132, 64]
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "Auth + Rate Limit",
+      "sublabel": "rk_ · SHA-256",
+      "tag": "FastAPI",
+      "pos": [400, 240],
+      "size": [140, 64]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Network Gateway",
+      "sublabel": "intent · SSE",
+      "tag": "in-process",
+      "pos": [590, 236],
+      "size": [150, 72]
+    },
+    {
+      "id": "router",
+      "type": "backend",
+      "label": "Target Router",
+      "sublabel": "model · worker",
+      "tag": "routing",
+      "pos": [790, 240],
+      "size": [136, 64]
+    },
+    {
+      "id": "dispatcher",
+      "type": "messagebus",
+      "label": "Coordinator TaskManager",
+      "sublabel": "tasks · deltas",
+      "tag": "in-process",
+      "pos": [976, 236],
+      "size": [150, 72]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "Provider Agent",
+      "sublabel": "claim · progress",
+      "tag": "provider",
+      "pos": [1179, 390],
+      "size": [150, 64]
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "Inference Runtime",
+      "sublabel": "llama.cpp · Ollama",
+      "tag": "provider",
+      "pos": [1179, 530],
+      "size": [150, 64]
+    },
+    {
+      "id": "planner",
+      "type": "backend",
+      "label": "Planner + DAG Executor",
+      "sublabel": "decompose · merge",
+      "tag": "task mode",
+      "pos": [590, 480],
+      "size": [150, 68]
+    },
+    {
+      "id": "engine",
+      "type": "backend",
+      "label": "Local EngineService",
+      "sublabel": "llama-server child",
+      "tag": "fallback",
+      "pos": [790, 480],
+      "size": [150, 68]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "jobs · keys · audit",
+      "tag": "state",
+      "pos": [400, 480],
+      "size": [140, 68]
+    },
+    {
+      "id": "admin",
+      "type": "frontend",
+      "label": "Admin Console",
+      "sublabel": "/admin · keys",
+      "tag": "operator",
+      "pos": [210, 480],
+      "size": [140, 68]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "RACoN unified server · Docker Compose racon-net",
+      "wraps": ["auth", "gateway", "router", "dispatcher", "planner", "engine", "postgres", "admin"],
+      "pad": 20
+    },
+    {
+      "kind": "security-group",
+      "label": "authenticated /v1 surface",
+      "wraps": ["auth", "gateway"],
+      "pad": 14
+    },
+    {
+      "kind": "region",
+      "label": "provider machines · outbound-only",
+      "wraps": ["worker", "runtime"],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    { "from": "client", "to": "ingress", "label": "HTTPS", "variant": "emphasis" },
+    { "from": "ingress", "to": "auth", "label": "proxy", "variant": "security" },
+    { "from": "auth", "to": "gateway", "label": "rk_ key", "variant": "emphasis" },
+    { "from": "gateway", "to": "router", "label": "single", "variant": "emphasis" },
+    { "from": "router", "to": "dispatcher", "label": "target", "variant": "emphasis" },
+    {
+      "from": "dispatcher",
+      "to": "worker",
+      "label": "claim",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelAt": [1155, 347]
+    },
+    {
+      "from": "worker",
+      "to": "dispatcher",
+      "label": "progress",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "top",
+      "via": [[1359, 422], [1359, 200], [1051, 200]],
+      "labelAt": [1202, 200]
+    },
+    { "from": "worker", "to": "runtime", "label": "num_ctx", "labelAt": [1254, 492] },
+    {
+      "from": "gateway",
+      "to": "client",
+      "label": "SSE",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "top",
+      "via": [[665, 150], [106, 150]],
+      "labelAt": [385, 150]
+    },
+    { "from": "gateway", "to": "planner", "label": "task", "variant": "dashed", "labelAt": [665, 394] },
+    {
+      "from": "planner",
+      "to": "dispatcher",
+      "label": "DAG",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [[665, 580], [1051, 580]],
+      "labelAt": [858, 580]
+    },
+    {
+      "from": "planner",
+      "to": "engine",
+      "label": "synth",
+      "variant": "dashed",
+      "labelAt": [765, 505]
+    },
+    {
+      "from": "router",
+      "to": "engine",
+      "label": "local",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [861, 392]
+    },
+    {
+      "from": "auth",
+      "to": "postgres",
+      "label": "key lookup",
+      "variant": "security",
+      "labelAt": [470, 392]
+    },
+    {
+      "from": "admin",
+      "to": "postgres",
+      "label": "reads",
+      "variant": "dashed",
+      "labelAt": [375, 505]
+    },
+    {
+      "from": "admin",
+      "to": "auth",
+      "label": "AUTH",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "left",
+      "via": [[280, 380], [380, 380], [380, 272]],
+      "labelAt": [330, 380]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Single-Worker Path",
+      "items": [
+        "POST /v1/chat/completions authenticates the rk_ key before routing",
+        "Tools and agent loops force one model; the intent never splits a tool call",
+        "Worker deltas are re-emitted as OpenAI chat.completion.chunk frames"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Task Mode",
+      "items": [
+        "A complex prompt becomes a bounded DAG: 12 tasks, 6,000-char instructions",
+        "Tasks are signed envelopes, claimed exactly once, and reported with telemetry",
+        "The coordinator synthesizes worker outputs locally; missing work stays visible"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Truthful Guards",
+      "items": [
+        "Only approved workers with a heartbeat under 30 s are placement targets",
+        "Context overflow returns a typed 400; prompts are never silently truncated",
+        "API ceiling is 262,144 tokens; each model stays capped at its trained window"
+      ]
+    }
+  ]
+}

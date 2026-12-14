@@ -1,0 +1,52 @@
+{
+  "name": "two stage research pipeline",
+  "description": "The second task receives the first task output in /workspace/input.",
+  "max_credits": 5.0,
+  "priority": 0,
+  "tasks": [
+    {
+      "name": "prepare",
+      "image": "python:3.11-slim",
+      "command": [
+        "python",
+        "-c",
+        "from pathlib import Path; Path('/workspace/output/data.csv').write_text('x,y\\n1,2\\n3,4\\n'); print('prepared data.csv')"
+      ],
+      "resources": {
+        "cpu_cores": 1.0,
+        "ram_mb": 512,
+        "gpu_count": 0,
+        "gpu_vram_mb": 0,
+        "network": "none"
+      },
+      "timeout_s": 600,
+      "max_attempts": 2,
+      "retry_on_failure": true,
+      "depends_on": [],
+      "inputs": [],
+      "output_path": "output"
+    },
+    {
+      "name": "analyse",
+      "image": "python:3.11-slim",
+      "command": [
+        "python",
+        "-c",
+        "import zipfile; zipfile.ZipFile('/workspace/input/prepare-output.zip').extractall('/workspace/output/prepared'); print(open('/workspace/output/prepared/data.csv').read())"
+      ],
+      "resources": {
+        "cpu_cores": 1.0,
+        "ram_mb": 512,
+        "gpu_count": 0,
+        "gpu_vram_mb": 0,
+        "network": "none"
+      },
+      "timeout_s": 600,
+      "max_attempts": 2,
+      "retry_on_failure": true,
+      "depends_on": ["prepare"],
+      "inputs": [],
+      "output_path": "output"
+    }
+  ]
+}

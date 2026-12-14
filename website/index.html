@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f4a7a">
+  <title>RACoN: your PCs, one private AI network</title>
+  <meta name="description" content="RACoN pools Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference and a terminal dashboard.">
+  <link rel="preload" href="/assets/fonts/chakra-petch-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/racon-banner.jpg" as="image" fetchpriority="high">
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="RACoN: your PCs, one private AI network">
+  <meta property="og:description" content="Pool Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference.">
+  <meta property="og:image" content="https://racon.metademic.org/assets/racon-og.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <script src="/js-flag.js"></script>
+  <link rel="stylesheet" href="/style.css?v=2.0">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top" aria-label="RACoN home">
+        <img src="/assets/racon-mark.jpg" alt="" width="36" height="36">
+        <span>RACoN</span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false">
+        Menu
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Main">
+        <a href="#platforms">Platforms</a>
+        <a href="#views">Views</a>
+        <a href="#network">Network</a>
+        <a href="/api.html">API</a>
+        <a href="#release">Release</a>
+        <a class="btn btn--primary" href="#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="hero-inner">
+        <figure class="hero-plate">
+          <picture>
+            <source media="(max-width: 900px)" srcset="/assets/racon-mark.jpg">
+            <img src="/assets/racon-banner.jpg"
+                 srcset="/assets/racon-banner-1200.jpg 1200w, /assets/racon-banner.jpg 1920w"
+                 sizes="(max-width: 900px) 100vw, 1312px"
+                 alt="RACoN network mark and wordmark."
+                 width="1920" height="840" fetchpriority="high">
+          </picture>
+        </figure>
+
+        <div class="hero-copy">
+          <h1 id="hero-title">Your PCs.<br>One private AI network.</h1>
+          <p class="lead">Pool Windows and Ubuntu machines behind one <span class="nowrap">OpenAI-compatible</span> endpoint.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="#download">Download RACoN</a>
+            <a class="btn" href="#views">See the terminal</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--platforms" id="platforms" aria-labelledby="platforms-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="platforms-title">Runs on your machines.</h2>
+          <p>Two desktops, one endpoint, no admin rights.</p>
+        </header>
+
+        <table class="register">
+          <thead>
+            <tr>
+              <th scope="col">Surface</th>
+              <th scope="col">Needs</th>
+              <th scope="col">Get it</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="Surface">Windows 10 or 11</td>
+              <td data-label="Needs">Per-user installer</td>
+              <td data-label="Get it"><a href="#download">Download the installer</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">Ubuntu 24.04 or newer</td>
+              <td data-label="Needs">Portable tarball or .deb</td>
+              <td data-label="Get it"><a href="#download">Download for Ubuntu</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">Terminal client</td>
+              <td data-label="Needs">Node.js 22 or newer</td>
+              <td data-label="Get it"><a href="#download">Install with npm</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">Worker runtime</td>
+              <td data-label="Needs">Ollama or a GGUF with llama.cpp</td>
+              <td data-label="Get it"><a href="#network">How placement works</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">OpenAI API</td>
+              <td data-label="Needs">Inference key from the admin console</td>
+              <td data-label="Get it"><a href="/api.html">Read the API guide</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section--views" id="views" aria-labelledby="views-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="views-title">The network in one terminal.</h2>
+          <p>Five views, one window.</p>
+        </header>
+
+        <div class="views-layout">
+          <fieldset class="views">
+            <legend class="sr-only">Terminal views</legend>
+            <input type="radio" name="terminal-view" id="view-chat" checked>
+            <input type="radio" name="terminal-view" id="view-dashboard">
+            <input type="radio" name="terminal-view" id="view-service">
+
+            <div class="view-tabs">
+              <label for="view-chat">Chat</label>
+              <label for="view-dashboard">Dashboard</label>
+              <label for="view-service">Service</label>
+            </div>
+
+            <div class="view-panels">
+              <div class="view-panel" id="panel-chat">
+                <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
+                <pre class="term"><b>$ racon-cli</b>
+RACoN 1.5.2  network  racon  tools on
+you&gt; plan a todo app with tests
+RACoN  routing to 2 workers
+  task 1  scaffold   node-cpu  done
+  task 2  tests      node-gpu  running
+  transcript streams as workers report</pre>
+              </div>
+
+              <div class="view-panel" id="panel-dashboard">
+                <div class="panel-head"><span>racon-cli</span><span>dashboard</span></div>
+                <pre class="term"><b>Dashboard</b>
+server      ok  racon-local-engine 1.5.1
+workers     3 online  4 approved
+scheduler   1 running  7 completed
+models      21 available  current racon
+endpoint    racon.metademic.org</pre>
+              </div>
+
+              <div class="view-panel" id="panel-service">
+                <div class="panel-head"><span>racon-cli</span><span>service</span></div>
+                <pre class="term"><b>Startup service</b>
+startup     installed  running
+worker      node-7f3c42a1  approved
+engine      ollama  10 models
+tasks       12 done  1 failed
+log         worker-service.log</pre>
+              </div>
+            </div>
+          </fieldset>
+
+          <aside class="view-keys" aria-label="Terminal keys">
+            <h3>Keys</h3>
+            <dl>
+              <div><dt>Ctrl+N / Ctrl+P</dt><dd>switch view</dd></div>
+              <div><dt>Ctrl+Y</dt><dd>copy answer</dd></div>
+              <div><dt>/task</dt><dd>distributed plan</dd></div>
+            </dl>
+          </aside>
+        </div>
+
+        <p class="panel-note">Sample session.</p>
+        <p class="more-link"><a href="https://github.com/metademicteam/RACoN/blob/main/docs/CLI.md">Read the CLI guide</a></p>
+      </div>
+    </section>
+
+    <section class="section section--network" id="network" aria-labelledby="network-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="network-title">One PC waits. The network routes.</h2>
+          <p>A request becomes a task graph, placed by capacity.</p>
+        </header>
+
+        <div class="compare">
+          <section aria-labelledby="one-pc">
+            <h3 id="one-pc">One PC</h3>
+            <ul>
+              <li>One model loaded at a time.</li>
+              <li>A long prompt waits in the queue.</li>
+              <li>No fallback when a runtime is missing.</li>
+            </ul>
+          </section>
+          <section aria-labelledby="racon-network">
+            <h3 id="racon-network">RACoN network</h3>
+            <ul>
+              <li>The router picks chat or a task graph.</li>
+              <li>The selector places work on free capacity.</li>
+              <li>Signed results return with gaps named.</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--release" id="release" aria-labelledby="release-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="release-title">Release 1.5.2.</h2>
+          <p>Five views, copy, and the sign-in worker.</p>
+        </header>
+
+        <table class="register register--release">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">What changed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="num">1.5.2 CLI</td>
+              <td data-label="What changed">Five views, drag-to-copy, signed worker service.</td>
+            </tr>
+            <tr>
+              <td class="num">1.5.1 Desktop</td>
+              <td data-label="What changed">Windows and Ubuntu installers, verified models.</td>
+            </tr>
+            <tr>
+              <td class="num">1.5.0 Network</td>
+              <td data-label="What changed">Capacity-aware scheduler, signed tasks, metrics.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="release-link"><a href="https://github.com/metademicteam/RACoN/blob/main/CHANGELOG.md">Full changelog</a></p>
+      </div>
+    </section>
+
+    <section class="section section--download" id="download" aria-labelledby="download-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="download-title">Download RACoN.</h2>
+          <p>Per-user installers. The connection is written at install.</p>
+        </header>
+
+        <div class="download-layout">
+          <div class="download-register">
+            <article class="artifact" id="win-card">
+              <div class="artifact-top">
+                <h3>Windows</h3>
+                <span class="artifact-badge" id="win-badge">x64 installer</span>
+              </div>
+              <p class="artifact-meta" id="win-meta">Size and checksum load below.</p>
+              <div class="artifact-actions">
+                <a class="btn btn--primary" id="win-btn" href="/downloads/RACoN_Setup_v1.5.0.exe" download>Download for Windows</a>
+                <details>
+                  <summary>SHA-256</summary>
+                  <pre id="win-sha">loading</pre>
+                </details>
+              </div>
+            </article>
+
+            <article class="artifact" id="linux-card">
+              <div class="artifact-top">
+                <h3>Ubuntu</h3>
+                <span class="artifact-badge" id="linux-badge">x86_64</span>
+              </div>
+              <p class="artifact-meta" id="linux-meta">Size and checksum load below.</p>
+              <div class="code-well">
+                <div class="code-head">
+                  <span>Install</span>
+                  <button class="copy-btn" type="button" data-copy-target="linux-install">Copy</button>
+                </div>
+                <pre><code id="linux-install">tar -xzf RACoN-linux-x86_64-v1.5.0.tar.gz
+cd RACoN-linux-x86_64-v1.5.0
+./install.sh
+racon</code></pre>
+              </div>
+              <div class="artifact-actions">
+                <a class="btn btn--primary" id="linux-btn" href="/downloads/RACoN-linux-x86_64-v1.5.0.tar.gz" download>Download for Ubuntu</a>
+                <details>
+                  <summary>SHA-256</summary>
+                  <pre id="linux-sha">loading</pre>
+                </details>
+              </div>
+              <p class="deb-link" id="linux-deb-wrap" hidden>Package: <a id="linux-deb" href="#">racon.deb</a></p>
+            </article>
+
+            <article class="artifact artifact--cli" id="cli-card">
+              <div class="cli-copy">
+                <div class="artifact-top">
+                  <h3>Terminal client</h3>
+                  <span class="artifact-badge">Node.js 22 or newer</span>
+                </div>
+                <p class="artifact-meta">A five-view agent UI and a sign-in worker.</p>
+                <div class="code-well">
+                  <div class="code-head">
+                    <span>Install</span>
+                    <button class="copy-btn" type="button" data-copy-target="cli-install">Copy</button>
+                  </div>
+                  <pre><code id="cli-install">npm install -g https://racon.metademic.org/downloads/metademic-racon-1.5.2.tgz
+racon-cli</code></pre>
+                </div>
+              </div>
+              <figure class="cli-plate">
+                <img src="/assets/racon-mark.jpg" alt="RACoN network mark: a hexagonal mesh of nodes and lines." width="512" height="512" loading="lazy">
+              </figure>
+            </article>
+
+            <p class="health" id="health" role="status" aria-live="polite">Checking the gateway</p>
+          </div>
+        </div>
+
+        <p class="note">Public workloads may be visible to the operator. Do not send confidential, medical, financial, or credential data.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p class="footer-word"><img src="/assets/racon-mark.jpg" alt="" width="48" height="48">RACoN</p>
+      <p>Local-first distributed AI compute for Windows and Ubuntu.</p>
+      <nav aria-label="Project">
+        <a href="https://github.com/metademicteam/RACoN">Source</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/LICENSE">License</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/docs/BUILD_LINUX.md">Build guide</a>
+        <a href="https://github.com/metademicteam/RACoN/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="/health">Gateway health</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="/app.js?v=2.0"></script>
+</body>
+</html>

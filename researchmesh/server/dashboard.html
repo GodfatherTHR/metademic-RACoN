@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ResearchMesh Console</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111820;
+      --panel-2: #0e141b;
+      --line: #22303d;
+      --text: #dbe6f0;
+      --muted: #8799aa;
+      --teal: #4fd1c5;
+      --teal-dim: #1f6f69;
+      --amber: #f0b35b;
+      --red: #ef6b6b;
+      --green: #62d394;
+      --blue: #6aa9ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.5; }
+    a { color: var(--teal); }
+    button { font: inherit; }
+    .hidden { display: none !important; }
+    header {
+      display: flex; align-items: center; gap: 18px;
+      padding: 16px 26px; border-bottom: 1px solid var(--line);
+      background: rgba(11, 15, 20, 0.92); position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
+    .brand-mark {
+      width: 26px; height: 26px; border-radius: 7px; background: var(--teal);
+      color: #06231f; display: grid; place-items: center; font-family: var(--mono); font-size: 15px; font-weight: 800;
+    }
+    .brand small { color: var(--muted); font-weight: 500; letter-spacing: 1px; text-transform: uppercase; font-size: 10px; }
+    .health { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 10px rgba(98, 211, 148, 0.6); }
+    .dot.bad { background: var(--red); }
+    header .spacer { flex: 1; }
+    .token-state { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 26px 80px; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    .auth { max-width: 560px; margin: 9vh auto 0; padding: 28px; }
+    .auth h1 { margin: 0 0 6px; font-size: 22px; }
+    .auth p { color: var(--muted); margin: 0 0 18px; }
+    .auth code { font-family: var(--mono); color: var(--teal); }
+    label { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; margin: 12px 0 6px; }
+    input, select, textarea {
+      width: 100%; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; font: inherit;
+    }
+    input:focus, select:focus, textarea:focus { outline: 2px solid var(--teal-dim); border-color: var(--teal-dim); }
+    textarea { font-family: var(--mono); font-size: 13px; resize: vertical; }
+    .btn {
+      background: var(--teal); color: #06231f; border: 0; border-radius: 8px;
+      padding: 9px 14px; font-weight: 700; cursor: pointer;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.small { padding: 5px 9px; font-size: 12px; }
+    .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .btn.ghost:hover { border-color: var(--teal-dim); }
+    .btn.danger { background: transparent; color: var(--red); border: 1px solid #4a2626; }
+    .btn.danger:hover { background: #2a1414; }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .tabs { display: flex; gap: 6px; margin: 0 0 20px; flex-wrap: wrap; }
+    .tab {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 8px 14px; border-radius: 999px; cursor: pointer; font-weight: 600;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--teal); border-color: var(--teal-dim); background: rgba(79, 209, 197, 0.07); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { padding: 16px 18px; }
+    .stat .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+    .stat .v { font-family: var(--mono); font-size: 27px; margin-top: 4px; }
+    .stat .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .section-head { display: flex; align-items: center; gap: 12px; margin: 24px 0 10px; }
+    .section-head h2 { font-size: 16px; margin: 0; }
+    .section-head .spacer { flex: 1; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr.clickable { cursor: pointer; }
+    tbody tr.clickable:hover { background: rgba(79, 209, 197, 0.04); }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .chip {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+      font-family: var(--mono); letter-spacing: 0.3px; border: 1px solid var(--line); color: var(--muted);
+    }
+    .chip.queued { color: var(--amber); border-color: #574321; background: #221a0d; }
+    .chip.running { color: var(--blue); border-color: #264369; background: #0d1a29; }
+    .chip.completed, .chip.approved { color: var(--green); border-color: #24523a; background: #0d2016; }
+    .chip.failed, .chip.revoked { color: var(--red); border-color: #572929; background: #230f0f; }
+    .chip.partial, .chip.cancelling, .chip.pending { color: var(--amber); border-color: #574321; background: #221a0d; }
+    .chip.cancelled { color: var(--muted); }
+    .empty { padding: 22px; color: var(--muted); text-align: center; }
+    .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .form-grid .wide { grid-column: span 2; }
+    .form-grid .full { grid-column: 1 / -1; }
+    .form-card { padding: 22px; }
+    .form-actions { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+    .notice { background: #221a0d; border: 1px solid #574321; color: var(--amber); padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 14px; }
+    .modal {
+      position: fixed; inset: 0; background: rgba(2, 6, 10, 0.72); z-index: 50;
+      display: grid; place-items: center; padding: 20px;
+    }
+    .modal-box {
+      width: min(980px, 100%); max-height: 88vh; overflow: auto;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      padding: 20px 22px;
+    }
+    .modal-head { display: flex; align-items: center; gap: 12px; }
+    .modal-head h2 { margin: 0; font-size: 18px; }
+    .modal-head .spacer { flex: 1; }
+    .x { background: transparent; border: 0; color: var(--muted); font-size: 24px; cursor: pointer; line-height: 1; }
+    .x:hover { color: var(--text); }
+    .kv { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; font-size: 13px; margin: 14px 0; }
+    .kv .k { color: var(--muted); }
+    pre.logs {
+      background: #070b0f; border: 1px solid var(--line); border-radius: 8px;
+      padding: 12px; height: 52vh; overflow: auto; font-family: var(--mono);
+      font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 12px 0 0;
+    }
+    .log-actions { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    #toast {
+      position: fixed; right: 20px; bottom: 20px; background: #1a2430; border: 1px solid var(--line);
+      color: var(--text); padding: 11px 14px; border-radius: 9px; max-width: 460px;
+      font-size: 13px; z-index: 100; opacity: 0; pointer-events: none; transition: opacity 0.18s;
+    }
+    #toast.show { opacity: 1; }
+    #toast.error { border-color: #572929; color: #ffb4b4; }
+    .invite-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .invite-code {
+      font-family: var(--mono); background: var(--panel-2); border: 1px dashed var(--teal-dim);
+      color: var(--teal); padding: 8px 12px; border-radius: 8px; user-select: all;
+    }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      header { flex-wrap: wrap; }
+    }
+    @media (max-width: 560px) {
+      .grid, .form-grid { grid-template-columns: 1fr; }
+      .form-grid .wide { grid-column: span 1; }
+      main { padding: 16px 14px 60px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark">R</div>
+      <div>ResearchMesh <small>compute share</small></div>
+    </div>
+    <div class="health"><span id="health-dot" class="dot"></span><span id="health-text">not connected</span></div>
+    <div class="spacer"></div>
+    <span class="token-state" id="token-state"></span>
+    <button class="btn ghost small hidden" id="logout-btn">Forget token</button>
+  </header>
+
+  <main>
+    <section id="auth" class="panel auth">
+      <h1>Connect to a ResearchMesh server</h1>
+      <p>Paste an API key with the <code>admin</code> scope. The bootstrap token is stored on the server in <code>admin_key.txt</code> inside the ResearchMesh data directory.</p>
+      <form id="auth-form">
+        <label for="token-input">API key</label>
+        <input id="token-input" type="password" autocomplete="off" placeholder="rm_..." required>
+        <div class="form-actions">
+          <button class="btn" type="submit">Connect</button>
+          <span class="hint">The token stays in this browser's local storage.</span>
+        </div>
+      </form>
+    </section>
+
+    <section id="app" class="hidden">
+      <nav class="tabs">
+        <button class="tab active" data-tab="overview">Overview</button>
+        <button class="tab" data-tab="jobs">Jobs</button>
+        <button class="tab" data-tab="providers">Providers</button>
+        <button class="tab" data-tab="submit">Submit job</button>
+      </nav>
+
+      <section id="tab-overview" class="tab-panel active">
+        <div id="stats-grid" class="grid"></div>
+        <div id="overview-warning"></div>
+        <div class="section-head"><h2>Recent jobs</h2><div class="spacer"></div><button class="btn ghost small" id="refresh-overview">Refresh</button></div>
+        <div class="panel table-wrap"><table>
+          <thead><tr><th>Job</th><th>Status</th><th>Tasks</th><th>Spent</th><th>Created</th></tr></thead>
+          <tbody id="recent-jobs"></tbody>
+        </table></div>
+        <div class="section-head"><h2>Audit trail</h2></div>
+        <div class="panel" id="events-list"><div class="empty">No events yet.</div></div>
+      </section>
+
+      <section id="tab-jobs" class="tab-panel">
+        <div class="section-head">
+          <h2>Jobs</h2><div class="spacer"></div>
+          <select id="job-filter" style="width:190px">
+            <option value="">All statuses</option>
+            <option value="queued">Queued</option>
+            <option value="running">Running</option>
+            <option value="completed">Completed</option>
+            <option value="partial">Partial</option>
+            <option value="failed">Failed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <button class="btn ghost small" id="refresh-jobs">Refresh</button>
+        </div>
+        <div class="panel table-wrap"><table>
+          <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Tasks</th><th>Spent</th><th>Created</th></tr></thead>
+          <tbody id="jobs-table"></tbody>
+        </table></div>
+        <div class="hint">Select a job to inspect tasks, logs and output artifacts.</div>
+      </section>
+
+      <section id="tab-providers" class="tab-panel">
+        <div class="section-head"><h2>Invite</h2><div class="spacer"></div><button class="btn ghost small" id="rotate-invite">Rotate invite</button></div>
+        <div class="panel" style="padding:16px 18px">
+          <div class="invite-row">
+            <span class="invite-code" id="invite-code">unavailable</span>
+            <button class="btn ghost small" id="copy-invite">Copy invite</button>
+          </div>
+          <div class="hint">On the provider machine run: <span class="mono">rmesh provider enroll --server &lt;server-url&gt; --invite &lt;code&gt; --name "Lab GPU"</span></div>
+        </div>
+        <div class="section-head"><h2>Providers</h2><div class="spacer"></div><button class="btn ghost small" id="refresh-providers">Refresh</button></div>
+        <div class="panel table-wrap"><table>
+          <thead><tr><th>Provider</th><th>Status</th><th>Hardware</th><th>Docker</th><th>Tasks</th><th>Credits</th><th>Actions</th></tr></thead>
+          <tbody id="providers-table"></tbody>
+        </table></div>
+      </section>
+
+      <section id="tab-submit" class="tab-panel">
+        <div class="panel form-card">
+          <div class="section-head" style="margin-top:0">
+            <h2>Submit a research job</h2><div class="spacer"></div>
+            <label style="margin:0; display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font-size:13px">
+              <input type="checkbox" id="json-mode" style="width:auto"> Use JSON spec
+            </label>
+          </div>
+          <form id="job-form">
+            <div id="basic-fields" class="form-grid">
+              <div class="wide"><label for="job-name">Job name</label><input id="job-name" required maxlength="120" placeholder="Protein fold sweep"></div>
+              <div><label for="job-credits">Max credits</label><input id="job-credits" type="number" min="0.0001" step="0.0001" value="5"></div>
+              <div><label for="job-priority">Priority</label><input id="job-priority" type="number" min="-100" max="100" step="1" value="0"></div>
+              <div class="wide"><label for="job-image">Container image</label><input id="job-image" required placeholder="python:3.11-slim"></div>
+              <div class="wide"><label for="job-command">Command</label><input id="job-command" placeholder="python -c &quot;print('hello')&quot;"></div>
+              <div><label for="job-cpu">CPU cores</label><input id="job-cpu" type="number" min="0.1" step="0.1" value="1"></div>
+              <div><label for="job-ram">RAM (MB)</label><input id="job-ram" type="number" min="64" step="64" value="512"></div>
+              <div><label for="job-gpu">GPUs</label><input id="job-gpu" type="number" min="0" max="8" step="1" value="0"></div>
+              <div><label for="job-timeout">Timeout (seconds)</label><input id="job-timeout" type="number" min="10" max="604800" step="10" value="600"></div>
+              <div><label for="job-network">Network</label><select id="job-network"><option value="none">none</option><option value="bridge">bridge</option></select></div>
+              <div class="wide"><label for="job-file">Input file (optional)</label><input id="job-file" type="file"></div>
+            </div>
+            <div id="json-fields" class="hidden">
+              <label for="job-json">JobSpec JSON</label>
+              <textarea id="job-json" rows="18" spellcheck="false" placeholder='{"name":"pipeline","max_credits":5,"tasks":[{"name":"prepare","image":"python:3.11-slim","command":["python","-c","print(1)"]}]}'></textarea>
+              <div class="hint">The server validates the DAG, resources and image fields. Upload inputs first and place their artifact ids in each task's inputs list.</div>
+            </div>
+            <div class="form-actions">
+              <button class="btn" type="submit" id="submit-job-btn">Submit job</button>
+              <span class="hint" id="submit-hint"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="job-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="job-modal-title">Job</h2>
+        <span id="job-modal-status"></span>
+        <div class="spacer"></div>
+        <button class="btn danger small" id="job-cancel-btn">Cancel job</button>
+        <button class="x" data-close="job-modal" aria-label="Close">×</button>
+      </div>
+      <div id="job-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="log-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="log-modal-title">Logs</h2>
+        <div class="spacer"></div>
+        <button class="x" data-close="log-modal" aria-label="Close">×</button>
+      </div>
+      <pre class="logs" id="log-output"></pre>
+      <div class="log-actions">
+        <span class="hint" id="log-hint"></span>
+        <button class="btn ghost small" id="log-refresh">Refresh instead of waiting</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    const state = {
+      token: localStorage.getItem("rmesh_token") || "",
+      tab: "overview",
+      jobId: null,
+      jobTimer: null,
+      logTaskId: null,
+      logSeq: 0,
+      logTimer: null,
+      invite: "",
+      stats: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+
+    function toast(message, isError = false) {
+      const el = $("toast");
+      el.textContent = message;
+      el.className = "show" + (isError ? " error" : "");
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => { el.className = ""; }, 4200);
+    }
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({}, options.headers || {});
+      if (state.token) headers["Authorization"] = "Bearer " + state.token;
+      const response = await fetch(path, Object.assign({}, options, { headers }));
+      if (response.status === 401) {
+        logout("The token was rejected. Connect again.");
+        throw new Error("Unauthorized");
+      }
+      const type = response.headers.get("content-type") || "";
+      const body = type.includes("application/json") ? await response.json() : await response.text();
+      if (!response.ok) {
+        const message = body && body.error ? body.error.message : String(body || response.statusText);
+        throw new Error(message);
+      }
+      return body;
+    }
+
+    function showApp() {
+      $("auth").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      $("logout-btn").classList.remove("hidden");
+      $("token-state").textContent = "key " + state.token.slice(0, 10) + "...";
+      activateTab(state.tab);
+      loadOverview();
+    }
+
+    function logout(message) {
+      state.token = "";
+      localStorage.removeItem("rmesh_token");
+      $("app").classList.add("hidden");
+      $("auth").classList.remove("hidden");
+      $("logout-btn").classList.add("hidden");
+      $("token-state").textContent = "";
+      $("health-dot").className = "dot";
+      $("health-text").textContent = "not connected";
+      if (message) toast(message, true);
+    }
+
+    async function init() {
+      $("auth-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const token = $("token-input").value.trim();
+        if (!token) return;
+        state.token = token;
+        try {
+          await api("/api/v1/info");
+          localStorage.setItem("rmesh_token", token);
+          $("token-input").value = "";
+          showApp();
+        } catch (error) {
+          state.token = "";
+          toast(error.message, true);
+        }
+      });
+      $("logout-btn").addEventListener("click", () => logout());
+      if (state.token) {
+        try {
+          await api("/api/v1/info");
+          showApp();
+        } catch (error) {
+          logout(error.message);
+        }
+      }
+      try {
+        const health = await fetch("/health").then((r) => r.json());
+        $("health-dot").className = "dot ok";
+        $("health-text").textContent = "server " + health.version + " - " + health.nodes_online + " online";
+        setInterval(async () => {
+          try {
+            const data = await fetch("/health").then((r) => r.json());
+            $("health-dot").className = "dot ok";
+            $("health-text").textContent = "server " + data.version + " - " + data.nodes_online + " online";
+          } catch (error) {
+            $("health-dot").className = "dot bad";
+            $("health-text").textContent = "server unreachable";
+          }
+        }, 8000);
+      } catch (error) {
+        $("health-dot").className = "dot bad";
+        $("health-text").textContent = "server unreachable";
+      }
+    }
+
+    function activateTab(name) {
+      state.tab = name;
+      document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === name));
+      document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.toggle("active", panel.id === "tab-" + name));
+      if (name === "overview") loadOverview();
+      if (name === "jobs") loadJobs();
+      if (name === "providers") loadProviders();
+    }
+
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => activateTab(tab.dataset.tab));
+    });
+
+    function statCard(label, value, sub) {
+      return `<div class="panel stat"><div class="k">${esc(label)}</div><div class="v">${esc(value)}</div><div class="s">${esc(sub || "")}</div></div>`;
+    }
+
+    function chip(status) {
+      const known = ["queued", "running", "completed", "failed", "partial", "cancelled", "cancelling", "pending", "approved", "revoked"];
+      const safe = known.includes(String(status)) ? String(status) : "queued";
+      return `<span class="chip ${safe}">${esc(status)}</span>`;
+    }
+
+    function time(ts) {
+      if (!ts) return "-";
+      return new Date(ts * 1000).toLocaleString();
+    }
+
+    function credits(value) {
+      return Number(value || 0).toFixed(4);
+    }
+
+    function duration(task) {
+      if (!task.server_started_at) return "-";
+      const end = task.server_finished_at || (Date.now() / 1000);
+      const seconds = Math.max(0, end - task.server_started_at);
+      if (seconds < 60) return seconds.toFixed(1) + "s";
+      if (seconds < 3600) return (seconds / 60).toFixed(1) + "m";
+      return (seconds / 3600).toFixed(2) + "h";
+    }
+
+    async function loadOverview() {
+      try {
+        const jobs = await api("/api/v1/jobs?limit=8");
+        renderRecentJobs(jobs.jobs || []);
+        try {
+          state.stats = await api("/api/v1/admin/stats");
+          renderStats(state.stats);
+          renderEvents(state.stats.events || []);
+          $("overview-warning").innerHTML = "";
+        } catch (error) {
+          state.stats = null;
+          const nodes = await api("/api/v1/nodes");
+          const online = (nodes.nodes || []).filter((node) => node.online).length;
+          $("stats-grid").innerHTML = statCard("Providers online", online, (nodes.nodes || []).length + " registered") +
+            statCard("Jobs queued", (jobs.jobs || []).filter((job) => job.status === "queued").length, "recent page") +
+            statCard("Jobs running", (jobs.jobs || []).filter((job) => job.status === "running").length, "recent page") +
+            statCard("Credits spent", credits((jobs.jobs || []).reduce((sum, job) => sum + Number(job.credits_spent || 0), 0)), "recent page");
+          $("overview-warning").innerHTML = `<div class="notice">Admin scope is required for server-wide totals. Showing the visible job page instead.</div>`;
+          renderEvents([]);
+        }
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    function renderStats(stats) {
+      const nodes = stats.nodes || {};
+      const jobs = stats.jobs || {};
+      const creditTotals = stats.credits || {};
+      $("stats-grid").innerHTML =
+        statCard("Providers online", nodes.online || 0, (nodes.total || 0) + " registered, " + (nodes.pending || 0) + " pending") +
+        statCard("Jobs queued", jobs.queued || 0, (jobs.running || 0) + " running, " + (jobs.cancelling || 0) + " cancelling") +
+        statCard("Research charges", credits(creditTotals.research_charges), "platform fees " + credits(creditTotals.platform_fees)) +
+        statCard("Provider rewards", credits(creditTotals.provider_rewards), "credited to providers");
+    }
+
+    function renderRecentJobs(jobs) {
+      const body = $("recent-jobs");
+      if (!jobs.length) {
+        body.innerHTML = `<tr><td colspan="5" class="empty">No jobs yet.</td></tr>`;
+        return;
+      }
+      body.innerHTML = jobs.map((job) => `
+        <tr class="clickable" data-job="${esc(job.id)}">
+          <td class="mono">${esc(job.name)}<br><span class="muted">${esc(job.id)}</span></td>
+          <td>${chip(job.status)}</td>
+          <td class="mono">${esc(job.completed_tasks)}/${esc(job.total_tasks)}</td>
+          <td class="mono">${credits(job.credits_spent)}</td>
+          <td>${esc(time(job.created_at))}</td>
+        </tr>`).join("");
+      body.querySelectorAll("tr[data-job]").forEach((row) => {
+        row.addEventListener("click", () => openJob(row.dataset.job));
+      });
+    }
+
+    function renderEvents(events) {
+      const el = $("events-list");
+      if (!events.length) {
+        el.innerHTML = `<div class="empty">No events yet.</div>`;
+        return;
+      }
+      el.innerHTML = events.map((event) => `
+        <div style="padding:10px 14px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline">
+          <span class="mono muted" style="min-width:150px">${esc(time(event.created_at))}</span>
+          <span class="chip">${esc(event.kind)}</span>
+          <span>${esc(event.message)}</span>
+        </div>`).join("");
+    }
+
+    async function loadJobs() {
+      try {
+        const filter = $("job-filter").value;
+        const data = await api("/api/v1/jobs?limit=100" + (filter ? "&status=" + encodeURIComponent(filter) : ""));
+        const jobs = data.jobs || [];
+        const body = $("jobs-table");
+        if (!jobs.length) {
+          body.innerHTML = `<tr><td colspan="6" class="empty">No jobs match this filter.</td></tr>`;
+          return;
+        }
+        body.innerHTML = jobs.map((job) => `
+          <tr class="clickable" data-job="${esc(job.id)}">
+            <td class="mono">${esc(job.id)}</td>
+            <td>${esc(job.name)}</td>
+            <td>${chip(job.status)}</td>
+            <td class="mono">${esc(job.completed_tasks)}/${esc(job.total_tasks)} <span class="muted">(${esc(job.failed_tasks)} failed)</span></td>
+            <td class="mono">${credits(job.credits_spent)}</td>
+            <td>${esc(time(job.created_at))}</td>
+          </tr>`).join("");
+        body.querySelectorAll("tr[data-job]").forEach((row) => {
+          row.addEventListener("click", () => openJob(row.dataset.job));
+        });
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    async function openJob(jobId) {
+      state.jobId = jobId;
+      $("job-modal").classList.remove("hidden");
+      $("job-modal-title").textContent = "Job " + jobId;
+      $("job-modal-body").innerHTML = `<div class="empty">Loading...</div>`;
+      await refreshJobDetail();
+      clearInterval(state.jobTimer);
+      state.jobTimer = setInterval(refreshJobDetail, 2500);
+    }
+
+    async function refreshJobDetail() {
+      if (!state.jobId) return;
+      try {
+        const job = await api("/api/v1/jobs/" + encodeURIComponent(state.jobId));
+        $("job-modal-title").textContent = job.name || ("Job " + job.id);
+        $("job-modal-status").innerHTML = chip(job.status);
+        const cancel = $("job-cancel-btn");
+        const terminal = ["completed", "partial", "failed", "cancelled"].includes(job.status);
+        cancel.disabled = terminal || job.cancel_requested;
+        cancel.textContent = job.cancel_requested ? "Cancellation requested" : "Cancel job";
+        const tasks = job.tasks || [];
+        const rows = tasks.map((task) => `
+          <tr>
+            <td class="mono">${esc(task.name)}<br><span class="muted">${esc(task.id)}</span></td>
+            <td>${chip(task.status)}</td>
+            <td class="mono">${esc(task.attempts)}/${esc(task.max_attempts)}</td>
+            <td class="mono">${esc(task.node_id || "-")}</td>
+            <td class="mono">${esc(duration(task))}</td>
+            <td class="mono">${esc(task.exit_code === null || task.exit_code === undefined ? "-" : task.exit_code)}</td>
+            <td>
+              <button class="btn ghost small" data-logs="${esc(task.id)}" data-task-name="${esc(task.name)}">Logs</button>
+            </td>
+          </tr>`).join("");
+        const artifacts = job.artifacts || [];
+        const artifactRows = artifacts.map((artifact) => `
+          <tr>
+            <td>${esc(artifact.name)}</td>
+            <td class="mono">${esc(artifact.sha256.slice(0, 16))}...</td>
+            <td class="mono">${esc(artifact.size_bytes)}</td>
+            <td><button class="btn ghost small" data-artifact="${esc(artifact.id)}" data-name="${esc(artifact.name)}">Download</button></td>
+          </tr>`).join("");
+        $("job-modal-body").innerHTML = `
+          <div class="kv">
+            <div class="k">Job ID</div><div class="mono">${esc(job.id)}</div>
+            <div class="k">Budget</div><div class="mono">${credits(job.max_credits)} credits, remaining ${credits(job.budget_remaining)}</div>
+            <div class="k">Spent</div><div class="mono">${credits(job.credits_spent)} credits</div>
+            <div class="k">Created</div><div>${esc(time(job.created_at))}</div>
+            <div class="k">Started</div><div>${esc(time(job.started_at))}</div>
+            <div class="k">Finished</div><div>${esc(time(job.finished_at))}</div>
+          </div>
+          <div class="section-head"><h2>Tasks</h2></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Task</th><th>Status</th><th>Attempts</th><th>Provider</th><th>Duration</th><th>Exit</th><th></th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="7" class="empty">No tasks.</td></tr>`}</tbody>
+          </table></div>
+          <div class="section-head"><h2>Output artifacts</h2></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Name</th><th>SHA-256</th><th>Bytes</th><th></th></tr></thead>
+            <tbody>${artifactRows || `<tr><td colspan="4" class="empty">No output artifacts.</td></tr>`}</tbody>
+          </table></div>`;
+        $("job-modal-body").querySelectorAll("button[data-logs]").forEach((button) => {
+          button.addEventListener("click", () => openLogs(button.dataset.logs, button.dataset.taskName));
+        });
+        $("job-modal-body").querySelectorAll("button[data-artifact]").forEach((button) => {
+          button.addEventListener("click", () => downloadArtifact(button.dataset.artifact, button.dataset.name));
+        });
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    $("job-cancel-btn").addEventListener("click", async () => {
+      if (!state.jobId) return;
+      if (!confirm("Cancel this job? Queued tasks stop immediately and running containers are killed.")) return;
+      try {
+        await api("/api/v1/jobs/" + encodeURIComponent(state.jobId) + "/cancel", { method: "POST" });
+        toast("Cancellation requested.");
+        refreshJobDetail();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+
+    document.querySelectorAll("[data-close]").forEach((button) => {
+      button.addEventListener("click", () => closeModal(button.dataset.close));
+    });
+
+    function closeModal(id) {
+      $(id).classList.add("hidden");
+      if (id === "job-modal") {
+        clearInterval(state.jobTimer);
+        state.jobTimer = null;
+        state.jobId = null;
+      }
+      if (id === "log-modal") {
+        clearInterval(state.logTimer);
+        state.logTimer = null;
+        state.logTaskId = null;
+      }
+    }
+
+    async function openLogs(taskId, taskName) {
+      state.logTaskId = taskId;
+      state.logSeq = 0;
+      $("log-modal").classList.remove("hidden");
+      $("log-modal-title").textContent = "Logs - " + taskName;
+      $("log-output").textContent = "";
+      $("log-hint").textContent = "Polling every 1.5s";
+      await pullLogs();
+      clearInterval(state.logTimer);
+      state.logTimer = setInterval(pullLogs, 1500);
+    }
+
+    async function pullLogs() {
+      if (!state.logTaskId) return;
+      try {
+        const data = await api("/api/v1/tasks/" + encodeURIComponent(state.logTaskId) + "/logs?after_seq=" + state.logSeq);
+        const output = $("log-output");
+        (data.chunks || []).forEach((chunk) => {
+          const prefix = chunk.stream === "stderr" ? "[stderr] " : chunk.stream === "system" ? "[system] " : "";
+          output.appendChild(document.createTextNode(prefix + chunk.chunk));
+        });
+        state.logSeq = data.next_seq || state.logSeq;
+        if (output.textContent.length > 0) output.scrollTop = output.scrollHeight;
+        $("log-hint").textContent = data.truncated ? "Log output was truncated at the server cap." : "Polling every 1.5s";
+      } catch (error) {
+        clearInterval(state.logTimer);
+        $("log-hint").textContent = "Stopped: " + error.message;
+      }
+    }
+
+    $("log-refresh").addEventListener("click", pullLogs);
+
+    async function downloadArtifact(artifactId, name) {
+      try {
+        const response = await fetch("/api/v1/artifacts/" + encodeURIComponent(artifactId), {
+          headers: { Authorization: "Bearer " + state.token }
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error ? body.error.message : "Download failed");
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name || artifactId;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    async function loadProviders() {
+      try {
+        const data = await api("/api/v1/nodes?limit=500");
+        const nodes = data.nodes || [];
+        const body = $("providers-table");
+        if (!nodes.length) {
+          body.innerHTML = `<tr><td colspan="7" class="empty">No providers enrolled yet. Share the invite code to add one.</td></tr>`;
+        } else {
+          body.innerHTML = nodes.map((node) => `
+            <tr>
+              <td>${esc(node.name)}<br><span class="mono muted">${esc(node.id)}</span></td>
+              <td>${chip(node.status)} ${node.online ? '<span class="chip completed">online</span>' : '<span class="chip">offline</span>'}</td>
+              <td>${esc(node.cpu_cores)} cores<br><span class="muted">${esc(node.gpu_name || "no GPU")}${node.gpu_count ? " x" + esc(node.gpu_count) : ""}</span><br><span class="mono muted">${esc(Math.round(node.ram_total_mb))} MB RAM</span></td>
+              <td>${node.docker_available ? '<span class="chip completed">ready</span>' : '<span class="chip failed">missing</span>'}${node.gpu_docker ? '<br><span class="mono muted">nvidia runtime</span>' : ""}</td>
+              <td class="mono">${esc(node.tasks_completed)} done<br><span class="muted">${esc(node.tasks_failed)} failed</span></td>
+              <td class="mono">${credits(node.credits_earned)}</td>
+              <td>
+                ${node.status === "approved"
+                  ? `<button class="btn danger small" data-node="${esc(node.id)}" data-status="revoked">Revoke</button>`
+                  : `<button class="btn small" data-node="${esc(node.id)}" data-status="approved">Approve</button>`}
+              </td>
+            </tr>`).join("");
+          body.querySelectorAll("button[data-node]").forEach((button) => {
+            button.addEventListener("click", async () => {
+              const status = button.dataset.status;
+              if (status === "revoked" && !confirm("Revoke this provider? It will stop receiving tasks.")) return;
+              try {
+                await api("/api/v1/admin/nodes/" + encodeURIComponent(button.dataset.node), {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ status })
+                });
+                toast("Provider updated.");
+                loadProviders();
+              } catch (error) {
+                toast(error.message, true);
+              }
+            });
+          });
+        }
+        try {
+          const invite = await api("/api/v1/admin/invite");
+          state.invite = invite.invite_code || "";
+          $("invite-code").textContent = state.invite || "unavailable";
+        } catch (error) {
+          $("invite-code").textContent = "admin scope required";
+        }
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    $("copy-invite").addEventListener("click", async () => {
+      if (!state.invite) return;
+      try {
+        await navigator.clipboard.writeText(state.invite);
+        toast("Invite code copied.");
+      } catch (error) {
+        toast("Copy failed. Select the code manually.", true);
+      }
+    });
+
+    $("rotate-invite").addEventListener("click", async () => {
+      if (!confirm("Rotate the invite code? Existing enrolled providers stay connected.")) return;
+      try {
+        const data = await api("/api/v1/admin/invite/rotate", { method: "POST" });
+        state.invite = data.invite_code;
+        $("invite-code").textContent = state.invite;
+        toast("Invite code rotated.");
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+
+    $("refresh-overview").addEventListener("click", loadOverview);
+    $("refresh-jobs").addEventListener("click", loadJobs);
+    $("refresh-providers").addEventListener("click", loadProviders);
+    $("job-filter").addEventListener("change", loadJobs);
+
+    $("json-mode").addEventListener("change", (event) => {
+      $("basic-fields").classList.toggle("hidden", event.target.checked);
+      $("json-fields").classList.toggle("hidden", !event.target.checked);
+    });
+
+    function splitCommand(text) {
+      const parts = [];
+      let current = "";
+      let quote = null;
+      for (let index = 0; index < text.length; index += 1) {
+        const char = text[index];
+        if (quote) {
+          if (char === quote) quote = null;
+          else current += char;
+        } else if (char === '"' || char === "'") {
+          quote = char;
+        } else if (/\s/.test(char)) {
+          if (current) { parts.push(current); current = ""; }
+        } else {
+          current += char;
+        }
+      }
+      if (current) parts.push(current);
+      return parts;
+    }
+
+    $("job-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("submit-job-btn");
+      button.disabled = true;
+      $("submit-hint").textContent = "Submitting...";
+      try {
+        let spec;
+        if ($("json-mode").checked) {
+          spec = JSON.parse($("job-json").value);
+        } else {
+          let inputIds = [];
+          const file = $("job-file").files[0];
+          if (file) {
+            $("submit-hint").textContent = "Uploading input...";
+            const form = new FormData();
+            form.append("file", file);
+            const artifact = await api("/api/v1/artifacts", { method: "POST", body: form });
+            inputIds = [artifact.id];
+          }
+          spec = {
+            name: $("job-name").value.trim(),
+            description: "",
+            priority: Number($("job-priority").value || 0),
+            max_credits: Number($("job-credits").value || 0),
+            tasks: [{
+              name: "main",
+              image: $("job-image").value.trim(),
+              command: splitCommand($("job-command").value || ""),
+              env: {},
+              resources: {
+                cpu_cores: Number($("job-cpu").value || 1),
+                ram_mb: Number($("job-ram").value || 512),
+                gpu_count: Number($("job-gpu").value || 0),
+                gpu_vram_mb: 0,
+                network: $("job-network").value
+              },
+              timeout_s: Number($("job-timeout").value || 600),
+              max_attempts: 1,
+              retry_on_failure: false,
+              depends_on: [],
+              inputs: inputIds,
+              output_path: "output"
+            }]
+          };
+        }
+        const job = await api("/api/v1/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(spec)
+        });
+        $("submit-hint").textContent = "Queued " + job.id;
+        toast("Job submitted: " + job.id);
+        activateTab("jobs");
+        openJob(job.id);
+      } catch (error) {
+        $("submit-hint").textContent = "";
+        toast(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

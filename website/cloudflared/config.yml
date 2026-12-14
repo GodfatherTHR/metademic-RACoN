@@ -1,0 +1,41 @@
+# Cloudflare Tunnel ingress for racon.metademic.org
+#
+# Copy this file to %USERPROFILE%\.cloudflared\config.yml after `cloudflared tunnel create racon`.
+# Replace <TUNNEL_UUID> with the id printed by that command.
+#
+# Routing:
+#   /v1/*, /health, /admin, /api/* -> unified RACoN backend on 127.0.0.1:8765
+#   everything else                -> website container on 127.0.0.1:8081
+#
+# Worker ingress (/enroll, /heartbeat, /tasks/*) is intentionally not exposed here; workers
+# reach the coordinator over the tailnet.
+#
+# Both services bind to loopback only. The tunnel is the only public entry point.
+
+tunnel: <your-tunnel-id>
+credentials-file: <path-to>/credentials.json
+
+ingress:
+  - hostname: racon.metademic.org
+    path: ^/v1/.*
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/health$
+    service: http://127.0.0.1:8765
+  # Admin dashboard and its polling API.
+  - hostname: racon.metademic.org
+    path: ^/admin(/.*)?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/api/.*
+    service: http://127.0.0.1:8765
+  # OpenAI clients that omit /v1 from their base URL still reach the API.
+  - hostname: racon.metademic.org
+    path: ^/chat/completions/?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    path: ^/models/?$
+    service: http://127.0.0.1:8765
+  - hostname: racon.metademic.org
+    service: http://127.0.0.1:8081
+  - service: http_status:404

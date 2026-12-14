@@ -1,0 +1,11 @@
+[Unit]
+Description=RACoN container watchdog
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/racon
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/racon/deploy/linux/watchdog.sh
+Nice=10
