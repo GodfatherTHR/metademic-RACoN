@@ -447,6 +447,7 @@ export function createWorker(options = {}) {
   };
 
   let engine = options.engine || null;
+  const taskControllers = new Map();
   let engineChecked = false;
   let modelsCache = [];
   let modelsCacheAt = 0;
@@ -569,8 +570,20 @@ export function createWorker(options = {}) {
     } else if (ack.status === 'ok' && state.trustState !== 'approved') {
       state.trustState = 'approved';
     }
-    if (Array.isArray(ack.commands) && ack.commands.includes('re_enroll')) {
-      await enroll();
+    if (Array.isArray(ack.commands)) {
+      for (const command of ack.commands) {
+        if (typeof command === 'string' && command.startsWith('cancel:')) {
+          const taskId = command.slice('cancel:'.length);
+          const controller = taskControllers.get(taskId);
+          if (controller && !controller.signal.aborted) {
+            controller.abort();
+            log(`cancelled task ${taskId} by coordinator`);
+          }
+        }
+      }
+      if (ack.commands.includes('re_enroll')) {
+        await enroll();
+      }
     }
     persist();
     return ack;
@@ -747,6 +760,7 @@ export function createWorker(options = {}) {
       return false;
     }
     const controller = new AbortController();
+    taskControllers.set(task.task_id, controller);
     if (cancelsCurrent) controller.abort();
     state.currentTask = task.task_id;
     state.activeTasks.add(task.task_id);
@@ -771,6 +785,7 @@ export function createWorker(options = {}) {
       state.lastError = `report failed: ${caught.message}`;
       log(state.lastError);
     } finally {
+      taskControllers.delete(task.task_id);
       state.currentTask = '';
       state.activeTasks.delete(task.task_id);
       persist(true);

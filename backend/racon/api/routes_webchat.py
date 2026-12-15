@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import time
+from contextlib import aclosing
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import APIRouter
@@ -38,7 +39,7 @@ router = APIRouter(prefix="/api/v1/network", tags=["Web Chat Bridge"])
 ONLINE_WINDOW_SECONDS = 30.0
 #: Only nodes advertising this feature can stream a chat answer.
 STREAMING_FEATURE = "streaming_chat"
-STREAM_TIMEOUT_SECONDS = float(os.environ.get("RACON_WEBCHAT_STREAM_TIMEOUT", "240"))
+STREAM_TIMEOUT_SECONDS = float(os.environ.get("RACON_WEBCHAT_STREAM_TIMEOUT", "1800"))
 #: The web chat waits at most this long for a node's first token before it falls back
 #: to the server model. A node that is "free" but cannot actually start a stream must
 #: not hold the visitor for the coordinator's full cold-load budget.
@@ -79,14 +80,19 @@ def _pick_model(node: Any) -> Optional[str]:
     return max(models, key=lambda name: parse_parameter_count(name) or 0.0)
 
 
-def _describe_node(node: Any, now: float) -> dict[str, Any]:
+def _describe_node(
+    node: Any, now: float, ledger_tasks: Optional[list[str]] = None
+) -> dict[str, Any]:
     age = max(0.0, now - float(getattr(node, "last_heartbeat", 0.0) or 0.0))
     approved = getattr(node.trust_state, "value", "") == "approved"
     online = approved and age <= ONLINE_WINDOW_SECONDS
     features = [str(item) for item in (getattr(node, "features", None) or [])]
     streaming = STREAMING_FEATURE in features
     slots = max(1, int(getattr(node, "slots", 1) or 1))
-    active = [str(item) for item in (getattr(node, "active_tasks", None) or [])]
+    active = {str(item) for item in (getattr(node, "active_tasks", None) or [])}
+    if ledger_tasks:
+        active.update(str(item) for item in ledger_tasks)
+    active = sorted(active)
     model = _pick_model(node)
     capacity = node_capacity(node)
 
@@ -138,12 +144,21 @@ def _rank(entry: dict[str, Any]) -> tuple:
 
 def _describe_nodes() -> list[dict[str, Any]]:
     try:
-        records = get_coordinator_state().registry.list_nodes()
+        state = get_coordinator_state()
+        records = state.registry.list_nodes()
     except Exception as exc:  # pragma: no cover - availability must always answer
         logger.warning("Web chat availability could not read the registry: %s", exc)
         return []
     now = time.time()
-    return sorted((_describe_node(node, now) for node in records), key=_rank)
+    entries: list[dict[str, Any]] = []
+    for node in records:
+        ledger_tasks: list[str] = []
+        try:
+            ledger_tasks = state.tasks.busy_task_ids_for_node(str(node.node_id))
+        except Exception:
+            ledger_tasks = []
+        entries.append(_describe_node(node, now, ledger_tasks))
+    return sorted(entries, key=_rank)
 
 
 @router.get("/availability")
@@ -192,21 +207,24 @@ async def _node_sse(
 
     async def pump() -> None:
         try:
-            async for event in dispatcher.open_stream(
-                worker_id=request.node_id,
-                model_name=model,
-                messages=request.messages,
-                options=options,
-                timeout_s=STREAM_TIMEOUT_SECONDS,
-                # A warm model gets its short budget, a cold one gets the cap below so
-                # the chat falls back to the server model quickly instead of waiting
-                # through a minutes-long cold load.
-                first_token_timeout_s=min(
-                    first_token_timeout(loaded_models or (), model),
-                    WEBCHAT_NODE_FIRST_TOKEN_SECONDS,
-                ),
-            ):
-                await queue.put(event)
+            async with aclosing(
+                dispatcher.open_stream(
+                    worker_id=request.node_id,
+                    model_name=model,
+                    messages=request.messages,
+                    options=options,
+                    timeout_s=STREAM_TIMEOUT_SECONDS,
+                    # A warm model gets its short budget, a cold one gets the cap below so
+                    # the chat falls back to the server model quickly instead of waiting
+                    # through a minutes-long cold load.
+                    first_token_timeout_s=min(
+                        first_token_timeout(loaded_models or (), model),
+                        WEBCHAT_NODE_FIRST_TOKEN_SECONDS,
+                    ),
+                )
+            ) as stream:
+                async for event in stream:
+                    await queue.put(event)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - never end a stream silently

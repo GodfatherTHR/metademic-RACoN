@@ -105,8 +105,9 @@ class NodeRegistry:
         # 3. Determine initial trust state. Re-enrollment must not silently reset an
         # operator decision: an approved node stays approved, a pending node stays pending,
         # and a revoked identity cannot rejoin with the public join code.
-        trust_state = TrustState.APPROVED if auto_approve else TrustState.PENDING
+        now = time.time()
         with self._lock:
+            trust_state = TrustState.APPROVED if auto_approve else TrustState.PENDING
             previous = self._nodes.get(request.node_id)
             if previous is not None:
                 if previous.trust_state == TrustState.REVOKED:
@@ -123,25 +124,68 @@ class NodeRegistry:
                 elif previous.trust_state == TrustState.PENDING:
                     trust_state = TrustState.PENDING
 
-        token = secrets.token_urlsafe(32)
-        token_expiry = time.time() + SESSION_TTL_SECONDS
+            # Re-enrollment is idempotent for a live node with the same key. Rotating
+            # the session token on every re-enroll makes two legitimate worker instances
+            # (for example a service and an interactive CLI) invalidate each other in a
+            # tight 401 -> re-enroll loop and floods /tasks/progress with stale tokens.
+            # Keep the existing token while valid and preserve live runtime state too.
+            # This whole decision+store is under one lock so concurrent re-enrolls
+            # receive the same token instead of each minting a newer one.
+            reuse_previous = (
+                previous is not None
+                and previous.public_key_hex == request.public_key_hex
+                and bool(previous.session_token)
+                and (
+                    previous.session_token_expiry is None
+                    or previous.session_token_expiry > now
+                )
+            )
+            if reuse_previous and previous is not None:
+                token = str(previous.session_token)
+                token_expiry = float(
+                    previous.session_token_expiry or (now + SESSION_TTL_SECONDS)
+                )
+                record = NodeRecord(
+                    node_id=request.node_id,
+                    public_key_hex=request.public_key_hex,
+                    role=request.role,
+                    trust_state=trust_state,
+                    capabilities=request.capabilities,
+                    registered_at=previous.registered_at,
+                    last_heartbeat=now,
+                    session_token=token,
+                    session_token_expiry=token_expiry,
+                    cpu_util_pct=previous.cpu_util_pct,
+                    ram_available_mb=request.capabilities.ram_available_mb,
+                    gpu_util_pct=previous.gpu_util_pct,
+                    gpu_vram_free_mb=previous.gpu_vram_free_mb,
+                    active_tasks=list(previous.active_tasks),
+                    models=list(request.models) or list(previous.models),
+                    features=list(request.features) or list(previous.features),
+                    loaded_models=list(previous.loaded_models),
+                    slots=int(previous.slots),
+                    supervisor_restarts=previous.supervisor_restarts,
+                    model_swaps=previous.model_swaps,
+                    runtime_reported_at=previous.runtime_reported_at,
+                )
+            else:
+                token = secrets.token_urlsafe(32)
+                token_expiry = now + SESSION_TTL_SECONDS
+                record = NodeRecord(
+                    node_id=request.node_id,
+                    public_key_hex=request.public_key_hex,
+                    role=request.role,
+                    trust_state=trust_state,
+                    capabilities=request.capabilities,
+                    registered_at=now,
+                    last_heartbeat=now,
+                    session_token=token,
+                    session_token_expiry=token_expiry,
+                    ram_available_mb=request.capabilities.ram_available_mb,
+                    models=list(request.models),
+                    features=list(request.features),
+                )
 
-        record = NodeRecord(
-            node_id=request.node_id,
-            public_key_hex=request.public_key_hex,
-            role=request.role,
-            trust_state=trust_state,
-            capabilities=request.capabilities,
-            registered_at=time.time(),
-            last_heartbeat=time.time(),
-            session_token=token,
-            session_token_expiry=token_expiry,
-            ram_available_mb=request.capabilities.ram_available_mb,
-            models=list(request.models),
-            features=list(request.features),
-        )
-
-        with self._lock:
             self._nodes[request.node_id] = record
 
         msg = (
@@ -160,8 +204,18 @@ class NodeRegistry:
             message=msg,
         )
 
-    def record_heartbeat(self, message: HeartbeatMessage) -> HeartbeatAck:
-        """Process periodic heartbeat from an enrolled worker."""
+    def record_heartbeat(
+        self,
+        message: HeartbeatMessage,
+        known_active_tasks: Optional[List[str]] = None,
+    ) -> HeartbeatAck:
+        """Process periodic heartbeat from an enrolled worker.
+
+        ``known_active_tasks`` are tasks the coordinator's own ledger still sees as
+        running on this node. They are merged with the worker-reported list so a
+        duplicate or stale worker process reporting an empty list cannot mark a busy
+        node free and make availability flap.
+        """
         with self._lock:
             record = self._nodes.get(message.node_id)
             if not record:
@@ -186,7 +240,10 @@ class NodeRegistry:
             record.last_heartbeat = now
             record.cpu_util_pct = message.cpu_util_pct
             record.ram_available_mb = message.ram_available_mb
-            record.active_tasks = message.active_tasks
+            active = {str(item) for item in (message.active_tasks or [])}
+            if known_active_tasks:
+                active.update(str(item) for item in known_active_tasks)
+            record.active_tasks = sorted(active)
             # Refresh the routing inventory so a model installed or removed after
             # enrollment is visible to the network gateway on the next heartbeat.
             if message.models_reported:
@@ -241,6 +298,15 @@ class NodeRegistry:
                         record.loaded_models = []
                         stale_nodes.append(node_id)
         return stale_nodes
+
+    def release_task(self, node_id: str, task_id: str) -> None:
+        """Remove a completed task from a node's live active-task list immediately."""
+        with self._lock:
+            record = self._nodes.get(node_id)
+            if record is not None and task_id in record.active_tasks:
+                record.active_tasks = [
+                    item for item in record.active_tasks if item != task_id
+                ]
 
     def authenticate_session(self, node_id: str, token: str) -> bool:
         """Verify that a node has a valid, non-expired session token and is approved."""

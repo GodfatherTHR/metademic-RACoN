@@ -233,11 +233,22 @@ class TaskProgressMessage(BaseModel):
 
     node_id: str = Field(..., min_length=8, max_length=64)
     task_id: str = Field(..., min_length=8, max_length=64)
-    session_token: str = Field(..., min_length=16, max_length=256)
+    # Empty/short tokens are accepted at schema level so the route can answer 401
+    # (session invalid) instead of 422 and let older workers re-enroll cleanly.
+    session_token: str = Field(default="", max_length=256)
     seq: int = Field(..., ge=0)
     delta: Dict[str, Any] = Field(default_factory=dict)
     finish_reason: Optional[str] = Field(None, max_length=64)
     timestamp: float = Field(default_factory=time.time)
+
+    @field_validator("delta", mode="before")
+    @classmethod
+    def _coerce_delta(cls, value: Any) -> Dict[str, Any]:
+        if value is None:
+            return {}
+        if isinstance(value, str):
+            return {"content": value}
+        return value
 
 
 class TaskCancelMessage(BaseModel):

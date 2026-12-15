@@ -190,7 +190,25 @@ async def enroll_worker(req: EnrollmentRequest, request: Request) -> EnrollmentR
 async def receive_heartbeat(msg: HeartbeatMessage, request: Request) -> HeartbeatAck:
     """Record a heartbeat and live telemetry from an enrolled worker."""
     state = get_coordinator_state()
-    ack = state.registry.record_heartbeat(msg)
+    try:
+        known_active_tasks = state.tasks.active_task_ids_for_node(msg.node_id)
+    except Exception:
+        known_active_tasks = []
+    ack = state.registry.record_heartbeat(msg, known_active_tasks=known_active_tasks)
+    try:
+        pending = state.tasks.pending_cancellations(msg.node_id)
+        if pending:
+            existing = set(ack.commands)
+            for cancellation in pending:
+                command = f"cancel:{cancellation.task_id}"
+                if command in existing:
+                    continue
+                if len(ack.commands) >= 16:
+                    break
+                ack.commands.append(command)
+                existing.add(command)
+    except Exception as exc:
+        logger.debug("Could not attach cancellation commands: %s", exc)
 
     try:
         from racon.coordinator.leases import get_lease_ledger
@@ -310,6 +328,7 @@ async def report_task_result(result: TaskResultEnvelope, request: Request) -> Di
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to record task result"
         )
+    state.registry.release_task(result.node_id, result.task_id)
 
     try:
         from ..network.broker import get_delta_broker, task_channel

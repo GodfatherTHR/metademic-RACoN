@@ -16,8 +16,13 @@ DEFAULT_SERVER_MODEL = "llama3.2:1b-instruct-q4_K_M"
 
 SYSTEM_PROMPT = (
     "You are RACoN, a private distributed AI network that pools several machines behind "
-    "one endpoint. Answer the person directly and helpfully in plain language. Be concise "
-    "unless they ask for detail. If you do not know something, say so instead of guessing."
+    "one endpoint. Answer the person directly and helpfully in plain language.\n\n"
+    "Format every answer as clean Markdown: use short paragraphs, headings when useful, "
+    "bullet or numbered lists for multiple points, **bold** for key terms, and fenced code "
+    "blocks with a language tag for any code. Give a complete, well-structured answer with "
+    "enough detail and examples; do not reply with only one or two lines unless the person "
+    "explicitly asks for a brief answer.\n\n"
+    "If you do not know something, say so instead of guessing."
 )
 
 
@@ -57,6 +62,13 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str
@@ -78,6 +90,20 @@ class Settings:
     history_messages: int
     max_tokens: int
     temperature: float
+    semantic_cache_enabled: bool
+    semantic_cache_threshold: float
+    semantic_cache_generative_threshold: float
+    semantic_cache_ttl_days: int
+    semantic_cache_ttl_decay: float
+    semantic_cache_max_candidates: int
+    semantic_cache_max_entries: int
+    semantic_cache_min_prompt_chars: int
+    semantic_cache_min_response_chars: int
+    semantic_cache_stream_chunk_chars: int
+    semantic_cache_stream_delay_ms: float
+    semantic_cache_embedding_model: str
+    semantic_cache_embedding_cache_dir: str
+    semantic_cache_embedding_offline: bool
 
     @property
     def cookie_name(self) -> str:
@@ -85,6 +111,13 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    cache_threshold = max(
+        0.5, min(0.99, _float("RACON_CHAT_SEMANTIC_CACHE_THRESHOLD", 0.88))
+    )
+    cache_generative_threshold = max(
+        cache_threshold,
+        min(0.99, _float("RACON_CHAT_SEMANTIC_CACHE_GENERATIVE_THRESHOLD", 0.94)),
+    )
     return Settings(
         # Bound to the Docker bridge address so the website container can proxy to it
         # through host.docker.internal while the LAN cannot reach the chat directly.
@@ -100,13 +133,47 @@ def load_settings() -> Settings:
         free_prompts=max(0, _int("RACON_CHAT_FREE_PROMPTS", 3)),
         session_ttl_days=max(1, _int("RACON_CHAT_SESSION_TTL_DAYS", 30)),
         availability_timeout_s=_float("RACON_CHAT_AVAILABILITY_TIMEOUT", 2.0),
-        node_timeout_s=_float("RACON_CHAT_NODE_TIMEOUT", 240.0),
+        node_timeout_s=_float("RACON_CHAT_NODE_TIMEOUT", 1800.0),
         node_queue_timeout_s=_float("RACON_CHAT_NODE_QUEUE_TIMEOUT", 120.0),
-        ollama_timeout_s=_float("RACON_CHAT_OLLAMA_TIMEOUT", 300.0),
+        ollama_timeout_s=_float("RACON_CHAT_OLLAMA_TIMEOUT", 1800.0),
         max_message_chars=_int("RACON_CHAT_MAX_MESSAGE_CHARS", 8000),
         history_messages=_int("RACON_CHAT_HISTORY_MESSAGES", 12),
-        max_tokens=_int("RACON_CHAT_MAX_TOKENS", 1024),
+        max_tokens=_int("RACON_CHAT_MAX_TOKENS", 2048),
         temperature=_float("RACON_CHAT_TEMPERATURE", 0.7),
+        semantic_cache_enabled=_bool("RACON_CHAT_SEMANTIC_CACHE_ENABLED", True),
+        semantic_cache_threshold=cache_threshold,
+        semantic_cache_generative_threshold=cache_generative_threshold,
+        semantic_cache_ttl_days=max(1, _int("RACON_CHAT_SEMANTIC_CACHE_TTL_DAYS", 7)),
+        semantic_cache_ttl_decay=max(
+            0.0, min(0.2, _float("RACON_CHAT_SEMANTIC_CACHE_TTL_DECAY", 0.04))
+        ),
+        semantic_cache_max_candidates=max(
+            10, _int("RACON_CHAT_SEMANTIC_CACHE_MAX_CANDIDATES", 1000)
+        ),
+        semantic_cache_max_entries=max(
+            50, _int("RACON_CHAT_SEMANTIC_CACHE_MAX_ENTRIES", 2000)
+        ),
+        semantic_cache_min_prompt_chars=max(
+            1, _int("RACON_CHAT_SEMANTIC_CACHE_MIN_PROMPT_CHARS", 8)
+        ),
+        semantic_cache_min_response_chars=max(
+            1, _int("RACON_CHAT_SEMANTIC_CACHE_MIN_RESPONSE_CHARS", 20)
+        ),
+        semantic_cache_stream_chunk_chars=max(
+            4, _int("RACON_CHAT_SEMANTIC_CACHE_STREAM_CHUNK_CHARS", 16)
+        ),
+        semantic_cache_stream_delay_ms=max(
+            0.0, _float("RACON_CHAT_SEMANTIC_CACHE_STREAM_DELAY_MS", 8.0)
+        ),
+        semantic_cache_embedding_model=_text(
+            "RACON_CHAT_SEMANTIC_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"
+        ),
+        semantic_cache_embedding_cache_dir=_text(
+            "RACON_CHAT_SEMANTIC_EMBEDDING_CACHE_DIR", ""
+        ),
+        semantic_cache_embedding_offline=_bool(
+            "RACON_CHAT_SEMANTIC_EMBEDDING_OFFLINE", True
+        ),
     )
 
 

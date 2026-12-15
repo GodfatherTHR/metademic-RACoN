@@ -13,7 +13,7 @@ import os
 import time
 import uuid
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import engine
+import semantic_cache
 from config import settings
 from db import (
     WebChatConversation,
@@ -65,6 +66,11 @@ _auth_hits: dict[str, deque] = defaultdict(deque)
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_db()
+    try:
+        cache_info = await asyncio.to_thread(semantic_cache.prepare)
+        logger.info("Semantic cache ready: %s", cache_info)
+    except Exception as exc:  # noqa: BLE001 - cache warmup must not block start
+        logger.warning("Semantic cache warmup failed: %s", exc)
     logger.info(
         "RACoN web chat listening on %s:%s (server model %s)",
         settings.host,
@@ -281,11 +287,37 @@ async def health() -> dict[str, Any]:
 # --------------------------------------------------------------------------- state
 
 
+async def _network_payload(force: bool = False) -> dict[str, Any]:
+    availability = await engine.check_availability(force=force)
+    return {
+        "reachable": availability["reachable"],
+        "free_count": availability["free_count"],
+        "online_count": availability["online_count"],
+        "nodes": [
+            {
+                "node_id": node.get("node_id"),
+                "free": node.get("free"),
+                "reason": node.get("reason"),
+                "model": node.get("model"),
+                "idle_pct": node.get("idle_pct"),
+                "active_tasks": len(node.get("active_tasks") or []),
+                "slots": node.get("slots"),
+            }
+            for node in availability["nodes"]
+        ],
+    }
+
+
+@app.get("/chat/api/network")
+async def network_status() -> dict[str, Any]:
+    return await _network_payload(force=True)
+
+
 @app.get("/chat/api/bootstrap")
 async def bootstrap(request: Request) -> dict[str, Any]:
     row = _load_session(request)
     user = _load_user(row.user_id) if row else None
-    availability = await engine.check_availability()
+    network = await _network_payload()
     return {
         "authenticated": user is not None,
         "user": (
@@ -295,23 +327,7 @@ async def bootstrap(request: Request) -> dict[str, Any]:
         ),
         "allowance": _allowance(row),
         "server_model": settings.server_model,
-        "network": {
-            "reachable": availability["reachable"],
-            "free_count": availability["free_count"],
-            "online_count": availability["online_count"],
-            "nodes": [
-                {
-                    "node_id": node.get("node_id"),
-                    "free": node.get("free"),
-                    "reason": node.get("reason"),
-                    "model": node.get("model"),
-                    "idle_pct": node.get("idle_pct"),
-                    "active_tasks": len(node.get("active_tasks") or []),
-                    "slots": node.get("slots"),
-                }
-                for node in availability["nodes"]
-            ],
-        },
+        "network": network,
     }
 
 
@@ -505,6 +521,22 @@ def _caller_identity(request: Request, row: WebChatSession) -> dict[str, Any]:
     return {"auth": auth, "label": label, "client_ip": _client_ip(request)}
 
 
+def _chunk_text(text: str, size: int = 120) -> list[str]:
+    if len(text) <= size:
+        return [text]
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + size)
+        if end < len(text):
+            cut = max(text.rfind("\n", start, end), text.rfind(" ", start, end))
+            if cut > start:
+                end = cut + 1
+        chunks.append(text[start:end])
+        start = end
+    return chunks
+
+
 async def _answer_stream(
     request: Request,
     row: WebChatSession,
@@ -545,6 +577,69 @@ async def _answer_stream(
                     conversation.updated_at = utcnow()
         return duration_ms
 
+    # Cache lookup and storage are allowed for any self-contained prompt. The cache
+    # module itself rejects generic follow-ups and context-dependent prompts (e.g.
+    # "tell me more", "this article", "how does it work") so answers are never
+    # replayed across unrelated context.
+    allow_lookup = settings.semantic_cache_enabled
+    allow_store = settings.semantic_cache_enabled
+    cached: Optional[dict[str, Any]] = None
+    if allow_lookup:
+        try:
+            cached = await asyncio.to_thread(semantic_cache.lookup, prompt)
+        except Exception as exc:  # noqa: BLE001 - cache failure must never break chat
+            logger.warning("Semantic cache lookup failed: %s", exc)
+            cached = None
+
+    if cached and str(cached.get("response") or "").strip():
+        source = "cache"
+        node_id = str(cached.get("node_id") or "")
+        model = str(cached.get("model") or settings.server_model)
+        content = str(cached.get("response") or "")
+        parts.append(content)
+        similarity = round(float(cached.get("similarity") or 1.0), 4)
+        logger.info(
+            "Semantic cache hit (similarity %.3f, %d chars)", similarity, len(content)
+        )
+        yield _frame(
+            {
+                "type": "meta",
+                "conversation_id": conversation_id,
+                "user_message_id": user_message_id,
+                "source": "cache",
+                "node_id": node_id,
+                "model": model,
+                "fallback": False,
+                "cached": True,
+                "cache_similarity": similarity,
+                "cache_confidence": cached.get("confidence"),
+                "cache_path": cached.get("path"),
+            }
+        )
+        chunks = _chunk_text(content, settings.semantic_cache_stream_chunk_chars)
+        stream_delay = max(0.0, settings.semantic_cache_stream_delay_ms / 1000.0)
+        for index, chunk in enumerate(chunks):
+            yield _frame({"type": "delta", "content": chunk})
+            if index + 1 < len(chunks) and stream_delay > 0:
+                await asyncio.sleep(stream_delay)
+        duration_ms = persist()
+        if persisted:
+            yield _frame(
+                {
+                    "type": "done",
+                    "message_id": message_id,
+                    "conversation_id": conversation_id,
+                    "source": source,
+                    "node_id": node_id,
+                    "model": model,
+                    "duration_ms": duration_ms,
+                    "allowance": _allowance(row),
+                    "cached": True,
+                }
+            )
+        yield b"data: [DONE]\n\n"
+        return
+
     # Pump the engine into a queue. Timing out on queue.get() must never cancel
 # the producer: asyncio.wait_for(gen.__anext__()) cancels the generator's
 # current await (a queue-slot wait or an httpx read), kills the stream, and
@@ -555,17 +650,22 @@ async def _answer_stream(
 
     async def _pump() -> None:
         try:
-            async for event in engine.stream_answer(
-                engine.build_messages(history, prompt),
-                caller=_caller_identity(request, row),
-            ):
-                await queue.put(event)
+            async with aclosing(
+                engine.stream_answer(
+                    engine.build_messages(history, prompt),
+                    caller=_caller_identity(request, row),
+                )
+            ) as stream:
+                async for event in stream:
+                    await queue.put(event)
         except Exception as exc:  # noqa: BLE001 - forwarded to the consumer below
             await queue.put({"type": "error", "message": f"The chat failed: {exc}"})
         finally:
             await queue.put(_DONE)
 
     pump_task = asyncio.create_task(_pump())
+    completed = False
+    had_error = False
     try:
         while True:
             try:
@@ -577,6 +677,7 @@ async def _answer_stream(
                 yield b": keepalive\n\n"
                 continue
             if event is _DONE:
+                completed = True
                 break
             kind = event.get("type")
             if kind == "meta":
@@ -592,6 +693,7 @@ async def _answer_stream(
                         "node_id": node_id,
                         "model": model,
                         "fallback": bool(event.get("fallback")),
+                        "cached": False,
                     }
                 )
             elif kind == "delta":
@@ -600,6 +702,7 @@ async def _answer_stream(
                     parts.append(text)
                     yield _frame({"type": "delta", "content": text})
             elif kind == "error":
+                had_error = True
                 yield _frame({"type": "error", "message": str(event.get("message") or "failed")})
     except Exception as exc:  # noqa: BLE001 - the client must always learn why it stopped
         logger.exception("Chat stream failed")
@@ -613,6 +716,20 @@ async def _answer_stream(
         duration_ms = persist()
 
     if persisted:
+        content = "".join(parts).strip()
+        if (
+            completed
+            and not had_error
+            and source in ("node", "server")
+            and content
+            and allow_store
+        ):
+            try:
+                await asyncio.to_thread(
+                    semantic_cache.store, prompt, content, source, model, node_id
+                )
+            except Exception as exc:  # noqa: BLE001 - cache write must never break chat
+                logger.warning("Semantic cache store failed: %s", exc)
         yield _frame(
             {
                 "type": "done",

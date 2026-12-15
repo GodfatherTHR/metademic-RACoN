@@ -306,6 +306,36 @@ class TaskManager:
                 1 for record in self._tasks.values() if record.state == TaskState.ASSIGNED
             )
 
+    def active_task_ids_for_node(self, node_id: str) -> List[str]:
+        """Task ids currently marked RUNNING on the given node in the coordinator ledger."""
+        with self._lock:
+            return [
+                task_id
+                for task_id, record in self._tasks.items()
+                if record.envelope.node_id == node_id
+                and record.state == TaskState.RUNNING
+            ]
+
+    def busy_task_ids_for_node(self, node_id: str) -> List[str]:
+        """Task ids that should mark the node busy right now.
+
+        Includes RUNNING tasks plus unexpired ASSIGNED tasks so availability updates
+        immediately on dispatch instead of waiting for the worker's next heartbeat.
+        """
+        now = time.time()
+        with self._lock:
+            out: List[str] = []
+            for task_id, record in self._tasks.items():
+                if record.envelope.node_id != node_id:
+                    continue
+                if record.state == TaskState.RUNNING:
+                    out.append(task_id)
+                elif record.state == TaskState.ASSIGNED and (
+                    not record.envelope.expiry or record.envelope.expiry > now
+                ):
+                    out.append(task_id)
+            return out
+
     def counts_by_state(self) -> Dict[str, int]:
         with self._lock:
             counts: Dict[str, int] = {}

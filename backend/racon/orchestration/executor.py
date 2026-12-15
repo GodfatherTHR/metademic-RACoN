@@ -706,6 +706,17 @@ class InProcessDispatcher(TaskDispatcher):
                     return
         finally:
             get_delta_broker().unsubscribe(channel, queue)
+            try:
+                entry = self.state.tasks.get_task(task_id)
+                if entry and str(entry.get("state")) not in (
+                    "completed",
+                    "failed",
+                    "cancelled",
+                ):
+                    self.state.tasks.cancel_task(task_id, "Stream closed by client")
+                    logger.info("Cancelled stream task %s (client closed stream)", task_id)
+            except Exception:
+                logger.debug("Could not cancel stream task %s", task_id, exc_info=True)
 
     async def dispatch(
         self,

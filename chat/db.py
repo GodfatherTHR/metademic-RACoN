@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Optional
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     ForeignKey,
@@ -25,6 +26,7 @@ from sqlalchemy import (
     create_engine,
     func,
 )
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -131,6 +133,33 @@ class WebChatMessage(Base):
     )
 
 
+class WebChatSemanticCache(Base):
+    """A cached assistant answer keyed by the semantic embedding of the user prompt."""
+
+    __tablename__ = "web_chat_semantic_cache"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    response: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list] = mapped_column(JSON, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="server")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_hit_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+
+
 def _postgres_credentials() -> dict[str, str]:
     return {
         "user": os.environ.get("POSTGRES_USER", "racon").strip() or "racon",
@@ -203,6 +232,13 @@ def init_db() -> Engine:
         _factory = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
         _engine_url = url
         Base.metadata.create_all(bind=_engine)
+        with _engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE web_chat_semantic_cache "
+                    "ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(64) NOT NULL DEFAULT ''"
+                )
+            )
         safe = url.split("@")[-1]
         logger.info("Web chat database ready at %s", safe)
         return _engine
@@ -283,6 +319,7 @@ __all__ = [
     "Base",
     "WebChatConversation",
     "WebChatMessage",
+    "WebChatSemanticCache",
     "WebChatSession",
     "WebChatUser",
     "conversation_to_dict",

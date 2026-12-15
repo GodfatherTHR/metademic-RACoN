@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import time
+from contextlib import aclosing
 from typing import Any, AsyncIterator, Optional
 
 import httpx
@@ -411,8 +412,9 @@ def _free_nodes_sorted(availability: dict[str, Any]) -> list[dict[str, Any]]:
     free.sort(
         key=lambda node: (
             cooling(node),
-            load(node),
             is_thinking_model(_preferred_node_model(node) or node.get("model")),
+            -_size_hint(str(_preferred_node_model(node) or node.get("model") or "")),
+            load(node),
             len(node.get("active_tasks") or []),
             -(node.get("idle_pct") or 0.0),
             str(node["node_id"]),
@@ -438,21 +440,22 @@ async def _serve_node(
     stream_task = asyncio.current_task()
     _inflight[node_id] = stream_task
     try:
-        async for event in _node_stream(node, messages, caller=caller):
-            if event["type"] == "delta" and not meta_sent:
-                # Hold the meta frame until the first visible token so a
-                # thinking-only node never shows an empty bubble.
-                yield {
-                    "type": "meta",
-                    "source": "node",
-                    "node_id": node_id,
-                    "model": str(_preferred_node_model(node) or node["model"]),
-                    "fallback": False,
-                }
-                meta_sent = True
-            if event["type"] == "delta":
-                emitted = True
-            yield event
+        async with aclosing(_node_stream(node, messages, caller=caller)) as stream:
+            async for event in stream:
+                if event["type"] == "delta" and not meta_sent:
+                    # Hold the meta frame until the first visible token so a
+                    # thinking-only node never shows an empty bubble.
+                    yield {
+                        "type": "meta",
+                        "source": "node",
+                        "node_id": node_id,
+                        "model": str(_preferred_node_model(node) or node["model"]),
+                        "fallback": False,
+                    }
+                    meta_sent = True
+                if event["type"] == "delta":
+                    emitted = True
+                yield event
         if not emitted:
             # The node answered with thinking only (or nothing visible).
             yield {
@@ -501,6 +504,7 @@ async def stream_answer(
         (node for node in online if not node.get("free")),
         key=lambda node: (
             is_thinking_model(_preferred_node_model(node) or node.get("model")),
+            -_size_hint(str(_preferred_node_model(node) or node.get("model") or "")),
             len(node.get("active_tasks") or []),
             _queue_depth(str(node["node_id"])),
             str(node["node_id"]),
@@ -528,13 +532,16 @@ async def stream_answer(
         tried_node = True
         try:
             answered = False
-            async for event in _serve_node(node, token, messages, caller=caller):
-                if event.get("type") == "error" and event.get("code") == "thinking_only":
-                    answered = False
-                    break
-                if event.get("type") == "delta":
-                    answered = True
-                yield event
+            async with aclosing(
+                _serve_node(node, token, messages, caller=caller)
+            ) as stream:
+                async for event in stream:
+                    if event.get("type") == "error" and event.get("code") == "thinking_only":
+                        answered = False
+                        break
+                    if event.get("type") == "delta":
+                        answered = True
+                    yield event
             if answered:
                 return
             _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S
@@ -561,13 +568,16 @@ async def stream_answer(
         tried_node = True
         try:
             answered = False
-            async for event in _serve_node(node, token, messages, caller=caller):
-                if event.get("type") == "error" and event.get("code") == "thinking_only":
-                    answered = False
-                    break
-                if event.get("type") == "delta":
-                    answered = True
-                yield event
+            async with aclosing(
+                _serve_node(node, token, messages, caller=caller)
+            ) as stream:
+                async for event in stream:
+                    if event.get("type") == "error" and event.get("code") == "thinking_only":
+                        answered = False
+                        break
+                    if event.get("type") == "delta":
+                        answered = True
+                    yield event
             if answered:
                 return
             _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S

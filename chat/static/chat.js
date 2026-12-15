@@ -18,6 +18,7 @@
     conversations: [],
     activeId: null,
     sending: false,
+    abortController: null,
     authMode: "login"
   };
 
@@ -39,6 +40,7 @@
     allowance: document.getElementById("allowance"),
     input: document.getElementById("input"),
     send: document.getElementById("send"),
+    stop: document.getElementById("stop"),
     modal: document.getElementById("auth-modal"),
     authClose: document.getElementById("auth-close"),
     authForm: document.getElementById("auth-form"),
@@ -146,6 +148,179 @@
       .replace(/<think\b[^>]*>[\s\S]*$/i, "");
   }
 
+  var CODE_LANGUAGE_ALIASES = {
+    py: "python",
+    js: "javascript",
+    ts: "typescript",
+    jsx: "javascript",
+    tsx: "typescript",
+    sh: "bash",
+    shell: "bash",
+    zsh: "bash",
+    "c++": "cpp",
+    cc: "cpp",
+    h: "c",
+    hpp: "cpp",
+    cs: "csharp",
+    csharp: "csharp",
+    rb: "ruby",
+    rs: "rust",
+    kt: "kotlin",
+    pwsh: "powershell",
+    ps1: "powershell",
+    yml: "yaml",
+    html: "html",
+    htm: "html",
+    xml: "xml"
+  };
+
+  var CODE_HASH_COMMENT = {
+    python: 1, bash: 1, ruby: 1, yaml: 1, toml: 1, perl: 1, r: 1, powershell: 1
+  };
+  var CODE_SLASH_COMMENT = {
+    javascript: 1, typescript: 1, java: 1, c: 1, cpp: 1, csharp: 1, go: 1,
+    rust: 1, php: 1, swift: 1, kotlin: 1, json: 1, css: 1, scss: 1, dart: 1
+  };
+  var CODE_KEYWORDS = {
+    python: "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case",
+    javascript: "async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield",
+    typescript: "abstract any as asserts async await boolean break case catch class const constructor continue debugger declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let module namespace never new null number object of private protected public readonly return set static string super switch symbol this throw true try type typeof undefined unique unknown var void while with yield",
+    java: "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null",
+    c: "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while",
+    cpp: "alignas auto bool break case catch char class const constexpr continue default delete do double else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while",
+    csharp: "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while async await var",
+    go: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil",
+    rust: "as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn",
+    bash: "if then else elif fi for while until do done case esac function in select time coproc true false",
+    sql: "select from where insert into update delete create table alter drop join left right inner outer full on group by order having limit offset as and or not null distinct union all values set primary key foreign references index view trigger begin commit rollback case when then else end like between exists in is",
+    ruby: "alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield",
+    json: "true false null"
+  };
+  var CODE_BUILTINS = {
+    python: "print len range dict list set tuple str int float bool open input enumerate zip map filter sum min max abs any all sorted reversed type isinstance super self cls Exception ValueError TypeError",
+    javascript: "console document window Math JSON Array Object String Number Boolean Promise Set Map RegExp Date Error parseInt parseFloat require module exports process",
+    typescript: "console document window Math JSON Array Object String Number Boolean Promise Set Map RegExp Date Error parseInt parseFloat require module exports process",
+    java: "System String Integer Double Boolean Math List ArrayList Map HashMap Set HashSet Object Exception",
+    c: "printf scanf malloc free sizeof NULL",
+    cpp: "std cout cin endl vector string map set shared_ptr unique_ptr nullptr",
+    csharp: "Console String Int32 Double Boolean Math List Dictionary HashSet Task",
+    go: "fmt Println Printf len cap make new append copy delete panic recover",
+    rust: "println print vec format String Vec Option Some None Result Ok Err",
+    bash: "echo export local readonly source cd pwd read exit",
+    sql: "count sum avg min max coalesce now lower upper length substring",
+    ruby: "puts print p require attr_accessor initialize",
+    json: ""
+  };
+
+  function codeLanguage(raw) {
+    var value = String(raw || "").trim().toLowerCase();
+    if (!value) return "code";
+    return CODE_LANGUAGE_ALIASES[value] || value;
+  }
+
+  function codeWordSet(language) {
+    var keywords = CODE_KEYWORDS[language] || CODE_KEYWORDS.javascript || "";
+    var builtins = CODE_BUILTINS[language] || "";
+    var set = {};
+    keywords.split(/\s+/).forEach(function (word) { if (word) set[word] = 1; });
+    var builtinSet = {};
+    builtins.split(/\s+/).forEach(function (word) { if (word) builtinSet[word] = 1; });
+    return { keywords: set, builtins: builtinSet };
+  }
+
+  function highlightCode(code, rawLanguage) {
+    var language = codeLanguage(rawLanguage);
+    var words = codeWordSet(language);
+    var hashComments = !!CODE_HASH_COMMENT[language];
+    var slashComments = !!CODE_SLASH_COMMENT[language];
+    var sqlComments = language === "sql";
+    var markup = language === "html" || language === "xml";
+
+    var patterns = [];
+    if (slashComments) {
+      patterns.push("\\/\\*[\\s\\S]*?\\*\\/");
+      patterns.push("\\/\\/[^\\n]*");
+    }
+    if (hashComments) patterns.push("#[^\\n]*");
+    if (sqlComments) patterns.push("--[^\\n]*");
+    if (markup) patterns.push("<!--[\\s\\S]*?-->");
+    patterns.push('"""[\\s\\S]*?"""');
+    patterns.push("'''[\\s\\S]*?'''");
+    patterns.push('"(?:\\\\.|[^"\\\\\\n])*"');
+    patterns.push("'(?:\\\\.|[^'\\\\\\n])*'");
+    patterns.push("`(?:\\\\.|[^`\\\\])*`");
+    patterns.push("\\b\\d+(?:\\.\\d+)?\\b");
+    patterns.push("[A-Za-z_$][A-Za-z0-9_$]*");
+
+    var regex = new RegExp(patterns.join("|"), "g");
+    var out = [];
+    var last = 0;
+    var match;
+
+    function classify(token, rest) {
+      if (
+        token.indexOf("//") === 0 ||
+        token.indexOf("/*") === 0 ||
+        token.indexOf("#") === 0 ||
+        token.indexOf("--") === 0 ||
+        token.indexOf("<!--") === 0
+      ) {
+        return "tok-comment";
+      }
+      if (/^["'`]/.test(token)) return "tok-string";
+      if (/^\d/.test(token)) return "tok-number";
+      if (token === "true" || token === "false" || token === "null" ||
+          token === "None" || token === "True" || token === "False" ||
+          token === "undefined" || token === "nil") {
+        return "tok-literal";
+      }
+      if (words.keywords[token]) return "tok-keyword";
+      if (words.builtins[token]) return "tok-builtin";
+      if (/^[A-Z][A-Za-z0-9_]*$/.test(token) && token.length > 1) return "tok-type";
+      if (/^\s*\(/.test(rest)) return "tok-function";
+      return "";
+    }
+
+    while ((match = regex.exec(code))) {
+      if (match.index > last) out.push(escapeHtml(code.slice(last, match.index)));
+      var token = match[0];
+      var rest = code.slice(regex.lastIndex, regex.lastIndex + 24);
+      var cls = classify(token, rest);
+      out.push(
+        cls
+          ? '<span class="' + cls + '">' + escapeHtml(token) + "</span>"
+          : escapeHtml(token)
+      );
+      last = regex.lastIndex;
+    }
+    if (last < code.length) out.push(escapeHtml(code.slice(last)));
+    return out.join("");
+  }
+
+  function codeBlockHtml(code, rawLanguage) {
+    var language = codeLanguage(rawLanguage);
+    var lines = code.split("\n");
+    var numbers = [];
+    for (var index = 1; index <= Math.max(1, lines.length); index += 1) {
+      numbers.push(String(index));
+    }
+    var langClass = /^[\w+-]+$/.test(language) ? ' class="language-' + escapeHtml(language) + '"' : "";
+    return (
+      '<div class="code-block">' +
+      '<div class="code-head">' +
+      '<span class="code-lang">' + escapeHtml(language) + "</span>" +
+      '<button class="code-copy" type="button">Copy</button>' +
+      "</div>" +
+      '<div class="code-body">' +
+      '<pre class="code-lines" aria-hidden="true">' + escapeHtml(numbers.join("\n")) + "</pre>" +
+      '<pre class="code-code"><code' + langClass + ">" +
+      highlightCode(code, language) +
+      "</code></pre>" +
+      "</div>" +
+      "</div>"
+    );
+  }
+
   function renderMarkdown(source) {
     var lines = stripThinking(source).replace(/\r\n/g, "\n").split("\n");
     var html = "";
@@ -163,7 +338,8 @@
           i += 1;
         }
         i += 1;
-        html += "<pre><code>" + escapeHtml(body.join("\n")) + "</code></pre>";
+        var lang = (fence[1] || "").trim();
+        html += codeBlockHtml(body.join("\n"), lang);
         continue;
       }
 
@@ -288,7 +464,7 @@
 
   function sourceBadge(message) {
     var badge = make("span", "badge");
-    if (message.source === "node") {
+    if (message.source === "node" || message.source === "cache") {
       badge.className = "badge badge--node";
       badge.textContent = "RACoN";
       return badge;
@@ -452,6 +628,25 @@
         : "RACoN online";
   }
 
+  var networkRefreshing = false;
+  var networkFailures = 0;
+
+  async function refreshNetwork() {
+    if (networkRefreshing || document.hidden) return;
+    networkRefreshing = true;
+    try {
+      var net = await api("/chat/api/network");
+      state.network = net;
+      networkFailures = 0;
+    } catch (err) {
+      networkFailures += 1;
+      if (networkFailures >= 2) state.network = null;
+    } finally {
+      networkRefreshing = false;
+      renderNetwork();
+    }
+  }
+
   function renderAccount() {
     el.account.innerHTML = "";
     if (state.user) {
@@ -589,7 +784,21 @@
   function setSending(value) {
     state.sending = value;
     el.send.disabled = value || el.input.disabled;
+    if (el.stop) {
+      el.stop.hidden = !value;
+      el.stop.disabled = !value;
+    }
     el.newChat.disabled = value;
+  }
+
+  function stopGeneration() {
+    if (!state.abortController) return;
+    if (el.stop) el.stop.disabled = true;
+    try {
+      state.abortController.abort();
+    } catch (err) {
+      /* already aborted */
+    }
   }
 
   function streamFrame(text, onFrame) {
@@ -645,6 +854,8 @@
     var dirty = false;
     var rendered = false;
     var frame = null;
+    var controller = new AbortController();
+    state.abortController = controller;
 
     function paint() {
       frame = null;
@@ -678,6 +889,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           conversation_id: state.activeId,
           content: content
@@ -774,14 +986,31 @@
       updateMeta();
       await loadConversations();
     } catch (err) {
-      row.remove();
-      el.inner.appendChild(errorElement(err.message || "The connection dropped."));
-      el.input.value = content;
-      autoGrow();
+      if (controller.signal.aborted || (err && err.name === "AbortError")) {
+        if (frame) {
+          window.cancelAnimationFrame(frame);
+          frame = null;
+        }
+        if ((pending.content || "").trim()) {
+          body.innerHTML = renderMarkdown(pending.content);
+          updateMeta();
+        } else {
+          row.remove();
+        }
+        toast("Generation stopped");
+        loadConversations();
+      } else {
+        row.remove();
+        el.inner.appendChild(errorElement(err.message || "The connection dropped."));
+        el.input.value = content;
+        autoGrow();
+      }
     } finally {
+      if (state.abortController === controller) state.abortController = null;
       setSending(false);
       renderAllowance();
       scrollToBottom(false);
+      refreshNetwork();
       el.input.focus();
     }
   }
@@ -961,6 +1190,56 @@
 
   /* ---------------------------------------------------------------- wiring */
 
+  function copyTextFallback(text) {
+    var helper = document.createElement("textarea");
+    helper.className = "copy-helper";
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    document.body.appendChild(helper);
+    helper.select();
+    try {
+      document.execCommand("copy");
+    } catch (err) {
+      /* clipboard unavailable */
+    }
+    helper.remove();
+  }
+
+  el.inner.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest
+      ? event.target.closest(".code-copy")
+      : null;
+    if (!button) return;
+    var block = button.closest(".code-block");
+    var code = block
+      ? (block.querySelector("pre.code-code code") || block.querySelector("pre code"))
+      : null;
+    if (!code) return;
+    var text = code.textContent || "";
+    var reset = function () {
+      button.textContent = "Copied";
+      window.setTimeout(function () {
+        button.textContent = "Copy";
+      }, 1600);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast("Code copied");
+        reset();
+      }, function () {
+        copyTextFallback(text);
+        toast("Code copied");
+        reset();
+      });
+    } else {
+      copyTextFallback(text);
+      toast("Code copied");
+      reset();
+    }
+  });
+
+  if (el.stop) el.stop.addEventListener("click", stopGeneration);
+
   el.newChat.addEventListener("click", function () {
     startNewChat();
     closeDrawer();
@@ -1009,6 +1288,12 @@
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(syncSidebarAttributes, 120);
   });
+
+  window.setInterval(refreshNetwork, 1500);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refreshNetwork();
+  });
+  window.addEventListener("focus", refreshNetwork);
 
   syncSidebarAttributes();
   bootstrap();
