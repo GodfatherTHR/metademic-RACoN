@@ -128,8 +128,27 @@ class WebChatMessage(Base):
     model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     node_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class WebChatWebCache(Base):
+    """Short-TTL cache of SearXNG search results for the web chat."""
+
+    __tablename__ = "web_chat_web_cache"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    query_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    sources: Mapped[list] = mapped_column(JSON, nullable=False)
+    context: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
     )
 
 
@@ -239,6 +258,12 @@ def init_db() -> Engine:
                     "ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(64) NOT NULL DEFAULT ''"
                 )
             )
+            conn.execute(
+                text(
+                    "ALTER TABLE web_chat_messages "
+                    "ADD COLUMN IF NOT EXISTS sources JSON"
+                )
+            )
         safe = url.split("@")[-1]
         logger.info("Web chat database ready at %s", safe)
         return _engine
@@ -302,6 +327,7 @@ def message_to_dict(message: WebChatMessage) -> dict[str, Any]:
         "model": message.model,
         "node_id": message.node_id,
         "duration_ms": message.duration_ms,
+        "sources": message.sources or [],
         "created_at": message.created_at.isoformat() if message.created_at else None,
     }
 
@@ -320,6 +346,7 @@ __all__ = [
     "WebChatConversation",
     "WebChatMessage",
     "WebChatSemanticCache",
+    "WebChatWebCache",
     "WebChatSession",
     "WebChatUser",
     "conversation_to_dict",

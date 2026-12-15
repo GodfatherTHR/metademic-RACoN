@@ -104,6 +104,13 @@ class Settings:
     semantic_cache_embedding_model: str
     semantic_cache_embedding_cache_dir: str
     semantic_cache_embedding_offline: bool
+    web_search_enabled: bool
+    searxng_url: str
+    web_search_max_results: int
+    web_search_timeout_s: float
+    web_search_context_max_chars: int
+    web_search_snippet_max_chars: int
+    web_search_cache_ttl_minutes: int
 
     @property
     def cookie_name(self) -> str:
@@ -173,6 +180,23 @@ def load_settings() -> Settings:
         ),
         semantic_cache_embedding_offline=_bool(
             "RACON_CHAT_SEMANTIC_EMBEDDING_OFFLINE", True
+        ),
+        web_search_enabled=_bool("RACON_CHAT_WEB_SEARCH_ENABLED", True),
+        searxng_url=_text("RACON_CHAT_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/"),
+        web_search_max_results=max(
+            1, min(10, _int("RACON_CHAT_WEB_SEARCH_MAX_RESULTS", 5))
+        ),
+        web_search_timeout_s=max(
+            1.0, _float("RACON_CHAT_WEB_SEARCH_TIMEOUT", 5.0)
+        ),
+        web_search_context_max_chars=max(
+            500, _int("RACON_CHAT_WEB_SEARCH_CONTEXT_CHARS", 4500)
+        ),
+        web_search_snippet_max_chars=max(
+            120, _int("RACON_CHAT_WEB_SEARCH_SNIPPET_CHARS", 700)
+        ),
+        web_search_cache_ttl_minutes=max(
+            1, _int("RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES", 60)
         ),
     )
 

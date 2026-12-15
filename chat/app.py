@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 import engine
 import semantic_cache
+import web_search
 from config import settings
 from db import (
     WebChatConversation,
@@ -268,6 +269,7 @@ class NewConversation(BaseModel):
 class SendMessage(BaseModel):
     conversation_id: Optional[str] = Field(default=None, max_length=36)
     content: str = Field(..., min_length=1, max_length=settings.max_message_chars)
+    web_search: Optional[str] = Field(default="auto", max_length=16)
 
 
 # --------------------------------------------------------------------------- pages
@@ -544,6 +546,7 @@ async def _answer_stream(
     user_message_id: str,
     history: list[dict[str, Any]],
     prompt: str,
+    web_mode: str = "auto",
 ) -> AsyncIterator[bytes]:
     started = time.monotonic()
     parts: list[str] = []
@@ -552,6 +555,9 @@ async def _answer_stream(
     model = settings.server_model
     message_id = str(uuid.uuid4())
     persisted = False
+    web_sources: list[dict[str, Any]] = []
+    web_context: Optional[str] = None
+    web_used = False
 
     def persist() -> int:
         nonlocal persisted
@@ -570,6 +576,7 @@ async def _answer_stream(
                         model=model,
                         node_id=node_id,
                         duration_ms=duration_ms,
+                        sources=web_sources or None,
                     )
                 )
                 conversation = db.get(WebChatConversation, conversation_id)
@@ -584,7 +591,7 @@ async def _answer_stream(
     allow_lookup = settings.semantic_cache_enabled
     allow_store = settings.semantic_cache_enabled
     cached: Optional[dict[str, Any]] = None
-    if allow_lookup:
+    if allow_lookup and web_mode != "on":
         try:
             cached = await asyncio.to_thread(semantic_cache.lookup, prompt)
         except Exception as exc:  # noqa: BLE001 - cache failure must never break chat
@@ -614,6 +621,9 @@ async def _answer_stream(
                 "cache_similarity": similarity,
                 "cache_confidence": cached.get("confidence"),
                 "cache_path": cached.get("path"),
+                "web_used": False,
+                "web_search": web_mode,
+                "web_sources": [],
             }
         )
         chunks = _chunk_text(content, settings.semantic_cache_stream_chunk_chars)
@@ -640,6 +650,23 @@ async def _answer_stream(
         yield b"data: [DONE]\n\n"
         return
 
+    if settings.web_search_enabled and web_search.should_search(prompt, web_mode):
+        try:
+            yield b": web-search\n\n"
+            result = await web_search.search_web(prompt)
+            if result and result.get("context"):
+                web_context = str(result["context"])
+                web_sources = list(result.get("sources") or [])
+                web_used = bool(web_sources)
+                logger.info(
+                    "Web search returned %d source(s) (cached=%s) for %r",
+                    len(web_sources),
+                    result.get("cached"),
+                    prompt[:80],
+                )
+        except Exception as exc:  # noqa: BLE001 - search failure falls back to LLM
+            logger.warning("Web search failed: %s", exc)
+
     # Pump the engine into a queue. Timing out on queue.get() must never cancel
 # the producer: asyncio.wait_for(gen.__anext__()) cancels the generator's
 # current await (a queue-slot wait or an httpx read), kills the stream, and
@@ -652,7 +679,7 @@ async def _answer_stream(
         try:
             async with aclosing(
                 engine.stream_answer(
-                    engine.build_messages(history, prompt),
+                    engine.build_messages(history, prompt, web_context=web_context),
                     caller=_caller_identity(request, row),
                 )
             ) as stream:
@@ -694,6 +721,9 @@ async def _answer_stream(
                         "model": model,
                         "fallback": bool(event.get("fallback")),
                         "cached": False,
+                        "web_used": web_used,
+                        "web_search": web_mode,
+                        "web_sources": web_sources if web_used else [],
                     }
                 )
             elif kind == "delta":
@@ -723,6 +753,7 @@ async def _answer_stream(
             and source in ("node", "server")
             and content
             and allow_store
+            and not web_used
         ):
             try:
                 await asyncio.to_thread(
@@ -768,6 +799,9 @@ async def send_message(payload: SendMessage, request: Request):
     content = payload.content.strip()
     if not content:
         return _error(400, "empty_message", "Write something first.")
+    web_mode = str(payload.web_search or "auto").strip().lower()
+    if web_mode not in ("auto", "on", "off"):
+        web_mode = "auto"
 
     conversation_id = (payload.conversation_id or "").strip()
     with session_scope() as db:
@@ -813,7 +847,15 @@ async def send_message(payload: SendMessage, request: Request):
                 row.prompts_used = current.prompts_used
 
     stream = StreamingResponse(
-        _answer_stream(request, row, conversation_id, user_message_id, history, content),
+        _answer_stream(
+            request,
+            row,
+            conversation_id,
+            user_message_id,
+            history,
+            content,
+            web_mode=web_mode,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

@@ -19,6 +19,7 @@
     activeId: null,
     sending: false,
     abortController: null,
+    webMode: "auto",
     authMode: "login"
   };
 
@@ -41,6 +42,8 @@
     input: document.getElementById("input"),
     send: document.getElementById("send"),
     stop: document.getElementById("stop"),
+    webToggle: document.getElementById("web-toggle"),
+    webToggleLabel: document.getElementById("web-toggle-label"),
     modal: document.getElementById("auth-modal"),
     authClose: document.getElementById("auth-close"),
     authForm: document.getElementById("auth-form"),
@@ -514,6 +517,10 @@
     var meta = make("div", "msg-meta");
     var badge = sourceBadge(message);
     if (badge) meta.appendChild(badge);
+    if (role === "assistant" && message.sources && message.sources.length) {
+      var webBadge = make("span", "badge badge--web", "web");
+      meta.appendChild(webBadge);
+    }
     if (role === "assistant") {
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
@@ -531,9 +538,40 @@
     }
     bubble.appendChild(meta);
 
+    var sourcesNode = sourcesElement(message.sources);
+    if (sourcesNode) bubble.appendChild(sourcesNode);
+
     row.appendChild(avatar);
     row.appendChild(bubble);
     return row;
+  }
+
+  function sourcesElement(sources) {
+    if (!sources || !sources.length) return null;
+    var wrap = make("div", "msg-sources");
+    wrap.appendChild(make("div", "sources-title", "Sources"));
+    var list = make("ol", "sources-list");
+    sources.forEach(function (source) {
+      var item = make("li", "source-item");
+      var url = String((source && source.url) || "");
+      var link = document.createElement("a");
+      link.textContent = String((source && source.title) || url || "Source");
+      if (/^https?:\/\//i.test(url)) {
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      item.appendChild(link);
+      var detail = [];
+      if (source && source.engine) detail.push(String(source.engine));
+      if (source && source.snippet) detail.push(String(source.snippet).slice(0, 180));
+      if (detail.length) {
+        item.appendChild(make("span", "source-snippet", detail.join(" · ")));
+      }
+      list.appendChild(item);
+    });
+    wrap.appendChild(list);
+    return wrap;
   }
 
   function renderEmpty() {
@@ -840,10 +878,18 @@
     el.inner.appendChild(messageElement(userMessage));
     scrollToBottom(true);
 
-    var pending = { role: "assistant", content: "", source: "", node_id: "" };
+    var pending = { role: "assistant", content: "", source: "", node_id: "", sources: [], webUsed: false };
     var row = messageElement(pending);
+    var bubble = row.querySelector(".bubble");
     var body = row.querySelector(".msg-body");
     var meta = row.querySelector(".msg-meta");
+    var sourcesHost = make("div", "msg-sources-host");
+    bubble.appendChild(sourcesHost);
+    function updateSources() {
+      sourcesHost.innerHTML = "";
+      var node = sourcesElement(pending.sources);
+      if (node) sourcesHost.appendChild(node);
+    }
     var typing = make("div", "typing");
     typing.innerHTML = "<span></span><span></span><span></span>";
     body.appendChild(typing);
@@ -870,6 +916,7 @@
       meta.innerHTML = "";
       var badge = sourceBadge(pending);
       if (badge) meta.appendChild(badge);
+      if (pending.webUsed) meta.appendChild(make("span", "badge badge--web", "web"));
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
       copy.addEventListener("click", function () {
@@ -892,7 +939,8 @@
         signal: controller.signal,
         body: JSON.stringify({
           conversation_id: state.activeId,
-          content: content
+          content: content,
+          web_search: state.webMode
         })
       });
 
@@ -937,9 +985,14 @@
             if (event.type === "meta") {
               pending.source = event.source || pending.source;
               pending.node_id = event.node_id || "";
+              pending.webUsed = !!event.web_used;
+              if (event.web_sources && event.web_sources.length) {
+                pending.sources = event.web_sources;
+              }
               if (state.activeId !== event.conversation_id) {
                 state.activeId = event.conversation_id;
               }
+              updateSources();
               updateMeta();
             } else if (event.type === "delta") {
               pending.content += event.content || "";
@@ -1239,6 +1292,43 @@
   });
 
   if (el.stop) el.stop.addEventListener("click", stopGeneration);
+
+  var WEB_MODES = ["auto", "on", "off"];
+  var WEB_LABELS = { auto: "Web: Auto", on: "Web: On", off: "Web: Off" };
+  var WEB_TITLES = {
+    auto: "Web search: Auto — search when the question needs fresh info",
+    on: "Web search: On — always search the web",
+    off: "Web search: Off — never search the web"
+  };
+
+  function applyWebMode(mode) {
+    if (WEB_MODES.indexOf(mode) === -1) mode = "auto";
+    state.webMode = mode;
+    if (el.webToggleLabel) el.webToggleLabel.textContent = WEB_LABELS[mode];
+    if (el.webToggle) {
+      el.webToggle.classList.toggle("is-on", mode === "on");
+      el.webToggle.classList.toggle("is-off", mode === "off");
+      el.webToggle.setAttribute("aria-pressed", mode === "off" ? "false" : "true");
+      el.webToggle.title = WEB_TITLES[mode];
+    }
+    try {
+      window.localStorage.setItem("racon_web_mode", mode);
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  if (el.webToggle) {
+    el.webToggle.addEventListener("click", function () {
+      var index = WEB_MODES.indexOf(state.webMode);
+      applyWebMode(WEB_MODES[(index + 1) % WEB_MODES.length]);
+    });
+  }
+  try {
+    applyWebMode(window.localStorage.getItem("racon_web_mode") || "auto");
+  } catch (err) {
+    applyWebMode("auto");
+  }
 
   el.newChat.addEventListener("click", function () {
     startNewChat();

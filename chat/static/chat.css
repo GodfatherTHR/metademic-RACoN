@@ -599,6 +599,50 @@ svg {
   border-color: oklch(84% 0.15 85 / 0.4);
 }
 
+.badge--web {
+  color: oklch(82% 0.11 235);
+  border-color: oklch(82% 0.11 235 / 0.45);
+}
+
+.msg-sources {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule-3);
+  border-radius: 9px;
+  background: var(--paper-2);
+  font-size: 0.82rem;
+}
+
+.sources-title {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+
+.sources-list {
+  margin: 0;
+  padding-left: 1.25em;
+  display: grid;
+  gap: 6px;
+}
+
+.source-item a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.source-snippet {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
 .copy-btn {
   background: none;
   border: 0;
@@ -949,6 +993,48 @@ svg {
   max-width: 780px;
   margin-left: auto;
   margin-right: auto;
+}
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.web-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--rule-2);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  transition: background var(--ease) 140ms, border-color var(--ease) 140ms, color var(--ease) 140ms;
+}
+
+.web-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+.web-toggle:hover {
+  background: var(--grid);
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.web-toggle.is-on {
+  color: var(--live);
+  border-color: oklch(82% 0.16 152 / 0.45);
+  background: oklch(82% 0.16 152 / 0.08);
+}
+
+.web-toggle.is-off {
+  color: var(--faint);
+  opacity: 0.7;
 }
 
 .allowance {

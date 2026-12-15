@@ -1,0 +1,14 @@
+use_default_settings: true
+general:
+  instance_name: "RACoN Search"
+server:
+  secret_key: "replace-with-random-secret"
+  limiter: false
+  image_proxy: false
+search:
+  safe_search: 1
+  default_lang: "en"
+  autocomplete: ""
+  formats:
+    - html
+    - json

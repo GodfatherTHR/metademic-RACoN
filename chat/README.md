@@ -52,11 +52,37 @@ embedding model on startup. If the local embedding model is unavailable the serv
 back to a dependency-free hashed lexical embedding so chat never fails. Disable the cache
 with `RACON_CHAT_SEMANTIC_CACHE_ENABLED=false`.
 
+## Web search (SearXNG)
+
+The chat can ground answers with live web results using a **self-hosted SearXNG** JSON API
+(`127.0.0.1:8888`) — no external API key and no page crawler. Small models do not need
+reliable tool-calling: the composer has a **Web: Auto / On / Off** toggle.
+
+- `Off`: never search.
+- `On`: always search for the current message.
+- `Auto`: search when the prompt is self-contained and looks time-sensitive or
+  informational; skip code/creative/greeting/follow-up prompts. Cached semantic answers
+  are checked first.
+
+Top results (titles, URLs, engine snippets) are packed into a bounded context block and
+injected into the system prompt with instructions to cite `[1]`, `[2]`. Sources are sent
+in the SSE `meta` frame, saved with the assistant message (`web_chat_messages.sources`),
+and rendered as a **Sources** list in the chat UI. Search failures fail open to a normal
+answer. Results are cached in `web_chat_web_cache` for
+`RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES` (default 60); web-grounded answers are not put in
+the long-lived semantic cache.
+
+Configuration: `RACON_CHAT_WEB_SEARCH_ENABLED`, `RACON_CHAT_SEARXNG_URL`,
+`RACON_CHAT_WEB_SEARCH_MAX_RESULTS`, `RACON_CHAT_WEB_SEARCH_TIMEOUT`,
+`RACON_CHAT_WEB_SEARCH_CONTEXT_CHARS`, `RACON_CHAT_WEB_SEARCH_SNIPPET_CHARS`,
+`RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES`.
+
 ## Storage
 
 Separate tables in the same PostgreSQL database as the coordinator, prefixed
 `web_chat_`: `web_chat_users`, `web_chat_sessions`, `web_chat_conversations`,
-`web_chat_messages`, `web_chat_semantic_cache`. The chat never writes to any other table.
+`web_chat_messages`, `web_chat_semantic_cache`, `web_chat_web_cache`. The chat never writes
+to any other table.
 
 PostgreSQL publishes no host port, so the chat resolves the `racn-postgres` container
 address with `docker inspect` at startup and re-resolves it if a connection fails.
@@ -80,6 +106,7 @@ through `host.docker.internal` while the LAN cannot reach it directly.
 | `app.py` | HTTP routes, sessions, the free-prompt gate, SSE streaming |
 | `engine.py` | Node availability, node streaming, Ollama fallback |
 | `semantic_cache.py` | Prompt embeddings, PostgreSQL lookup/store, cache CLI |
+| `web_search.py` | SearXNG JSON search, trigger rules, snippet context, web cache |
 | `db.py` | `web_chat_*` models and the PostgreSQL connection |
 | `security.py` | Password hashing and session tokens |
 | `config.py` | Settings and the `chat.env` loader |

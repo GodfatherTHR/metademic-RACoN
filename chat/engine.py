@@ -272,9 +272,22 @@ def _size_hint(name: str) -> float:
     return 0.0
 
 
-def build_messages(history: list[dict[str, Any]], prompt: str) -> list[dict[str, str]]:
+def build_messages(
+    history: list[dict[str, Any]],
+    prompt: str,
+    web_context: Optional[str] = None,
+) -> list[dict[str, str]]:
     """Prepend the system prompt and trim history to the configured window."""
-    messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system_prompt = SYSTEM_PROMPT
+    if web_context:
+        system_prompt += (
+            "\n\nFresh web search results from SearXNG are provided below. Use them when "
+            "they are relevant to answer the question accurately. Cite sources inline as "
+            "[1], [2], etc. matching the result numbers. If the results do not answer the "
+            "question, say so plainly; do not invent facts or URLs.\n\n"
+            + web_context
+        )
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for item in history[-settings.history_messages :]:
         role = str(item.get("role") or "user")
         content = str(item.get("content") or "")
