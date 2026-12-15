@@ -1335,6 +1335,58 @@ svg {
   color: var(--ink);
 }
 
+.google-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid #cfd4dc;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: #1f1f1f;
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 140ms, border-color 140ms;
+}
+
+.google-btn:hover {
+  background: #f7f8f9;
+  border-color: #b6bdc7;
+  color: #1f1f1f;
+}
+
+.google-btn[hidden],
+.auth-divider[hidden] {
+  display: none;
+}
+
+.google-btn svg {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--faint);
+  font-size: 0.76rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--rule-3);
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;
@@ -1368,6 +1420,14 @@ svg {
   margin: 0;
   font-size: 0.85rem;
   color: var(--bad);
+}
+
+.auth-note {
+  margin: 2px 0 0;
+  color: var(--faint);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  text-align: center;
 }
 
 .primary-btn {

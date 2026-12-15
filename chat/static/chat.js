@@ -20,7 +20,8 @@
     sending: false,
     abortController: null,
     webMode: "auto",
-    authMode: "login"
+    authMode: "login",
+    googleAuthEnabled: false
   };
 
   var el = {
@@ -66,6 +67,8 @@
     nameField: document.getElementById("name-field"),
     tabLogin: document.getElementById("tab-login"),
     tabSignup: document.getElementById("tab-signup"),
+    googleAuth: document.getElementById("google-auth"),
+    authDivider: document.getElementById("auth-divider"),
     toast: document.getElementById("toast")
   };
 
@@ -1233,6 +1236,45 @@
     el.authError.hidden = true;
   }
 
+  function applyGoogleAuth(enabled) {
+    state.googleAuthEnabled = !!enabled;
+    if (el.googleAuth) el.googleAuth.hidden = !enabled;
+    if (el.authDivider) el.authDivider.hidden = !enabled;
+  }
+
+  function authErrorMessage(code) {
+    var messages = {
+      google_cancelled: "Google sign-in was cancelled.",
+      google_state: "Google sign-in expired. Please try again.",
+      google_email_unverified: "Google did not verify that email address.",
+      google_invalid_email: "Google did not return a valid email address.",
+      google_not_configured: "Google sign-in is not configured yet.",
+      google_unreachable: "Could not reach Google. Check your connection and try again.",
+      google_token_failed: "Google sign-in could not be completed. Please try again.",
+      google_profile_failed: "Google did not share your profile. Please try again.",
+      google_failed: "Google sign-in failed. Please try again."
+    };
+    return messages[code] || "Google sign-in failed. Please try again.";
+  }
+
+  function handleAuthErrorFromUrl() {
+    if (!window.URLSearchParams) return;
+    var params = new URLSearchParams(window.location.search);
+    var code = params.get("auth_error");
+    if (!code) return;
+    openAuth("login", "Sign in or create an account to continue.");
+    el.authError.textContent = authErrorMessage(code);
+    el.authError.hidden = false;
+    params.delete("auth_error");
+    var query = params.toString();
+    var next = window.location.pathname + (query ? "?" + query : "") + window.location.hash;
+    try {
+      window.history.replaceState(null, "", next);
+    } catch (err) {
+      /* history unavailable */
+    }
+  }
+
   async function submitAuth(event) {
     event.preventDefault();
     el.authError.hidden = true;
@@ -1340,8 +1382,10 @@
       state.user = data.user;
       state.allowance = data.allowance;
       state.network = data.network;
+      applyGoogleAuth(data.google_auth_enabled);
     } catch (err) {
       state.network = null;
+      applyGoogleAuth(false);
     }
     renderNetwork();
     renderAccount();
@@ -1511,5 +1555,6 @@
   window.addEventListener("focus", refreshNetwork);
 
   syncSidebarAttributes();
+  handleAuthErrorFromUrl();
   bootstrap();
 })();

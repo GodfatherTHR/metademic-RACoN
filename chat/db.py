@@ -59,6 +59,10 @@ class WebChatUser(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    google_sub: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, unique=True, index=True
+    )
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -286,6 +290,24 @@ def init_db() -> Engine:
                 text(
                     "ALTER TABLE web_chat_messages "
                     "ADD COLUMN IF NOT EXISTS sources JSON"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE web_chat_users "
+                    "ADD COLUMN IF NOT EXISTS google_sub VARCHAR(255)"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE web_chat_users "
+                    "ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(512)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_web_chat_users_google_sub "
+                    "ON web_chat_users (google_sub)"
                 )
             )
         safe = url.split("@")[-1]

@@ -7,23 +7,27 @@ server's own Ollama model when none does.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import engine
+import google_auth
 import memory
 import semantic_cache
 import web_search
@@ -63,6 +67,8 @@ _BUCKET_CAP = 5000
 
 _send_hits: dict[str, deque] = defaultdict(deque)
 _auth_hits: dict[str, deque] = defaultdict(deque)
+_oauth_states: dict[str, dict[str, Any]] = {}
+_OAUTH_STATE_LIMIT = 1000
 
 
 @asynccontextmanager
@@ -335,6 +341,7 @@ async def bootstrap(request: Request) -> dict[str, Any]:
         "allowance": _allowance(row),
         "server_model": settings.server_model,
         "network": network,
+        "google_auth_enabled": google_auth.configured(),
     }
 
 
@@ -429,6 +436,136 @@ async def logout(request: Request):
                 db.delete(row)
     response = JSONResponse({"authenticated": False})
     _clear_cookie(response)
+    return response
+
+
+def _prune_oauth_states(now: float) -> None:
+    expired = [
+        key for key, item in _oauth_states.items() if item.get("expires", 0) < now
+    ]
+    for key in expired:
+        _oauth_states.pop(key, None)
+    while len(_oauth_states) >= _OAUTH_STATE_LIMIT:
+        oldest = min(_oauth_states, key=lambda key: _oauth_states[key].get("expires", 0))
+        _oauth_states.pop(oldest, None)
+
+
+def _google_error_redirect(code: str) -> RedirectResponse:
+    response = RedirectResponse("/chat?auth_error=" + quote(code), status_code=303)
+    response.delete_cookie(google_auth.STATE_COOKIE, path="/chat")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/chat/api/auth/google/start")
+async def google_start(request: Request):
+    if not google_auth.configured():
+        return _error(
+            503,
+            "google_not_configured",
+            "Google sign-in is not available yet.",
+        )
+    now = time.time()
+    _prune_oauth_states(now)
+    state = secrets.token_urlsafe(32)
+    verifier, challenge = google_auth.new_pkce_pair()
+    _oauth_states[state] = {
+        "verifier": verifier,
+        "expires": now + google_auth.STATE_TTL_SECONDS,
+    }
+    response = RedirectResponse(
+        google_auth.authorization_url(state, challenge), status_code=302
+    )
+    response.set_cookie(
+        google_auth.STATE_COOKIE,
+        state,
+        max_age=google_auth.STATE_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_is_secure(request),
+        path="/chat",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/chat/api/auth/google/callback")
+async def google_callback(request: Request):
+    error = request.query_params.get("error")
+    if error:
+        return _google_error_redirect(
+            "google_cancelled" if error == "access_denied" else "google_failed"
+        )
+    code = request.query_params.get("code")
+    state = request.query_params.get("state")
+    cookie_state = request.cookies.get(google_auth.STATE_COOKIE)
+    if (
+        not code
+        or not state
+        or not cookie_state
+        or not hmac.compare_digest(state, cookie_state)
+    ):
+        return _google_error_redirect("google_state")
+    entry = _oauth_states.pop(state, None)
+    if entry is None or entry.get("expires", 0) < time.time():
+        return _google_error_redirect("google_state")
+    try:
+        identity = await google_auth.fetch_identity(code, entry["verifier"])
+    except google_auth.GoogleAuthError as exc:
+        logger.warning("Google sign-in failed: %s", exc.code)
+        return _google_error_redirect(exc.code)
+
+    email = identity["email"]
+    google_sub = identity["sub"]
+    with session_scope() as db:
+        user = db.execute(
+            select(WebChatUser).where(WebChatUser.google_sub == google_sub)
+        ).scalar_one_or_none()
+        if user is None:
+            user = db.execute(
+                select(WebChatUser).where(WebChatUser.email == email)
+            ).scalar_one_or_none()
+            if user is None:
+                user = WebChatUser(
+                    id=str(uuid.uuid4()),
+                    email=email,
+                    display_name=identity["display_name"],
+                    password_hash="",
+                    google_sub=google_sub,
+                    avatar_url=identity["avatar_url"] or None,
+                    last_login_at=utcnow(),
+                )
+                db.add(user)
+            else:
+                user.google_sub = google_sub
+                if not user.display_name:
+                    user.display_name = identity["display_name"]
+        else:
+            if user.email != email:
+                conflict = db.execute(
+                    select(WebChatUser).where(
+                        WebChatUser.email == email,
+                        WebChatUser.id != user.id,
+                    )
+                ).scalar_one_or_none()
+                if conflict is None:
+                    user.email = email
+            if identity["display_name"]:
+                user.display_name = identity["display_name"]
+        if identity["avatar_url"]:
+            user.avatar_url = identity["avatar_url"]
+        user.last_login_at = utcnow()
+        user_id = user.id
+
+    previous = _load_session(request)
+    row, token = _create_session(request, user_id=user_id, is_guest=False)
+    if previous:
+        _claim_guest_conversations(previous, user_id, row.id)
+    _discard_session(previous)
+    response = RedirectResponse("/chat", status_code=303)
+    _set_cookie(response, request, token)
+    response.delete_cookie(google_auth.STATE_COOKIE, path="/chat")
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 

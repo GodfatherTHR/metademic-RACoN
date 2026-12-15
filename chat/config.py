@@ -114,6 +114,9 @@ class Settings:
     memory_enabled: bool
     memory_max_items: int
     memory_max_context_chars: int
+    google_client_id: str
+    google_client_secret: str
+    google_redirect_uri: str
 
     @property
     def cookie_name(self) -> str:
@@ -205,6 +208,12 @@ def load_settings() -> Settings:
         memory_max_items=max(1, min(500, _int("RACON_CHAT_MEMORY_MAX_ITEMS", 100))),
         memory_max_context_chars=max(
             200, _int("RACON_CHAT_MEMORY_CONTEXT_CHARS", 3000)
+        ),
+        google_client_id=_text("RACON_CHAT_GOOGLE_CLIENT_ID", ""),
+        google_client_secret=_text("RACON_CHAT_GOOGLE_CLIENT_SECRET", ""),
+        google_redirect_uri=_text(
+            "RACON_CHAT_GOOGLE_REDIRECT_URI",
+            "https://racon.metademic.org/chat/api/auth/google/callback",
         ),
     )
 

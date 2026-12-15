@@ -26,6 +26,49 @@ decision is fast.
 - Passwords are PBKDF2-HMAC-SHA256 (210,000 iterations). Session tokens are random and
   stored as SHA-256 digests.
 
+## Sign in with Google
+
+The auth modal offers **Continue with Google** alongside email/password. It uses Google
+OAuth 2.0 Authorization Code flow with PKCE. Set these in `chat.env` to enable it:
+
+```dotenv
+RACON_CHAT_GOOGLE_CLIENT_ID=...
+RACON_CHAT_GOOGLE_CLIENT_SECRET=...
+RACON_CHAT_GOOGLE_REDIRECT_URI=https://racon.metademic.org/chat/api/auth/google/callback
+```
+
+In Google Cloud Console create an **OAuth 2.0 Client ID** of type **Web application**:
+
+- Authorized JavaScript origin: `https://racon.metademic.org`
+- Authorized redirect URI: `https://racon.metademic.org/chat/api/auth/google/callback`
+- Scopes: `openid`, `email`, `profile`
+
+The first Google sign-in creates an account automatically. If a password account already
+exists with the same verified Google email, the two are linked. Google-only accounts store
+`google_sub` and `avatar_url`; Google access tokens are never stored. Existing email/password
+login stays available, and pre-login guest chats are carried into the account.
+
+The Google button only appears when both client ID and secret are configured. Routes:
+`/chat/api/auth/google/start` and `/chat/api/auth/google/callback`.
+
+### Managing accounts
+
+Users live in `web_chat_users` (linked Google accounts have `google_sub` set). Use the
+small management CLI in this directory:
+
+```bash
+cd /opt/racon/chat
+.venv/bin/python manage_users.py list
+.venv/bin/python manage_users.py show someone@example.com
+.venv/bin/python manage_users.py revoke someone@example.com   # sign out everywhere, keep chats
+.venv/bin/python manage_users.py delete someone@example.com --yes  # delete user + chats + memory
+```
+
+`revoke` rotates session token hashes without deleting chat history. `delete` removes the
+user, which cascades to sessions, conversations, messages and memories. Deleting a user
+does not delete their Google account; manage the OAuth client, consent screen and branding
+in Google Cloud Console (APIs & Services → OAuth consent screen / Credentials).
+
 ## Semantic response cache
 
 Before routing a prompt to a node or the server model, the chat checks the PostgreSQL cache
