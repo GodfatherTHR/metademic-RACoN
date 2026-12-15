@@ -77,12 +77,28 @@ Configuration: `RACON_CHAT_WEB_SEARCH_ENABLED`, `RACON_CHAT_SEARXNG_URL`,
 `RACON_CHAT_WEB_SEARCH_CONTEXT_CHARS`, `RACON_CHAT_WEB_SEARCH_SNIPPET_CHARS`,
 `RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES`.
 
+## Persistent per-user memory
+
+Signed-in users get durable memory stored in `web_chat_user_memory` (guest sessions do
+not persist memory). Memories are captured from explicit phrasing such as
+"remember that …", "my name is …", "I prefer …", "I use …", or managed manually in the
+**Memory** panel in the composer. Memories are injected into the system prompt for that
+user's chats, survive logout/login and server restarts, and are scoped strictly by
+`user_id`. Users can view, add, delete, or clear their own memories via
+`/chat/api/memory`.
+
+Personalized requests (users with memories) bypass the shared semantic cache and are
+never written to it, so one user's personalized answer is never served to another. If a
+user has no memories, normal shared semantic caching still applies. Configuration:
+`RACON_CHAT_MEMORY_ENABLED`, `RACON_CHAT_MEMORY_MAX_ITEMS` (default 100),
+`RACON_CHAT_MEMORY_CONTEXT_CHARS` (default 3000).
+
 ## Storage
 
 Separate tables in the same PostgreSQL database as the coordinator, prefixed
 `web_chat_`: `web_chat_users`, `web_chat_sessions`, `web_chat_conversations`,
-`web_chat_messages`, `web_chat_semantic_cache`, `web_chat_web_cache`. The chat never writes
-to any other table.
+`web_chat_messages`, `web_chat_semantic_cache`, `web_chat_web_cache`,
+`web_chat_user_memory`. The chat never writes to any other table.
 
 PostgreSQL publishes no host port, so the chat resolves the `racn-postgres` container
 address with `docker inspect` at startup and re-resolves it if a connection fails.
@@ -107,6 +123,7 @@ through `host.docker.internal` while the LAN cannot reach it directly.
 | `engine.py` | Node availability, node streaming, Ollama fallback |
 | `semantic_cache.py` | Prompt embeddings, PostgreSQL lookup/store, cache CLI |
 | `web_search.py` | SearXNG JSON search, trigger rules, snippet context, web cache |
+| `memory.py` | Per-user persistent memory extraction, storage and context formatting |
 | `db.py` | `web_chat_*` models and the PostgreSQL connection |
 | `security.py` | Password hashing and session tokens |
 | `config.py` | Settings and the `chat.env` loader |

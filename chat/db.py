@@ -23,6 +23,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     func,
 )
@@ -63,6 +64,29 @@ class WebChatUser(Base):
     )
     last_login_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+
+class WebChatUserMemory(Base):
+    """A durable fact or preference remembered for one signed-in user."""
+
+    __tablename__ = "web_chat_user_memory"
+    __table_args__ = (
+        UniqueConstraint("user_id", "normalized", name="uq_web_chat_user_memory_user_norm"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
 
 
@@ -349,6 +373,7 @@ __all__ = [
     "WebChatWebCache",
     "WebChatSession",
     "WebChatUser",
+    "WebChatUserMemory",
     "conversation_to_dict",
     "init_db",
     "message_to_dict",

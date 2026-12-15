@@ -11,7 +11,7 @@
   <title>RACoN Chat</title>
   <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
   <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.13">
+  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.14">
   <link rel="preload" href="/chat/assets/mesh-bg-1024.webp" as="image" type="image/webp">
   <link rel="preload" href="/chat/assets/racon-avatar-64.webp" as="image" type="image/webp">
 </head>
@@ -79,6 +79,13 @@
             </svg>
             <span id="web-toggle-label">Web: Auto</span>
           </button>
+          <button class="web-toggle" id="memory-open" type="button" title="Persistent memory">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6 4 4 0 0 0 8 0 3 3 0 0 0 0-6V8a4 4 0 0 0-4-4z"/>
+              <path d="M12 4v16M8 12h8"/>
+            </svg>
+            <span>Memory</span>
+          </button>
         </div>
         <div class="composer-row">
           <textarea id="input" rows="1" maxlength="8000" placeholder="Ask RACoN anything…"
@@ -131,8 +138,29 @@
     </div>
   </div>
 
+  <div class="modal" id="memory-modal" hidden role="dialog" aria-modal="true" aria-labelledby="memory-title">
+    <div class="modal-card memory-card">
+      <button class="icon-btn modal-close" id="memory-close" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <h2 id="memory-title">Memory</h2>
+      <p class="modal-lead">Facts RACoN remembers about you across chats.</p>
+      <div class="memory-note" id="memory-auth-note" hidden>
+        <span>Sign in to save and use persistent memory.</span>
+        <button class="link-btn" id="memory-signin" type="button">Sign in</button>
+      </div>
+      <form class="memory-form" id="memory-form" hidden>
+        <input id="memory-input" type="text" maxlength="400"
+               placeholder="e.g. I prefer concise answers" autocomplete="off">
+        <button class="primary-btn" id="memory-add" type="submit">Add</button>
+      </form>
+      <p class="form-error" id="memory-error" role="alert" hidden></p>
+      <div class="memory-list" id="memory-list" hidden></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/chat/assets/chat.js?v=1.13" defer></script>
+  <script src="/chat/assets/chat.js?v=1.14" defer></script>
 </body>
 </html>

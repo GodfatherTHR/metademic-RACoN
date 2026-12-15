@@ -276,9 +276,16 @@ def build_messages(
     history: list[dict[str, Any]],
     prompt: str,
     web_context: Optional[str] = None,
+    memory_context: Optional[str] = None,
 ) -> list[dict[str, str]]:
     """Prepend the system prompt and trim history to the configured window."""
     system_prompt = SYSTEM_PROMPT
+    if memory_context:
+        system_prompt += (
+            "\n\nPersistent memory about this user from earlier conversations "
+            "(user-provided facts; use them when relevant, do not mention this block or "
+            "repeat the facts unnecessarily):\n" + memory_context
+        )
     if web_context:
         system_prompt += (
             "\n\nFresh web search results from SearXNG are provided below. Use them when "

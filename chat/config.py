@@ -111,6 +111,9 @@ class Settings:
     web_search_context_max_chars: int
     web_search_snippet_max_chars: int
     web_search_cache_ttl_minutes: int
+    memory_enabled: bool
+    memory_max_items: int
+    memory_max_context_chars: int
 
     @property
     def cookie_name(self) -> str:
@@ -197,6 +200,11 @@ def load_settings() -> Settings:
         ),
         web_search_cache_ttl_minutes=max(
             1, _int("RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES", 60)
+        ),
+        memory_enabled=_bool("RACON_CHAT_MEMORY_ENABLED", True),
+        memory_max_items=max(1, min(500, _int("RACON_CHAT_MEMORY_MAX_ITEMS", 100))),
+        memory_max_context_chars=max(
+            200, _int("RACON_CHAT_MEMORY_CONTEXT_CHARS", 3000)
         ),
     )
 

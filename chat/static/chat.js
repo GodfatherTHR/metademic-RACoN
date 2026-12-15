@@ -44,6 +44,16 @@
     stop: document.getElementById("stop"),
     webToggle: document.getElementById("web-toggle"),
     webToggleLabel: document.getElementById("web-toggle-label"),
+    memoryOpen: document.getElementById("memory-open"),
+    memoryModal: document.getElementById("memory-modal"),
+    memoryClose: document.getElementById("memory-close"),
+    memoryForm: document.getElementById("memory-form"),
+    memoryInput: document.getElementById("memory-input"),
+    memoryAdd: document.getElementById("memory-add"),
+    memoryList: document.getElementById("memory-list"),
+    memoryError: document.getElementById("memory-error"),
+    memoryAuthNote: document.getElementById("memory-auth-note"),
+    memorySignin: document.getElementById("memory-signin"),
     modal: document.getElementById("auth-modal"),
     authClose: document.getElementById("auth-close"),
     authForm: document.getElementById("auth-form"),
@@ -685,6 +695,101 @@
     }
   }
 
+  function renderMemories(items) {
+    el.memoryList.innerHTML = "";
+    if (!items || !items.length) {
+      el.memoryList.appendChild(
+        make("div", "memory-empty", "No memories yet. Try saying “remember that I prefer concise answers”.")
+      );
+      return;
+    }
+    items.forEach(function (item) {
+      var row = make("div", "memory-item");
+      row.appendChild(make("div", "memory-item-text", String(item.content || "")));
+      var del = make("button", "memory-del", "×");
+      del.type = "button";
+      del.setAttribute("aria-label", "Forget memory");
+      del.addEventListener("click", function () {
+        removeMemory(item.id);
+      });
+      row.appendChild(del);
+      el.memoryList.appendChild(row);
+    });
+  }
+
+  async function loadMemory() {
+    if (!state.user) {
+      el.memoryAuthNote.hidden = false;
+      el.memoryForm.hidden = true;
+      el.memoryList.hidden = true;
+      el.memoryError.hidden = true;
+      return;
+    }
+    el.memoryAuthNote.hidden = true;
+    el.memoryForm.hidden = false;
+    el.memoryList.hidden = false;
+    try {
+      var data = await api("/chat/api/memory");
+      renderMemories(data.memories || []);
+    } catch (err) {
+      el.memoryError.textContent = err.message || "Could not load memory.";
+      el.memoryError.hidden = false;
+    }
+  }
+
+  async function removeMemory(memoryId) {
+    try {
+      var data = await api("/chat/api/memory/" + encodeURIComponent(memoryId), {
+        method: "DELETE"
+      });
+      renderMemories(data.memories || []);
+      toast("Memory removed");
+    } catch (err) {
+      el.memoryError.textContent = err.message || "Could not remove memory.";
+      el.memoryError.hidden = false;
+    }
+  }
+
+  async function submitMemory(event) {
+    event.preventDefault();
+    var content = el.memoryInput.value.trim();
+    if (!content) return;
+    el.memoryError.hidden = true;
+    el.memoryAdd.disabled = true;
+    try {
+      var data = await api("/chat/api/memory", {
+        method: "POST",
+        body: JSON.stringify({ content: content })
+      });
+      el.memoryInput.value = "";
+      renderMemories(data.memories || []);
+      toast(data.created ? "Memory saved" : "Memory updated");
+    } catch (err) {
+      el.memoryError.textContent = err.message || "Could not save memory.";
+      el.memoryError.hidden = false;
+    } finally {
+      el.memoryAdd.disabled = false;
+    }
+  }
+
+  function openMemory() {
+    if (!el.memoryModal) return;
+    el.memoryModal.hidden = false;
+    el.memoryError.hidden = true;
+    loadMemory();
+    if (state.user && el.memoryInput) {
+      window.setTimeout(function () {
+        el.memoryInput.focus();
+      }, 30);
+    }
+  }
+
+  function closeMemory() {
+    if (!el.memoryModal) return;
+    el.memoryModal.hidden = true;
+    el.memoryError.hidden = true;
+  }
+
   function renderAccount() {
     el.account.innerHTML = "";
     if (state.user) {
@@ -988,6 +1093,10 @@
               pending.webUsed = !!event.web_used;
               if (event.web_sources && event.web_sources.length) {
                 pending.sources = event.web_sources;
+              }
+              if (event.saved_memories && event.saved_memories.length) {
+                toast("Memory saved: " + String(event.saved_memories[0].content || "").slice(0, 80));
+                if (el.memoryModal && !el.memoryModal.hidden) loadMemory();
               }
               if (state.activeId !== event.conversation_id) {
                 state.activeId = event.conversation_id;
@@ -1293,6 +1402,21 @@
 
   if (el.stop) el.stop.addEventListener("click", stopGeneration);
 
+  if (el.memoryOpen) el.memoryOpen.addEventListener("click", openMemory);
+  if (el.memoryClose) el.memoryClose.addEventListener("click", closeMemory);
+  if (el.memoryModal) {
+    el.memoryModal.addEventListener("click", function (event) {
+      if (event.target === el.memoryModal) closeMemory();
+    });
+  }
+  if (el.memoryForm) el.memoryForm.addEventListener("submit", submitMemory);
+  if (el.memorySignin) {
+    el.memorySignin.addEventListener("click", function () {
+      closeMemory();
+      openAuth("login", "Sign in to use persistent memory.");
+    });
+  }
+
   var WEB_MODES = ["auto", "on", "off"];
   var WEB_LABELS = { auto: "Web: Auto", on: "Web: On", off: "Web: Off" };
   var WEB_TITLES = {
@@ -1369,6 +1493,7 @@
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
       if (!el.modal.hidden) closeAuth();
+      if (el.memoryModal && !el.memoryModal.hidden) closeMemory();
       closeDrawer();
     }
   });

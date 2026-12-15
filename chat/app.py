@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import engine
+import memory
 import semantic_cache
 import web_search
 from config import settings
@@ -272,6 +273,10 @@ class SendMessage(BaseModel):
     web_search: Optional[str] = Field(default="auto", max_length=16)
 
 
+class MemoryPayload(BaseModel):
+    content: str = Field(..., min_length=2, max_length=400)
+
+
 # --------------------------------------------------------------------------- pages
 
 
@@ -427,6 +432,65 @@ async def logout(request: Request):
     return response
 
 
+# --------------------------------------------------------------------------- memory
+
+
+def _memory_user_id(request: Request) -> tuple[Optional[WebChatSession], Optional[str]]:
+    row = _load_session(request)
+    if row is None or not row.user_id:
+        return row, None
+    return row, row.user_id
+
+
+@app.get("/chat/api/memory")
+async def list_memory(request: Request):
+    _, user_id = _memory_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use persistent memory.")
+    items = await asyncio.to_thread(memory.list_memories, user_id)
+    return {"memories": items}
+
+
+@app.post("/chat/api/memory")
+async def add_memory(payload: MemoryPayload, request: Request):
+    _, user_id = _memory_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use persistent memory.")
+    saved = await asyncio.to_thread(
+        memory.add_memory, user_id, payload.content, "manual"
+    )
+    if saved is None:
+        return _error(400, "invalid_memory", "Memory must be 2-400 characters.")
+    items = await asyncio.to_thread(memory.list_memories, user_id)
+    item = {key: value for key, value in saved.items() if key != "created"}
+    return {
+        "memory": item,
+        "created": bool(saved.get("created")),
+        "memories": items,
+    }
+
+
+@app.delete("/chat/api/memory/{memory_id}")
+async def delete_memory(memory_id: str, request: Request):
+    _, user_id = _memory_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use persistent memory.")
+    deleted = await asyncio.to_thread(memory.delete_memory, user_id, memory_id)
+    if not deleted:
+        return _error(404, "not_found", "That memory does not exist.")
+    items = await asyncio.to_thread(memory.list_memories, user_id)
+    return {"deleted": memory_id, "memories": items}
+
+
+@app.delete("/chat/api/memory")
+async def clear_memory(request: Request):
+    _, user_id = _memory_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use persistent memory.")
+    count = await asyncio.to_thread(memory.clear_memories, user_id)
+    return {"deleted": count, "memories": []}
+
+
 # --------------------------------------------------------------------------- chats
 
 
@@ -547,6 +611,7 @@ async def _answer_stream(
     history: list[dict[str, Any]],
     prompt: str,
     web_mode: str = "auto",
+    saved_memories: Optional[list[dict[str, Any]]] = None,
 ) -> AsyncIterator[bytes]:
     started = time.monotonic()
     parts: list[str] = []
@@ -558,6 +623,17 @@ async def _answer_stream(
     web_sources: list[dict[str, Any]] = []
     web_context: Optional[str] = None
     web_used = False
+    saved_memory_items = list(saved_memories or [])
+    memory_context = ""
+    memory_used = False
+    if row.user_id and settings.memory_enabled:
+        try:
+            memory_context, _ = await asyncio.to_thread(
+                memory.memory_context_for_user, row.user_id
+            )
+            memory_used = bool(memory_context)
+        except Exception as exc:  # noqa: BLE001 - memory must never break chat
+            logger.warning("Memory context load failed: %s", exc)
 
     def persist() -> int:
         nonlocal persisted
@@ -588,8 +664,8 @@ async def _answer_stream(
     # module itself rejects generic follow-ups and context-dependent prompts (e.g.
     # "tell me more", "this article", "how does it work") so answers are never
     # replayed across unrelated context.
-    allow_lookup = settings.semantic_cache_enabled
-    allow_store = settings.semantic_cache_enabled
+    allow_lookup = settings.semantic_cache_enabled and not memory_used
+    allow_store = settings.semantic_cache_enabled and not memory_used
     cached: Optional[dict[str, Any]] = None
     if allow_lookup and web_mode != "on":
         try:
@@ -624,6 +700,8 @@ async def _answer_stream(
                 "web_used": False,
                 "web_search": web_mode,
                 "web_sources": [],
+                "memory_used": False,
+                "saved_memories": [],
             }
         )
         chunks = _chunk_text(content, settings.semantic_cache_stream_chunk_chars)
@@ -679,7 +757,12 @@ async def _answer_stream(
         try:
             async with aclosing(
                 engine.stream_answer(
-                    engine.build_messages(history, prompt, web_context=web_context),
+                    engine.build_messages(
+                        history,
+                        prompt,
+                        web_context=web_context,
+                        memory_context=memory_context,
+                    ),
                     caller=_caller_identity(request, row),
                 )
             ) as stream:
@@ -724,6 +807,8 @@ async def _answer_stream(
                         "web_used": web_used,
                         "web_search": web_mode,
                         "web_sources": web_sources if web_used else [],
+                        "memory_used": memory_used,
+                        "saved_memories": saved_memory_items,
                     }
                 )
             elif kind == "delta":
@@ -754,6 +839,7 @@ async def _answer_stream(
             and content
             and allow_store
             and not web_used
+            and not memory_used
         ):
             try:
                 await asyncio.to_thread(
@@ -802,6 +888,15 @@ async def send_message(payload: SendMessage, request: Request):
     web_mode = str(payload.web_search or "auto").strip().lower()
     if web_mode not in ("auto", "on", "off"):
         web_mode = "auto"
+
+    saved_memories: list[dict[str, Any]] = []
+    if row.user_id and settings.memory_enabled:
+        try:
+            saved_memories = await asyncio.to_thread(
+                memory.capture_from_message, row.user_id, content
+            )
+        except Exception as exc:  # noqa: BLE001 - memory capture must never break chat
+            logger.warning("Memory capture failed: %s", exc)
 
     conversation_id = (payload.conversation_id or "").strip()
     with session_scope() as db:
@@ -855,6 +950,7 @@ async def send_message(payload: SendMessage, request: Request):
             history,
             content,
             web_mode=web_mode,
+            saved_memories=saved_memories,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
