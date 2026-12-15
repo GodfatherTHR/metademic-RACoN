@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,7 +30,22 @@ async function readConfig(path) {
   }
 }
 
-function connection(base, token, local = false, allowHttp = false) {
+function readDeviceId(env = process.env) {
+  const dir = dataDirs(env)[0];
+  const file = join(dir, 'device-id');
+  try {
+    const saved = readFileSync(file, 'utf8').trim();
+    if (saved && saved.length <= 128) return saved;
+  } catch {}
+  const id = randomUUID();
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, `${id}\n`, { mode: 0o600 });
+  } catch {}
+  return id;
+}
+
+function connection(base, token, local = false, allowHttp = false, deviceId = '') {
   let url;
   try { url = new URL(base); } catch { throw new Error('Invalid RACoN API URL.'); }
   const isLocal = loopback.has(url.hostname);
@@ -39,11 +55,12 @@ function connection(base, token, local = false, allowHttp = false) {
   if (!isLocal && url.protocol !== 'https:' && !allowHttp) {
     throw new Error('Remote RACoN URLs require HTTPS. Use --allow-http only for a trusted private network.');
   }
-  return { base: url.href.replace(/\/+$/, '').replace(/\/v1$/, ''), token, local };
+  return { base: url.href.replace(/\/+$/, '').replace(/\/v1$/, ''), token, local, deviceId };
 }
 
 export async function connect(options, env = process.env, signal) {
   const dirs = dataDirs(env);
+  const deviceId = readDeviceId(env);
   if (options.local) {
     for (const dir of dirs) {
       const names = await readdir(dir).catch(error => {
@@ -57,7 +74,7 @@ export async function connect(options, env = process.env, signal) {
           process.kill(Number(match[1]), 0);
           const config = await readConfig(join(dir, name));
           if (!text(config.auth_token)) continue;
-          const candidate = connection(config.api_base, text(config.auth_token), true);
+          const candidate = connection(config.api_base, text(config.auth_token), true, false, deviceId);
           await listModels(candidate, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
           return candidate;
         } catch {
@@ -69,13 +86,24 @@ export async function connect(options, env = process.env, signal) {
   }
 
   const base = text(options.url, env.RACON_GATEWAY_URL, env.RACON_API_BASE, env.RACON_PUBLIC_URL);
-  const token = text(env.RACON_API_KEY, env.RACON_CLIENT_TOKEN);
-  const normalize = value => connection(value, '', false, options['allow-http']).base;
-  if (token) return connection(base || publicUrl, token, false, options['allow-http']);
+  // Prefer the limited-scope client token: it reaches both inference and
+  // management paths (catalog/pull). An rk_ inference key alone is rejected
+  // with 403 on /api/v1/*, which is exactly the failure model commands hit
+  // when gateway.json (rk_ key) was tried before client.json (client token).
+  const token = text(env.RACON_CLIENT_TOKEN, env.RACON_API_KEY);
+  const normalize = value => connection(value, '', false, options['allow-http'], deviceId).base;
+  if (token) return connection(base || publicUrl, token, false, options['allow-http'], deviceId);
 
   const paths = [
     ...(text(env.RACON_CLIENT_CONFIG) ? [[text(env.RACON_CLIENT_CONFIG), false]] : []),
-    ...dirs.flatMap(dir => [[join(dir, 'gateway.json'), true], [join(dir, 'client.json'), false]])
+    // cli-auth.json is written by `racon-cli login` (a pasted inference key) and
+    // takes priority. Otherwise keep client.json first: management commands need
+    // its client scope; gateway.json is the fallback inference key.
+    ...dirs.flatMap(dir => [
+      [join(dir, 'cli-auth.json'), true],
+      [join(dir, 'client.json'), false],
+      [join(dir, 'gateway.json'), true]
+    ])
   ];
   let rejected;
   const checked = new Map();
@@ -84,7 +112,7 @@ export async function connect(options, env = process.env, signal) {
     const storedBase = gateway ? text(config.url) : text(config.api_base, config.server_url, config.base_url);
     const storedToken = gateway ? text(config.api_key) : text(config.auth_token, config.client_token, config.token);
     if (!storedBase || !storedToken || (base && normalize(base) !== normalize(storedBase))) continue;
-    const candidate = connection(storedBase, storedToken, false, options['allow-http']);
+    const candidate = connection(storedBase, storedToken, false, options['allow-http'], deviceId);
     if (checked.get(candidate.base)?.has(storedToken)) continue;
     if (!checked.has(candidate.base)) checked.set(candidate.base, new Set());
     checked.get(candidate.base).add(storedToken);
@@ -96,13 +124,14 @@ export async function connect(options, env = process.env, signal) {
       rejected = error;
     }
   }
-  if (rejected) throw new Error(`${rejected.message}. Update your saved credentials or set RACON_API_KEY to a valid inference key.`);
-  throw new Error('No RACoN credentials found. Set RACON_API_KEY to an inference key or open RACoN Desktop and use --local.');
+  if (rejected) throw new Error(`${rejected.message}. Update your saved credentials or set RACON_CLIENT_TOKEN (management) / RACON_API_KEY (inference).`);
+  throw new Error('No RACoN credentials found. Run the installer (seeds client.json) or set RACON_CLIENT_TOKEN.');
 }
 
 async function request(config, path, signal, body) {
   const headers = { Authorization: `Bearer ${config.token}` };
   if (config.local) headers['X-RACON-TOKEN'] = config.token;
+  if (config.deviceId) headers['X-RACoN-Device'] = config.deviceId;
   if (body) Object.assign(headers, { 'Content-Type': 'application/json', Accept: 'text/event-stream' });
   let response;
   try {
@@ -323,6 +352,7 @@ export async function apiJson(config, path, options = {}) {
   const headers = { Accept: 'application/json' };
   if (options.adminToken) headers['X-RACON-TOKEN'] = options.adminToken;
   else headers.Authorization = `Bearer ${config.token}`;
+  if (config.deviceId) headers['X-RACoN-Device'] = config.deviceId;
   const body = options.body === undefined ? undefined : JSON.stringify(options.body);
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch(url, {

@@ -798,14 +798,22 @@
     if (state.user) {
       var avatar = make("div", "avatar", initials(state.user.display_name || state.user.email));
       var meta = make("div", "account-meta");
-      meta.appendChild(make("div", "account-name", state.user.display_name || state.user.email));
+      var name = make("a", "account-name", state.user.display_name || state.user.email);
+      name.href = "/chat/profile";
+      name.title = "Profile and API keys";
+      meta.appendChild(name);
       meta.appendChild(make("div", "account-sub", state.user.email));
+      var links = make("div", "account-links");
+      var profile = make("a", "link-btn", "Profile · API keys");
+      profile.href = "/chat/profile";
+      links.appendChild(profile);
       var out = make("button", "link-btn", "Sign out");
       out.type = "button";
       out.addEventListener("click", signOut);
+      links.appendChild(out);
       el.account.appendChild(avatar);
       el.account.appendChild(meta);
-      el.account.appendChild(out);
+      el.account.appendChild(links);
       return;
     }
     var guestAvatar = make("div", "avatar", "You");

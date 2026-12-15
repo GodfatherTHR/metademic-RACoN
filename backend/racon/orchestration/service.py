@@ -299,6 +299,23 @@ class OrchestrationService:
                     "planner_note": plan.planner_note,
                 },
             )
+            self._publish_job(
+                job_id,
+                {
+                    "event": "plan",
+                    "job_id": job_id,
+                    "planner_mode": plan.planner_mode,
+                    "planner_note": plan.planner_note,
+                    "tasks": [
+                        {
+                            "task_id": task.task_id,
+                            "title": task.title,
+                            "depends_on": list(task.depends_on),
+                        }
+                        for task in plan.tasks
+                    ],
+                },
+            )
 
             self._set_job_status(job_id, "running")
             self._event(
@@ -493,6 +510,20 @@ class OrchestrationService:
                     task_id=task_id,
                     level="error",
                 )
+                plan_task = plan.task_map()[task_id]
+                self._publish_job(
+                    job_id,
+                    {
+                        "event": "task_done",
+                        "job_id": job_id,
+                        "task_id": task_id,
+                        "title": plan_task.title,
+                        "status": "failed",
+                        "worker_id": None,
+                        "model": plan_task.requirements.model or request.model,
+                        "error": execution.error,
+                    },
+                )
             self._update_task_counts(job_id, plan, executions)
 
         return executions
@@ -575,15 +606,29 @@ class OrchestrationService:
                         excluded=excluded,
                     )
                     if selection is None or worker is None or lease is None:
+                        error = (
+                            last_error
+                            or "no worker satisfies this task's requirements "
+                            "or every matching slot is busy"
+                        )
+                        self._publish_job(
+                            job_id,
+                            {
+                                "event": "task_done",
+                                "job_id": job_id,
+                                "task_id": task.task_id,
+                                "title": task.title,
+                                "status": "failed",
+                                "worker_id": None,
+                                "model": task.requirements.model or request.model,
+                                "error": error,
+                            },
+                        )
                         return TaskExecution(
                             task_id=task.task_id,
                             status="failed",
                             worker_id=None,
-                            error=(
-                                last_error
-                                or "no worker satisfies this task's requirements "
-                                "or every matching slot is busy"
-                            ),
+                            error=error,
                         )
 
                     worker_id = selection.worker_id
@@ -639,6 +684,18 @@ class OrchestrationService:
 
                     self.db.upsert_orchestration_task(
                         job_id, {"task_id": task.task_id, "state": "running"}
+                    )
+                    self._publish_job(
+                        job_id,
+                        {
+                            "event": "task_started",
+                            "job_id": job_id,
+                            "task_id": task.task_id,
+                            "title": task.title,
+                            "worker_id": worker_id,
+                            "model": task.requirements.model or context.model,
+                            "attempt": attempt + 1,
+                        },
                     )
                     try:
                         timeout = task.timeout_s + self.config.dispatch_grace_seconds
@@ -724,6 +781,20 @@ class OrchestrationService:
                             )
                         except Exception:
                             pass
+                        self._publish_job(
+                            job_id,
+                            {
+                                "event": "task_done",
+                                "job_id": job_id,
+                                "task_id": task.task_id,
+                                "title": task.title,
+                                "status": "completed",
+                                "worker_id": worker_id,
+                                "model": task.requirements.model or context.model,
+                                "duration_ms": execution.duration_ms,
+                                "attempt": attempt + 1,
+                            },
+                        )
                         return execution
 
                     last_error = execution.error or "worker returned no usable output"
@@ -760,6 +831,22 @@ class OrchestrationService:
                         )
                     except Exception:
                         pass
+                    if attempt >= task.retries:
+                        self._publish_job(
+                            job_id,
+                            {
+                                "event": "task_done",
+                                "job_id": job_id,
+                                "task_id": task.task_id,
+                                "title": task.title,
+                                "status": "failed",
+                                "worker_id": worker_id,
+                                "model": task.requirements.model or context.model,
+                                "duration_ms": execution.duration_ms,
+                                "error": last_error,
+                                "attempt": attempt + 1,
+                            },
+                        )
 
         return TaskExecution(
             task_id=task.task_id,
@@ -1080,6 +1167,19 @@ class OrchestrationService:
                         "state": "cancelled",
                         "error": "Cancelled by user request.",
                         "completed_at": now,
+                    },
+                )
+                self._publish_job(
+                    job_id,
+                    {
+                        "event": "task_done",
+                        "job_id": job_id,
+                        "task_id": task["task_id"],
+                        "title": task.get("title") or task["task_id"],
+                        "status": "cancelled",
+                        "worker_id": task.get("worker_id"),
+                        "model": task.get("model"),
+                        "error": "Cancelled by user request.",
                     },
                 )
         self._event(job_id, "job_cancelled", "Job cancelled by user request.", level="warning")

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,14 +10,47 @@ import { runAgentTurn } from './agent.mjs';
 import { createTui } from './tui.mjs';
 import { createToolRegistry, workspaceRoot } from './tools.mjs';
 import { copyText } from './clipboard.mjs';
-import { installService, serviceStatus, startService, stopService, uninstallService } from './service.mjs';
-import { createWorker, discoverCoordinator, readWorkerStatus, resolveWorkerDataDir } from './worker.mjs';
+import { installService, restartService, serviceStatus, startService, stopService, uninstallService } from './service.mjs';
+import {
+  defaultCatalogEntry,
+  findCatalogEntry,
+  loadCatalog,
+  localModelDir,
+  localModelStatus,
+  normaliseServingId,
+  ollamaModels,
+  ollamaReachable,
+  pullCatalogModel,
+  servingIdForEntry
+} from './models.mjs';
+import {
+  createWorker,
+  discoverCoordinator,
+  discoverLocalGgufModels,
+  findLlamaServer,
+  modelSearchDirs,
+  readWorkerStatus,
+  resolveWorkerDataDir,
+  servingModelIds,
+  setServingModels
+} from './worker.mjs';
 
-const help = `Usage: racon-cli [chat|ask|models|worker|service] [prompt] [options]
+const help = `Usage: racon-cli [chat|ask|models|worker|service|setup|login|logout] [prompt] [options]
 
   racon-cli                    Start the interactive agent UI
   racon-cli ask "Hello"        Stream one answer and exit (also accepts stdin)
+  racon-cli login              Paste a RACoN API key (rk_...) and save it for this device
+  racon-cli logout             Remove the saved pasted API key
+  racon-cli setup              Download/select a model and install the startup worker service
   racon-cli models             List models available on the selected endpoint
+  racon-cli models catalog     Show the Model Hub catalog (installed/serving markers)
+  racon-cli models pull <id>   Download a model to this PC, verify it, and serve it
+  racon-cli models serving     Show local models, selected serving model, and runtime status
+  racon-cli models serve <id>  Choose the local model(s) this worker serves (--all clears)
+  racon-cli models list-local  List GGUF files this worker can serve
+  racon-cli models import <path>
+                               Import a local GGUF file into the worker model dir
+  racon-cli models remove <id> Delete an imported GGUF file
   racon-cli worker             Run this PC as a network worker
   racon-cli service install    Start the worker automatically at sign-in
   racon-cli service status     Show startup service and worker state
@@ -26,6 +59,10 @@ const help = `Usage: racon-cli [chat|ask|models|worker|service] [prompt] [option
   --local                      Use the running RACoN Desktop engine only
   --url URL                    Set the network API base URL (with or without /v1)
   --model ID                   Pick a model (network default: racon)
+  --serve-model ID             Model to download/select during setup
+  --all                        Clear the serving model filter (serve all local models)
+  --yes                        Do not prompt during setup
+  --no-service                 Skip startup service installation during setup
   --view VIEW                  Start on chat|dashboard|models|workers|service
   --workspace DIR              Workspace for local tools (default: current folder)
   --no-tools                   Disable local file and command tools
@@ -40,7 +77,7 @@ const help = `Usage: racon-cli [chat|ask|models|worker|service] [prompt] [option
   -h, --help                   Show help
   -v, --version                Show version
 
-Network credentials come from RACON_API_KEY, RACON_CLIENT_TOKEN, or desktop connection files.
+Network credentials come from RACON_API_KEY, RACON_CLIENT_TOKEN, a pasted key (login), or desktop files.
 The dashboard reads RACON_ADMIN_TOKEN or AUTH_TOKEN for operator endpoints.
 Views: chat, dashboard, models, workers, service (Ctrl+N / Ctrl+P, or click a tab).
 Interactive commands: /help, /status, /clear, /reset, /model, /tools, /task, /copy, /mouse, /exit.
@@ -60,6 +97,19 @@ Local file tools require the full terminal UI. Use racon-cli without --plain.
 function handleTaskEvent(tui, event) {
   if (!event || typeof event !== 'object') return;
   switch (event.event) {
+    case 'plan': {
+      const tasks = Array.isArray(event.tasks) ? event.tasks : [];
+      if (tasks.length) {
+        tui.setTasks(tasks.map(task => ({
+          task_id: task.task_id,
+          title: task.title,
+          depends_on: task.depends_on || [],
+          status: 'queued'
+        })));
+      }
+      tui.setActivity(tasks.length ? `planned ${tasks.length} task(s)` : 'plan ready');
+      break;
+    }
     case 'task_queued': {
       const task = event.task || {};
       tui.upsertTask({
@@ -96,7 +146,8 @@ function handleTaskEvent(tui, event) {
         status: event.status || 'completed',
         worker_id: event.worker_id,
         model: event.model,
-        duration_ms: event.duration_ms
+        duration_ms: event.duration_ms,
+        error: event.error
       });
       break;
     case 'progress':
@@ -341,7 +392,17 @@ async function runTui(config, model, options, withRequest, onInterrupt, version)
       } else if (view === 'models') {
         try {
           const ids = await withRequest(signal => listModels(config, signal), 15000);
-          tui.setViewData('models', { ids, fetchedAt: Date.now() });
+          let catalog = [];
+          try {
+            catalog = (await loadCatalog(config, { signal: AbortSignal.timeout(8000) })).catalog;
+          } catch {}
+          tui.setViewData('models', {
+            ids,
+            serving: servingModelIds(process.env),
+            local: discoverLocalGgufModels(process.env).map(model => model.id),
+            catalog: catalog.map(entry => entry.id),
+            fetchedAt: Date.now()
+          });
         } catch (error) {
           tui.setViewData('models', { ids: [], error: error.message, fetchedAt: Date.now() });
         }
@@ -397,7 +458,7 @@ async function runTui(config, model, options, withRequest, onInterrupt, version)
       await refreshView('service');
       return result;
     },
-    onCopy: text => copyText(text),
+    onCopy: text => copyText(text, process.platform, { output: stdout }),
     ascii: Boolean(options.ascii)
   });
   tui.state.toolsEnabled = toolsEnabled;
@@ -459,6 +520,436 @@ async function runWorker(values) {
   }
 }
 
+function formatBytes(bytes) {
+  const value = Number(bytes || 0);
+  if (!value) return 'unknown size';
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`;
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  return `${value} B`;
+}
+
+function formatProgress() {
+  let lastLine = '';
+  let lastBucket = -1;
+  return {
+    update(event = {}) {
+      const label = event.label || event.file || '';
+      const status = event.status ? `${event.status} ` : '';
+      const pct = Math.max(0, Math.min(100, Number(event.percent || 0)));
+      const amount = event.total > 0
+        ? ` (${formatBytes(event.downloaded)} / ${formatBytes(event.total)})`
+        : event.downloaded ? ` (${formatBytes(event.downloaded)})` : '';
+      const line = `${status}${label ? `${label} ` : ''}${pct.toFixed(1)}%${amount}`;
+      if (stdout.isTTY) {
+        if (line !== lastLine) {
+          lastLine = line;
+          stdout.write(`\r${line.slice(0, 76).padEnd(76)}`);
+        }
+        return;
+      }
+      const bucket = pct >= 100 ? 10 : Math.floor(pct / 10);
+      if (bucket !== lastBucket) {
+        lastBucket = bucket;
+        stdout.write(`${line}\n`);
+      }
+    },
+    done() {
+      if (stdout.isTTY && lastLine) stdout.write('\n');
+      lastLine = '';
+      lastBucket = -1;
+    }
+  };
+}
+
+async function restartWorkerIfInstalled() {
+  try {
+    const status = await serviceStatus();
+    if (!status.installed) return null;
+    const result = await restartService();
+    if (!result.ok) stderr.write(`Worker service restart failed: ${result.message}\n`);
+    return result;
+  } catch (error) {
+    stderr.write(`Worker service restart skipped: ${error.message}\n`);
+    return null;
+  }
+}
+
+async function availableLocalIds(env = process.env) {
+  const gguf = discoverLocalGgufModels(env).map(model => ({
+    id: model.id,
+    kind: 'gguf',
+    sizeBytes: model.sizeBytes,
+    filename: model.filename
+  }));
+  const ollama = (await ollamaModels(env)).map(id => ({ id, kind: 'ollama', sizeBytes: 0 }));
+  return [...gguf, ...ollama];
+}
+
+function canonicalLocalId(requested, available) {
+  const wanted = normaliseServingId(requested);
+  if (!wanted) return '';
+  const match = available.find(item =>
+    normaliseServingId(item.id) === wanted ||
+    (item.filename && normaliseServingId(item.filename) === wanted)
+  );
+  return match?.id || '';
+}
+
+async function runModelsCommand(action, values, rest) {
+  const withRequest = async operation => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      return await operation(controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const env = process.env;
+  const serving = servingModelIds(env);
+  const servingSet = new Set(serving.map(normaliseServingId));
+
+  if (action === 'list-local') {
+    const models = discoverLocalGgufModels(env);
+    if (!models.length) {
+      stdout.write(`No local GGUF models found. Search dirs:\n${modelSearchDirs(env).map(safe).join('\n')}\n`);
+      stdout.write('Install one with: racon-cli models pull <catalog-id>\n');
+      return;
+    }
+    for (const model of models) {
+      const mark = servingSet.has(normaliseServingId(model.id)) ? '  [serving]' : '';
+      stdout.write(`${model.id}  ${formatBytes(model.sizeBytes)}${mark}\n`);
+    }
+    return;
+  }
+  if (action === 'import') {
+    const source = rest[0];
+    if (!source) throw new Error('Usage: racon-cli models import <path-to-gguf>');
+    const resolved = await import('node:path').then(m => m.resolve(source));
+    const { copyFileSync, existsSync: exists, statSync: stat } = await import('node:fs');
+    if (!exists(resolved)) throw new Error(`File not found: ${source}`);
+    const name = resolved.split(/[\\/]/).pop();
+    if (!name.toLowerCase().endsWith('.gguf')) throw new Error('Only .gguf files can be imported.');
+    const dir = localModelDir(env);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, name);
+    if (resolved !== target) {
+      if (exists(target)) throw new Error(`Already installed: ${target}`);
+      copyFileSync(resolved, target);
+    }
+    stdout.write(`Imported ${name} (${formatBytes(stat(target).size)}) into ${dir}\n`);
+    const id = name.replace(/\.gguf$/i, '');
+    stdout.write(`Serve it with: racon-cli models serve ${id}\n`);
+    return;
+  }
+  if (action === 'remove') {
+    const id = rest[0];
+    if (!id) throw new Error('Usage: racon-cli models remove <model-id>');
+    const { unlinkSync } = await import('node:fs');
+    const models = discoverLocalGgufModels(env);
+    const model = models.find(item => item.id === id || item.filename === id);
+    if (!model) throw new Error(`Local model not found: ${id}`);
+    unlinkSync(model.path);
+    const next = serving.filter(value => normaliseServingId(value) !== normaliseServingId(model.id));
+    if (next.length !== serving.length) setServingModels(next, env);
+    stdout.write(`Removed ${model.filename}\n`);
+    await restartWorkerIfInstalled();
+    return;
+  }
+  if (action === 'serving') {
+    const status = localModelStatus(env);
+    const tags = await ollamaModels(env);
+    stdout.write(`Data dir:   ${status.dataDir}\n`);
+    stdout.write(`Model dir:  ${status.modelDir}\n`);
+    stdout.write(`Serving:    ${serving.length ? serving.join(', ') : 'all available models (none selected)'}\n`);
+    stdout.write(`llama.cpp:  ${status.llamaServer || 'llama-server not found'}\n`);
+    stdout.write(`Ollama:     ${status.ollamaUrl} (${tags.length ? `${tags.length} tag(s)` : (await ollamaReachable(env) ? 'running, no models' : 'not reachable')})\n`);
+    if (status.models.length) {
+      stdout.write('\nLocal GGUF models:\n');
+      for (const model of status.models) {
+        const mark = servingSet.has(normaliseServingId(model.id)) ? '  [serving]' : '';
+        stdout.write(`  ${model.id}  ${formatBytes(model.sizeBytes)}${mark}\n`);
+      }
+    }
+    if (tags.length) {
+      stdout.write('\nOllama models:\n');
+      for (const tag of tags) {
+        const mark = servingSet.has(normaliseServingId(tag)) ? '  [serving]' : '';
+        stdout.write(`  ${tag}${mark}\n`);
+      }
+    }
+    stdout.write('\nCommands: racon-cli models pull <id> · models serve <id> · models serve --all\n');
+    return;
+  }
+  if (action === 'serve') {
+    if (values.all) {
+      setServingModels([], env);
+      stdout.write('Cleared serving filter; the worker will advertise all available models.\n');
+      await restartWorkerIfInstalled();
+      return;
+    }
+    if (!rest.length) throw new Error('Usage: racon-cli models serve <model-id> [...] (or --all)');
+    const available = await availableLocalIds(env);
+    const selected = [];
+    for (const requested of rest) {
+      const canonical = canonicalLocalId(requested, available);
+      if (!canonical) {
+        throw new Error(`Model '${requested}' is not installed locally. Run "racon-cli models pull ${requested}" or "racon-cli models list-local".`);
+      }
+      if (!selected.includes(canonical)) selected.push(canonical);
+    }
+    setServingModels(selected, env);
+    stdout.write(`Serving model(s): ${selected.join(', ')}\n`);
+    const restarted = await restartWorkerIfInstalled();
+    if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+    return;
+  }
+
+  let config = null;
+  try {
+    config = await withRequest(signal => connect(values, env, signal));
+  } catch (error) {
+    if (action === 'pull' || action === 'catalog') {
+      if (!error.message.includes('No RACoN credentials')) throw error;
+    } else {
+      throw error;
+    }
+  }
+  if (action === 'catalog') {
+    const { catalog: entries, source } = await loadCatalog(config, { signal: AbortSignal.timeout(20000) });
+    if (!entries.length) { stdout.write('Catalog is empty.\n'); return; }
+    const available = await availableLocalIds(env);
+    const localIds = new Set(available.map(item => normaliseServingId(item.id)));
+    stdout.write(`Model Hub catalog (${source}) — pull with: racon-cli models pull <id>\n\n`);
+    for (const entry of entries) {
+      const tier = entry.hardware_tier || 'any';
+      const engineId = servingIdForEntry(entry);
+      const installed = entry.is_installed || localIds.has(normaliseServingId(engineId)) ||
+        (entry.ollama_tag && localIds.has(normaliseServingId(entry.ollama_tag)));
+      const servingMark = servingSet.has(normaliseServingId(engineId)) ? ' [serving]' : '';
+      const size = entry.size_bytes ? formatBytes(entry.size_bytes) : entry.size_display || '';
+      stdout.write(`${entry.id}  ${tier}  ${size}${installed ? ' [installed]' : ''}${servingMark}\n`);
+      if (entry.description) stdout.write(`    ${entry.description}\n`);
+    }
+    return;
+  }
+  if (action === 'pull') {
+    const modelId = rest[0];
+    if (!modelId) throw new Error('Usage: racon-cli models pull <catalog-id> (see: racon-cli models catalog)');
+    const progress = formatProgress();
+    try {
+      const result = await pullCatalogModel({
+        config,
+        modelId,
+        env,
+        onStatus: message => stdout.write(`${message}\n`),
+        onProgress: event => progress.update(event),
+        signal: AbortSignal.timeout(45 * 60 * 1000)
+      });
+      progress.done();
+      stdout.write(`Saved and selected for serving: ${result.modelId}\n`);
+      if (result.directory) stdout.write(`Model dir: ${result.directory}\n`);
+      if (result.engine !== 'ollama' && !findLlamaServer(env) && !(await ollamaReachable(env))) {
+        stderr.write('Note: llama-server was not found. Install Ollama (https://ollama.com) or llama.cpp so this PC can serve inference.\n');
+      }
+      const restarted = await restartWorkerIfInstalled();
+      if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+      return;
+    } finally {
+      progress.done();
+    }
+  }
+  throw new Error('Usage: racon-cli models [catalog|pull <id>|serving|serve <id>|list-local|import <path>|remove <id>]');
+}
+
+async function readSecretFromStdin(promptText) {
+  if (!stdin.isTTY) {
+    let value = '';
+    stdin.setEncoding('utf8');
+    for await (const chunk of stdin) value += chunk;
+    return value.trim();
+  }
+  return new Promise((resolve, reject) => {
+    let value = '';
+    stderr.write(promptText);
+    try { stdin.setRawMode(true); } catch {}
+    stdin.resume();
+    stdin.setEncoding('utf8');
+    const cleanup = () => {
+      stdin.off('data', onData);
+      try { stdin.setRawMode(false); } catch {}
+      stdin.pause();
+      stderr.write('\n');
+    };
+    const onData = chunk => {
+      for (const rawChar of String(chunk)) {
+        if (rawChar === '\u0003') {
+          cleanup();
+          reject(new Error('Cancelled.'));
+          return;
+        }
+        if (rawChar === '\r' || rawChar === '\n') {
+          cleanup();
+          resolve(value.trim());
+          return;
+        }
+        if (rawChar === '\u007f' || rawChar === '\b') {
+          value = value.slice(0, -1);
+          continue;
+        }
+        if (rawChar >= ' ') value += rawChar;
+      }
+    };
+    stdin.on('data', onData);
+  });
+}
+
+async function runLoginCommand(values) {
+  if (values.local) throw new Error('--local cannot be used with login.');
+  if (!stdin.isTTY) {
+    // Read piped key silently.
+  } else {
+    stderr.write('Paste your RACoN API key from Chat → Profile → API keys.\n');
+  }
+  const pasted = await readSecretFromStdin('API key (rk_...): ');
+  const key = String(pasted || '')
+    .replace(/\x1b\[20[01]~/g, '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  if (!/^rk_[A-Za-z0-9_-]{20,}$/.test(key)) {
+    throw new Error('That does not look like a RACoN API key (expected rk_...). Create one in Chat → Profile → API keys.');
+  }
+  const base = String(
+    values.url || process.env.RACON_GATEWAY_URL || process.env.RACON_API_BASE || 'https://racon.metademic.org'
+  ).trim();
+  const env = { ...process.env, RACON_API_KEY: key, RACON_CLIENT_TOKEN: '', RACON_GATEWAY_URL: base, RACON_API_BASE: '' };
+  const candidate = await connect({ url: base, 'allow-http': values['allow-http'] }, env, AbortSignal.timeout(15000));
+  try {
+    await listModels(candidate, AbortSignal.timeout(15000));
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) {
+      throw new Error('That API key was rejected. Create a new key in Chat → Profile → API keys.');
+    }
+    if (error.status === 409) {
+      throw new Error('This API key is already running on another device. Stop the racon-cli agent on that device first.');
+    }
+    throw error;
+  }
+  const dir = resolveWorkerDataDir(env);
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, 'cli-auth.json');
+  const temp = `${target}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify({ url: candidate.base, api_key: key }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, target);
+  const shortDevice = String(candidate.deviceId || '').slice(0, 8) || 'this-device';
+  stdout.write(`Saved API key for ${candidate.base}\n`);
+  stdout.write(`This key is bound to device ${shortDevice} and one running CLI at a time.\n`);
+}
+
+async function runLogoutCommand() {
+  const dir = resolveWorkerDataDir();
+  const target = join(dir, 'cli-auth.json');
+  if (existsSync(target)) {
+    rmSync(target, { force: true });
+    stdout.write(`Removed saved API key (${target}).\n`);
+  } else {
+    stdout.write('No pasted API key is saved.\n');
+  }
+}
+
+async function runSetupCommand(values) {
+  const env = process.env;
+  let config = null;
+  try {
+    config = await connect(values, env, AbortSignal.timeout(15000));
+  } catch (error) {
+    stderr.write(`Note: ${error.message}\n`);
+  }
+  const { catalog } = await loadCatalog(config, { signal: AbortSignal.timeout(20000) });
+  const progress = formatProgress();
+  const local = discoverLocalGgufModels(env);
+  const serving = servingModelIds(env);
+  const requested = String(values['serve-model'] || '').trim();
+  let chosen = '';
+  try {
+    if (requested) {
+      const existing = canonicalLocalId(requested, await availableLocalIds(env));
+      if (existing && !findCatalogEntry(catalog, requested)) {
+        chosen = existing;
+        setServingModels([chosen], env);
+        stdout.write(`Selected local model: ${chosen}\n`);
+      } else {
+        const result = await pullCatalogModel({
+          config,
+          modelId: requested,
+          env,
+          catalog,
+          onStatus: message => stdout.write(`${message}\n`),
+          onProgress: event => progress.update(event)
+        });
+        progress.done();
+        chosen = result.modelId;
+      }
+    } else if (serving.length && local.some(model => serving.some(id => normaliseServingId(id) === normaliseServingId(model.id)))) {
+      chosen = serving[0];
+      stdout.write(`Using already selected serving model: ${chosen}\n`);
+    } else if (local.length) {
+      chosen = local[0].id;
+      setServingModels([chosen], env);
+      stdout.write(`Selected local model: ${chosen}\n`);
+    } else if (await ollamaReachable(env)) {
+      const tags = await ollamaModels(env);
+      const preferred = ['smollm2:360m', 'qwen2.5:0.5b', 'llama3.2:1b']
+        .map(normaliseServingId)
+        .map(id => tags.find(tag => normaliseServingId(tag) === id))
+        .find(Boolean) || tags[0];
+      if (preferred) {
+        chosen = preferred;
+        setServingModels([chosen], env);
+        stdout.write(`Using installed Ollama model: ${chosen}\n`);
+      } else {
+        const result = await pullCatalogModel({
+          config,
+          modelId: 'smollm2:360m',
+          env,
+          catalog,
+          onStatus: message => stdout.write(`${message}\n`),
+          onProgress: event => progress.update(event)
+        });
+        progress.done();
+        chosen = result.modelId;
+      }
+    } else {
+      const entry = defaultCatalogEntry(catalog);
+      if (!entry) throw new Error('No downloadable model found in the model catalog.');
+      stdout.write(`No local model found; downloading ${entry.id}...\n`);
+      const result = await pullCatalogModel({
+        config,
+        modelId: entry.id,
+        env,
+        catalog,
+        onStatus: message => stdout.write(`${message}\n`),
+        onProgress: event => progress.update(event)
+      });
+      progress.done();
+      chosen = result.modelId;
+    }
+  } finally {
+    progress.done();
+  }
+  if (!values['no-service']) {
+    const result = await installService();
+    stdout.write(`${result.message}\n`);
+    if (!result.ok) process.exitCode = 1;
+  }
+  const runtimeReady = Boolean(findLlamaServer(env)) || await ollamaReachable(env);
+  if (!runtimeReady) {
+    stderr.write('Runtime note: neither llama-server nor Ollama is reachable. Install Ollama (https://ollama.com) or llama.cpp so this PC can serve inference.\n');
+  }
+  stdout.write(`\nReady: serving ${chosen}\n`);
+  stdout.write('Check enrollment: racon-cli service status\n');
+}
+
 async function runServiceCommand(action) {
   if (action === 'status') {
     stdout.write(`${JSON.stringify(await serviceStatus(), null, 2)}\n`);
@@ -468,10 +959,11 @@ async function runServiceCommand(action) {
     install: installService,
     uninstall: uninstallService,
     start: startService,
-    stop: stopService
+    stop: stopService,
+    restart: restartService
   };
   const operation = actions[action];
-  if (!operation) throw new Error('Service action must be install, uninstall, status, start, or stop.');
+  if (!operation) throw new Error('Service action must be install, uninstall, status, start, stop, or restart.');
   const result = await operation();
   (result.ok ? stdout : stderr).write(`${result.message}\n`);
   process.exitCode = result.ok ? 0 : 1;
@@ -485,6 +977,8 @@ async function main() {
   }
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     local: { type: 'boolean' }, url: { type: 'string' }, model: { type: 'string' },
+    'serve-model': { type: 'string' }, all: { type: 'boolean' }, yes: { type: 'boolean' },
+    'no-service': { type: 'boolean' },
     view: { type: 'string' },
     workspace: { type: 'string' }, 'no-tools': { type: 'boolean' },
     plain: { type: 'boolean' }, 'no-tui': { type: 'boolean' },
@@ -497,14 +991,34 @@ async function main() {
   if (values.help) { stdout.write(help); return; }
   if (values.version) { stdout.write(`${pkg.version}\n`); return; }
   const [command = stdin.isTTY ? 'chat' : 'ask', ...args] = positionals;
-  if (!['chat', 'ask', 'models', 'worker', 'service'].includes(command)) {
+  if (!['chat', 'ask', 'models', 'worker', 'service', 'setup', 'login', 'logout'].includes(command)) {
     throw new Error('Invalid command. Run racon-cli --help.');
   }
-  if ((command === 'chat' || command === 'models' || command === 'worker') && args.length) {
+  if ((command === 'chat' || command === 'worker' || command === 'setup' || command === 'login' || command === 'logout') && args.length) {
     throw new Error('Invalid command. Run racon-cli --help.');
   }
-  if (command === 'service' && !['install', 'uninstall', 'status', 'start', 'stop'].includes(args[0])) {
-    throw new Error('Usage: racon-cli service install|uninstall|status|start|stop');
+  if (command === 'login') {
+    await runLoginCommand(values);
+    return;
+  }
+  if (command === 'logout') {
+    await runLogoutCommand();
+    return;
+  }
+  if (command === 'setup') {
+    await runSetupCommand(values);
+    return;
+  }
+  if (command === 'models' && args.length) {
+    const [action, ...rest] = args;
+    if (!['catalog', 'pull', 'serving', 'serve', 'list-local', 'import', 'remove'].includes(action)) {
+      throw new Error('Usage: racon-cli models [catalog|pull <id>|serving|serve <id>|list-local|import <path>|remove <id>]');
+    }
+    await runModelsCommand(action, values, rest);
+    return;
+  }
+  if (command === 'service' && !['install', 'uninstall', 'status', 'start', 'stop', 'restart'].includes(args[0])) {
+    throw new Error('Usage: racon-cli service install|uninstall|status|start|stop|restart');
   }
   if (command === 'service') {
     await runServiceCommand(args[0]);

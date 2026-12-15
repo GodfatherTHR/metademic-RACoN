@@ -73,14 +73,15 @@ test('local mode discovers desktop without forwarding network credentials or usi
   assert.ok(calls.every(call => call.headers['x-racon-token'] === 'desktop-test'));
 });
 
-test('rejected saved gateway credentials are skipped before sending the prompt', async t => {
+test('client credentials are preferred over a rejected saved gateway key', async t => {
   const { dir, url, calls } = await fixture(t);
   await writeFile(join(dir, 'gateway.json'), JSON.stringify({ url, api_key: 'revoked-test' }));
   await writeFile(join(dir, 'client.json'), JSON.stringify({ api_base: url, auth_token: 'network-test' }));
   const env = { RACON_DATA_DIR: dir };
   assert.deepEqual(await run(['ask', '--url', url, 'hello'], env), { status: 0, stdout: 'Hello there\n', stderr: '' });
+  // Management scope first: client.json wins immediately, the rk_ gateway key
+  // is only a fallback (it cannot call /api/v1/* management endpoints).
   assert.deepEqual(calls.map(call => [call.path, call.headers.authorization]), [
-    ['/v1/models', 'Bearer revoked-test'],
     ['/v1/models', 'Bearer network-test'],
     ['/v1/chat/completions', 'Bearer network-test']
   ]);

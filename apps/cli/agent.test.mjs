@@ -548,7 +548,8 @@ test('workspace path guard rejects escapes', async t => {
   const root = await workspace(t);
   await writeFile(join(root, 'ok.txt'), 'hello');
   assert.equal(await resolveWorkspacePath(root, 'ok.txt'), join(root, 'ok.txt'));
-  await assert.rejects(resolveWorkspacePath(root, '..\\outside.txt'), /outside|escapes/);
+  const escape = process.platform === 'win32' ? '..\\outside.txt' : '../outside.txt';
+  await assert.rejects(resolveWorkspacePath(root, escape), /outside|escapes/);
   await assert.rejects(
     resolveWorkspacePath(root, join(root, '..', 'outside.txt')),
     /outside|escapes/

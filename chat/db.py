@@ -310,6 +310,28 @@ def init_db() -> Engine:
                     "ON web_chat_users (google_sub)"
                 )
             )
+            conn.execute(
+                text(
+                    """
+                    DO $$
+                    BEGIN
+                      IF to_regclass('public.api_keys') IS NOT NULL THEN
+                        ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS user_id VARCHAR(36);
+                        CREATE INDEX IF NOT EXISTS ix_api_keys_user_id ON api_keys (user_id);
+                        IF NOT EXISTS (
+                          SELECT 1 FROM pg_constraint WHERE conname = 'api_keys_user_id_fkey'
+                        ) THEN
+                          ALTER TABLE api_keys ADD CONSTRAINT api_keys_user_id_fkey
+                            FOREIGN KEY (user_id) REFERENCES web_chat_users(id) ON DELETE CASCADE;
+                        END IF;
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_api_keys_user_active
+                          ON api_keys (user_id)
+                          WHERE user_id IS NOT NULL AND revoked_at IS NULL;
+                      END IF;
+                    END $$;
+                    """
+                )
+            )
         safe = url.split("@")[-1]
         logger.info("Web chat database ready at %s", safe)
         return _engine

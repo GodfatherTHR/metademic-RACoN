@@ -1,13 +1,18 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, platform, release, cpus, freemem, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, parse as parsePath } from 'node:path';
 
 export const PROTOCOL_VERSION = '1.0.0';
 export const DEFAULT_JOIN_CODE = 'RCN-PUBLIC-JOIN';
+// Worker ingress is exposed on the stable public domain (Cloudflare Tunnel routes
+// the signed /enroll, /heartbeat and /tasks/* paths to the coordinator), so a
+// worker needs no Tailscale membership and no tailnet address.
 export const DEFAULT_COORDINATOR = 'https://racon.metademic.org';
 export const WORKER_STATUS_FILE = 'worker-status.json';
+export const WORKER_CONFIG_FILE = 'worker-config.json';
 export const IDENTITY_FILE = 'cli_worker_identity.key';
 
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
@@ -16,6 +21,7 @@ const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const FLOAT_KEYS = new Set([
   'timestamp',
   'expiry',
+  'timeout_s',
   'cpu_util_pct',
   'ram_available_mb',
   'ram_total_mb',
@@ -104,6 +110,303 @@ export function resolveWorkerDataDir(env = process.env) {
   return candidates[0];
 }
 
+export function modelSearchDirs(env = process.env) {
+  const dirs = [];
+  const add = value => {
+    const text = String(value || '').trim();
+    if (text && !dirs.includes(text)) dirs.push(text);
+  };
+  add(env.RACON_MODEL_DIR);
+  add(join(resolveWorkerDataDir(env), 'models'));
+  if (process.platform === 'win32') {
+    const local = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+    add(join(local, 'RACoN', 'RACoN', 'models'));
+    add(join(local, 'RACoN', 'models'));
+  } else if (process.platform === 'darwin') {
+    add(join(homedir(), 'Library', 'Application Support', 'RACoN', 'models'));
+  } else {
+    add(join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'RACoN', 'models'));
+  }
+  add(join(homedir(), 'models'));
+  add(join(process.cwd(), 'models'));
+  return dirs;
+}
+
+export function workerConfigPath(env = process.env) {
+  return join(resolveWorkerDataDir(env), WORKER_CONFIG_FILE);
+}
+
+export function normaliseServingId(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^ollama:/, '')
+    .replace(/\.gguf$/i, '');
+}
+
+export function readWorkerConfig(env = process.env) {
+  try {
+    const data = JSON.parse(readFileSync(workerConfigPath(env), 'utf8').replace(/^\uFEFF/, ''));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return { serving_models: [] };
+    const list = Array.isArray(data.serving_models) ? data.serving_models : [];
+    return {
+      ...data,
+      serving_models: [...new Set(list.map(value => String(value || '').trim()).filter(Boolean))]
+    };
+  } catch {
+    return { serving_models: [] };
+  }
+}
+
+export function writeWorkerConfig(config, env = process.env) {
+  const path = workerConfigPath(env);
+  mkdirSync(resolveWorkerDataDir(env), { recursive: true });
+  const merged = {
+    ...readWorkerConfig(env),
+    ...(config || {}),
+    serving_models: [...new Set(((config && config.serving_models) || []).map(value => String(value || '').trim()).filter(Boolean))]
+  };
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, path);
+  return merged;
+}
+
+export function servingModelIds(env = process.env) {
+  const raw = String(env.RACON_WORKER_MODELS || '').trim();
+  if (raw) {
+    return [...new Set(raw.split(',').map(value => value.trim()).filter(Boolean))];
+  }
+  return readWorkerConfig(env).serving_models;
+}
+
+export function setServingModels(ids, env = process.env) {
+  const unique = [...new Set((ids || []).map(value => String(value || '').trim()).filter(Boolean))];
+  writeWorkerConfig({ ...readWorkerConfig(env), serving_models: unique }, env);
+  return unique;
+}
+
+export function filterServingModels(models, env = process.env) {
+  const listed = Array.isArray(models) ? models.map(value => String(value ?? '')).filter(Boolean) : [];
+  const selected = servingModelIds(env);
+  if (!selected.length) return listed;
+  const wanted = new Set(selected.map(normaliseServingId));
+  return listed.filter(id => wanted.has(normaliseServingId(id)));
+}
+
+export function isMmprojFile(name) {
+  const lower = String(name || '').toLowerCase();
+  return lower.startsWith('mmproj-') || lower.endsWith('-mmproj.gguf');
+}
+
+export function discoverLocalGgufModels(env = process.env) {
+  const byId = new Map();
+  for (const dir of modelSearchDirs(env)) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      const name = entry.name;
+      if (!name.toLowerCase().endsWith('.gguf') || isMmprojFile(name)) continue;
+      const id = parsePath(name).name;
+      if (byId.has(id)) continue;
+      const path = join(dir, name);
+      let sizeBytes = 0;
+      try { sizeBytes = statSync(path).size; } catch {}
+      byId.set(id, { id, filename: name, path, sizeBytes });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function findLlamaServer(env = process.env) {
+  const candidates = [];
+  if (env.RACON_LLAMA_SERVER) candidates.push(env.RACON_LLAMA_SERVER);
+  const bin = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+  const pathEnv = env.PATH || env.Path || '';
+  for (const dir of pathEnv.split(process.platform === 'win32' ? ';' : ':')) {
+    if (dir) candidates.push(join(dir, bin));
+  }
+  const home = homedir();
+  const roots = process.platform === 'win32'
+    ? [join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'RACoN'),
+       join(home, 'llama.cpp', 'build', 'bin')]
+    : [join(home, '.local', 'lib', 'racon', 'llama'), join(home, 'llama.cpp', 'build', 'bin'),
+       join(home, '.local', 'bin')];
+  for (const root of roots) candidates.push(join(root, bin));
+  for (const candidate of candidates) {
+    try {
+      if (candidate && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+function mmprojFor(modelPath, dirFiles) {
+  const stem = parsePath(modelPath).name;
+  const stemLower = stem.toLowerCase();
+  for (const name of dirFiles) {
+    const lower = name.toLowerCase();
+    if ((lower.startsWith('mmproj-') || lower.endsWith('-mmproj.gguf')) && lower.includes(stemLower)) {
+      return join(parsePath(modelPath).dir, name);
+    }
+  }
+  return null;
+}
+
+export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThis.fetch, spawnImpl = spawn } = {}) {
+  const serverBin = findLlamaServer(env);
+  if (!serverBin) return null;
+  const ctxSize = Math.max(1024, Number(env.RACON_CONTEXT_SIZE || 8192) || 8192);
+  let child = null;
+  let childModelId = '';
+  let childPort = 0;
+  let starting = null;
+
+  async function ensureServer(modelId) {
+    const models = discoverLocalGgufModels(env);
+    const model = models.find(item => item.id === modelId || item.filename === modelId);
+    if (!model) throw new Error(`local GGUF model not found: ${modelId}`);
+    if (child && childModelId === model.id && !child.killed) return;
+    if (child) { try { child.kill(); } catch {} child = null; childModelId = ''; }
+    if (starting) { await starting; if (childModelId === model.id) return; }
+    starting = (async () => {
+      const port = 18080 + Math.floor(Math.random() * 2000);
+      let dirFiles = [];
+      try { dirFiles = readdirSync(parsePath(model.path).dir).map(String); } catch {}
+      const mmproj = mmprojFor(model.path, dirFiles);
+      const args = ['-m', model.path, '--host', '127.0.0.1', '--port', String(port),
+        '-c', String(ctxSize), '--parallel', '1', '-ngl', '99', '--jinja'];
+      if (mmproj) args.push('--mmproj', mmproj);
+      const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true });
+      child = proc;
+      childModelId = model.id;
+      childPort = port;
+      proc.on('exit', () => { if (child === proc) { child = null; childModelId = ''; } });
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline) {
+        try {
+          const res = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
+          if (res.ok) return;
+        } catch {}
+        if (proc.killed || proc.exitCode !== null) break;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      try { proc.kill(); } catch {}
+      if (child === proc) { child = null; childModelId = ''; }
+      throw new Error(`llama-server failed to start for ${model.id}`);
+    })();
+    try { await starting; } finally { starting = null; }
+  }
+
+  const engine = {
+    name: 'llama_cpp',
+    url: `http://127.0.0.1:${18080}`,
+    async listModels() {
+      return discoverLocalGgufModels(env).map(item => item.id);
+    },
+    async chat({ model, messages, options = {}, onDelta, signal }) {
+      await ensureServer(model);
+      const base = `http://127.0.0.1:${childPort}`;
+      const body = {
+        model,
+        messages: normaliseMessages(messages),
+        stream: true,
+        max_tokens: Number(options.max_tokens ?? 2048)
+      };
+      for (const key of ['temperature', 'top_p', 'stop', 'seed']) {
+        if (options[key] !== undefined && options[key] !== null) body[key] = options[key];
+      }
+      const thinkingModel = /(?:qwen3(?:\.\d+)?|deepseek-r1|reasoner|[-:]thinking)/i.test(String(model));
+      if (thinkingModel) body.chat_template_kwargs = { enable_thinking: false };
+      const response = await fetchImpl(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify(body),
+        signal
+      });
+      if (!response.ok) {
+        const payload = await responseJson(response).catch(() => null);
+        throw httpError(response.status, payload, 'llama-server chat request failed');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      let usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false };
+      let finish = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        let index;
+        while ((index = buffer.indexOf('\n\n')) !== -1) {
+          const frame = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 2);
+          if (!frame.startsWith('data:')) continue;
+          const data = frame.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let chunk;
+          try { chunk = JSON.parse(data); } catch { continue; }
+          const content = chunk.choices?.[0]?.delta?.content;
+          if (typeof content === 'string' && content) { text += content; onDelta?.(content); }
+          if (chunk.choices?.[0]?.finish_reason) finish = chunk.choices[0].finish_reason;
+          if (chunk.usage) {
+            usage = {
+              prompt_tokens: Number(chunk.usage.prompt_tokens || 0),
+              completion_tokens: Number(chunk.usage.completion_tokens || 0),
+              total_tokens: Number(chunk.usage.total_tokens || 0),
+              reported: true
+            };
+          }
+          if (done && !value) break;
+        }
+        if (done) break;
+      }
+      if (!text) throw new Error('llama-server returned an empty completion');
+      return { text, usage, finish_reason: finish || 'stop', runtime: 'llama_cpp' };
+    }
+  };
+  return engine;
+}
+
+export function createCompositeEngine(engines) {
+  const list = (engines || []).filter(Boolean);
+  async function listModels(signal) {
+    const seen = new Set();
+    const out = [];
+    for (const engine of list) {
+      try {
+        for (const id of await engine.listModels(signal)) {
+          if (id && !seen.has(id)) { seen.add(id); out.push(id); }
+        }
+      } catch {}
+    }
+    return out;
+  }
+  return {
+    name: list.map(engine => engine.name).filter(Boolean).join('+') || 'composite',
+    url: list[0]?.url || '',
+    listModels,
+    async chat(request) {
+      const model = String(request.model || '');
+      for (const engine of list) {
+        let ids = [];
+        try { ids = await engine.listModels(request.signal); } catch {}
+        if (ids.includes(model) || ids.includes(basename(model))) {
+          return engine.chat(request);
+        }
+      }
+      const first = list[0];
+      if (!first) throw new Error('no inference engine is available on this worker');
+      return first.chat(request);
+    }
+  };
+}
+
 export function loadOrCreateIdentity(directory) {
   const path = join(directory, IDENTITY_FILE);
   let seed;
@@ -142,15 +445,64 @@ function cpuSnapshot() {
   return { idle, total };
 }
 
-export function hardwareCapabilities(engineName = '') {
+let cachedGpuProbe = null;
+
+export function probeGpu(env = process.env, execFile = execFileSync) {
+  if (cachedGpuProbe) return cachedGpuProbe;
+  const result = { gpu_name: null, gpu_vram_mb: null };
+  try {
+    const output = String(execFile('nvidia-smi', [
+      '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'
+    ], { timeout: 4000, windowsHide: true, encoding: 'utf8' }) || '');
+    const [name, total] = output.split('\n')[0]?.split(',').map(part => part.trim()) || [];
+    const mb = Number(total);
+    if (name && Number.isFinite(mb) && mb > 0) {
+      result.gpu_name = name.slice(0, 256);
+      result.gpu_vram_mb = mb;
+      cachedGpuProbe = result;
+      return result;
+    }
+  } catch {}
+
+  if (process.platform === 'win32') {
+    try {
+      const script = 'Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1 | ForEach-Object { "$($_.Name)|$($_.AdapterRAM)" }';
+      const output = String(execFile('powershell', [
+        '-NoProfile', '-NonInteractive', '-Command', script
+      ], { timeout: 8000, windowsHide: true, encoding: 'utf8' }) || '');
+      const [name, ram] = output.split('\n')[0]?.split('|').map(part => part.trim()) || [];
+      const bytes = Number(ram);
+      if (name) {
+        result.gpu_name = name.slice(0, 256);
+        if (Number.isFinite(bytes) && bytes > 0) {
+          result.gpu_vram_mb = Math.round(bytes / 1048576);
+        }
+      }
+    } catch {}
+  } else if (process.platform === 'linux') {
+    try {
+      const output = String(execFile('lspci', [], { timeout: 4000, encoding: 'utf8' }) || '');
+      const line = output.split('\n').find(text => /vga|3d controller|display/i.test(text));
+      if (line) {
+        const match = line.split(':').slice(2).join(':').trim();
+        if (match) result.gpu_name = match.slice(0, 256);
+      }
+    } catch {}
+  }
+  cachedGpuProbe = result;
+  return result;
+}
+
+export function hardwareCapabilities(engineName = '', env = process.env) {
   const processors = cpus();
+  const gpu = probeGpu(env);
   return {
     cpu_name: String(processors[0]?.model || 'Unknown CPU').slice(0, 256),
     cpu_cores: Math.max(1, processors.length),
     ram_total_mb: Math.max(1, totalmem() / 1048576),
     ram_available_mb: Math.max(0, freemem() / 1048576),
-    gpu_name: null,
-    gpu_vram_mb: null,
+    gpu_name: gpu.gpu_name,
+    gpu_vram_mb: gpu.gpu_vram_mb,
     runtimes: engineName ? [engineName] : [],
     os_name: `${platform()} ${release()}`.slice(0, 128),
     is_simulated: false,
@@ -228,6 +580,9 @@ export function createOllamaEngine({ url = 'http://127.0.0.1:11434', fetchImpl =
         .filter(Boolean);
     },
     async chat({ model, messages, options = {}, onDelta, signal }) {
+      // Thinking-capable models otherwise spend the task budget on hidden reasoning and
+      // return an empty `content`, which the coordinator reports as an empty completion.
+      const thinkingModel = /(?:qwen3(?:\.\d+)?|deepseek-r1|reasoner|[-:]thinking)/i.test(String(model));
       const response = await fetchImpl(`${base}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -236,7 +591,8 @@ export function createOllamaEngine({ url = 'http://127.0.0.1:11434', fetchImpl =
           messages: normaliseMessages(messages),
           stream: true,
           options: ollamaOptions(options),
-          ...(options.tools ? { tools: options.tools } : {})
+          ...(options.tools ? { tools: options.tools } : {}),
+          ...(thinkingModel ? { think: false } : {})
         }),
         signal
       });
@@ -379,29 +735,47 @@ export async function createDefaultEngine({ env = process.env, fetchImpl = globa
       : createOpenAIEngine({ url: env.RACON_WORKER_ENGINE_URL, token: env.RACON_CLIENT_TOKEN || env.RACON_API_KEY || '', fetchImpl });
     return engine;
   }
+  const engines = [];
   const ollamaUrl = String(env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   if (await probeOllama(fetchImpl, ollamaUrl)) {
-    return createOllamaEngine({ url: ollamaUrl, fetchImpl });
+    engines.push(createOllamaEngine({ url: ollamaUrl, fetchImpl }));
   }
-  return null;
+  let local = null;
+  try { local = createLocalGgufEngine({ env, fetchImpl }); } catch {}
+  if (local) {
+    const localModels = await local.listModels().catch(() => []);
+    if (localModels.length) engines.push(local);
+  }
+  if (!engines.length) return null;
+  return engines.length === 1 ? engines[0] : createCompositeEngine(engines);
 }
 
 export async function discoverCoordinator({ explicit = '', env = process.env, fetchImpl = globalThis.fetch } = {}) {
   if (explicit) return String(explicit).replace(/\/+$/, '');
-  for (const key of ['RACON_COORDINATOR_URL', 'RACON_API_BASE', 'RACON_PUBLIC_URL']) {
+  // The public domain fronts both the client API and the signed worker paths, so
+  // RACON_PUBLIC_URL / client.json api_base are valid coordinator hints when no
+  // dedicated coordinator URL is configured.
+  for (const key of ['RACON_COORDINATOR_URL', 'RACON_WORKER_COORDINATOR_URL']) {
     if (env[key] && env[key].trim()) return env[key].trim().replace(/\/+$/, '');
   }
-  const local = 'http://127.0.0.1:8765';
-  try {
-    const response = await fetchImpl(`${local}/discover`, { signal: AbortSignal.timeout(1200) });
-    if (response.ok) return local;
-  } catch {}
   try {
     const configPath = join(dataRoot(env), 'RACoN', 'client.json');
     const parsed = JSON.parse(await readFile(configPath, 'utf8'));
-    const value = String(parsed.api_base || parsed.server_url || parsed.base_url || '').trim();
+    const value = String(parsed.coordinator_url || parsed.worker_url || parsed.api_base || '').trim();
     if (value) return value.replace(/\/+$/, '');
   } catch {}
+  if (env.RACON_PUBLIC_URL && env.RACON_PUBLIC_URL.trim()) {
+    return env.RACON_PUBLIC_URL.trim().replace(/\/+$/, '');
+  }
+  // A local coordinator is used only when explicitly requested. Otherwise a desktop
+  // install running its own coordinator silently captures CLI workers.
+  if (['1', 'true', 'yes', 'on'].includes(String(env.RACON_WORKER_LOCAL || '').toLowerCase())) {
+    const local = 'http://127.0.0.1:8765';
+    try {
+      const response = await fetchImpl(`${local}/discover`, { signal: AbortSignal.timeout(1200) });
+      if (response.ok) return local;
+    } catch {}
+  }
   return DEFAULT_COORDINATOR;
 }
 
@@ -447,7 +821,6 @@ export function createWorker(options = {}) {
   };
 
   let engine = options.engine || null;
-  const taskControllers = new Map();
   let engineChecked = false;
   let modelsCache = [];
   let modelsCacheAt = 0;
@@ -462,8 +835,14 @@ export function createWorker(options = {}) {
     if (engine) {
       state.engineName = engine.name;
       try {
-        modelsCache = await engine.listModels();
+        const listed = await engine.listModels();
+        const selected = servingModelIds(env);
+        modelsCache = filterServingModels(listed, env).slice(0, 64);
         modelsCacheAt = Date.now();
+        state.models = modelsCache;
+        if (selected.length && !modelsCache.length) {
+          state.lastError = `serving model(s) not available locally: ${selected.join(', ')}`;
+        }
       } catch (error) {
         state.lastError = `model inventory failed: ${error.message}`;
       }
@@ -476,8 +855,15 @@ export function createWorker(options = {}) {
     if (!engine) return [];
     if (!force && modelsCache.length && Date.now() - modelsCacheAt < 30000) return modelsCache;
     try {
-      modelsCache = (await engine.listModels()).slice(0, 64);
+      const listed = await engine.listModels();
+      const selected = servingModelIds(env);
+      modelsCache = filterServingModels(listed, env).slice(0, 64);
       modelsCacheAt = Date.now();
+      if (selected.length && !modelsCache.length) {
+        state.lastError = `serving model(s) not available locally: ${selected.join(', ')}`;
+      } else if (state.lastError.startsWith('serving model(')) {
+        state.lastError = '';
+      }
     } catch (error) {
       state.lastError = `model inventory failed: ${error.message}`;
     }
@@ -533,6 +919,18 @@ export function createWorker(options = {}) {
     const data = await request('/enroll', body, { timeout: 15000 });
     state.trustState = String(data.trust_state || 'pending');
     state.sessionToken = String(data.session_token || '');
+    // Persist the per-node inference key the coordinator issued at enrollment so
+    // `racon-cli` chat works immediately, without relying on the shared client
+    // token seeded by the installers. Mirrors the Python worker's gateway.json.
+    if (data.gateway_key) {
+      try {
+        mkdirSync(directory, { recursive: true });
+        const gatewayPath = join(directory, 'gateway.json');
+        writeFileSync(gatewayPath, JSON.stringify({ url: state.coordinatorUrl, api_key: String(data.gateway_key) }, null, 2) + '\n', { mode: 0o600 });
+      } catch (error) {
+        log(`could not save gateway key: ${error.message}`);
+      }
+    }
     state.coordinatorPublicKey = String(data.coordinator_public_key || '');
     state.lastError = data.message && state.trustState !== 'approved' ? String(data.message) : '';
     log(`enrolled as ${state.nodeId} (${state.trustState})${state.sessionToken ? ' with session' : ''}`);
@@ -570,20 +968,8 @@ export function createWorker(options = {}) {
     } else if (ack.status === 'ok' && state.trustState !== 'approved') {
       state.trustState = 'approved';
     }
-    if (Array.isArray(ack.commands)) {
-      for (const command of ack.commands) {
-        if (typeof command === 'string' && command.startsWith('cancel:')) {
-          const taskId = command.slice('cancel:'.length);
-          const controller = taskControllers.get(taskId);
-          if (controller && !controller.signal.aborted) {
-            controller.abort();
-            log(`cancelled task ${taskId} by coordinator`);
-          }
-        }
-      }
-      if (ack.commands.includes('re_enroll')) {
-        await enroll();
-      }
+    if (Array.isArray(ack.commands) && ack.commands.includes('re_enroll')) {
+      await enroll();
     }
     persist();
     return ack;
@@ -627,13 +1013,22 @@ export function createWorker(options = {}) {
     let seq = 0;
     let buffer = '';
     let lastFlush = Date.now();
+    let flushChain = Promise.resolve();
     const flush = async (finish = null) => {
-      if (!buffer && !finish) return;
-      const delta = buffer ? { content: buffer } : {};
+      // Serialize flushes: onDelta fires flush() without awaiting, so two
+      // concurrent flushes could capture the same seq (coordinator rejects
+      // duplicates) and interleave deltas. Chain them and snapshot eagerly.
+      const snapshot = buffer;
+      const run = async () => {
+        if (!snapshot && !finish) return;
+        const delta = snapshot ? { content: snapshot } : {};
+        await postProgress(task, seq, delta, finish, signal);
+        seq += 1;
+        lastFlush = Date.now();
+      };
       buffer = '';
-      await postProgress(task, seq, delta, finish, signal);
-      seq += 1;
-      lastFlush = Date.now();
+      flushChain = flushChain.then(run, run);
+      return flushChain;
     };
     const result = await engine.chat({
       model: task.model_name,
@@ -648,6 +1043,7 @@ export function createWorker(options = {}) {
       }
     });
     await flush(result.finish_reason || 'stop');
+    await flushChain;
     return {
       response: result.text,
       tool_calls: null,
@@ -715,12 +1111,25 @@ export function createWorker(options = {}) {
     await request('/tasks/report', body, { signal, timeout: 15000 });
   }
 
+  let enrollBackoffUntil = 0;
+  let enrollBackoffMs = 1000;
+
   async function claimOnce(signal) {
     if (!state.sessionToken) {
-      await enroll().catch(error => {
+      if (Date.now() < enrollBackoffUntil) return false;
+      try {
+        await enroll();
+        enrollBackoffMs = 1000;
+      } catch (error) {
         state.lastError = error.message;
         log(`enroll failed: ${error.message}`);
-      });
+        // Respect 429 Retry-After and back off exponentially; hammering
+        // /enroll every poll tick just keeps the limiter saturated.
+        const retryAfter = Number(error.payload?.retry_after || error.headers?.['retry-after'] || 0);
+        const wait = Math.min(60000, Math.max(enrollBackoffMs, retryAfter * 1000 || 0));
+        enrollBackoffUntil = Date.now() + wait;
+        enrollBackoffMs = Math.min(60000, enrollBackoffMs * 2);
+      }
       return false;
     }
     let data;
@@ -760,7 +1169,6 @@ export function createWorker(options = {}) {
       return false;
     }
     const controller = new AbortController();
-    taskControllers.set(task.task_id, controller);
     if (cancelsCurrent) controller.abort();
     state.currentTask = task.task_id;
     state.activeTasks.add(task.task_id);
@@ -785,7 +1193,6 @@ export function createWorker(options = {}) {
       state.lastError = `report failed: ${caught.message}`;
       log(state.lastError);
     } finally {
-      taskControllers.delete(task.task_id);
       state.currentTask = '';
       state.activeTasks.delete(task.task_id);
       persist(true);
@@ -833,7 +1240,7 @@ export function createWorker(options = {}) {
     log(`worker starting: node ${state.nodeId} → ${state.coordinatorUrl}`);
     await ensureEngine();
     if (!engine) {
-      state.lastError = 'no inference engine found (Ollama is not running and RACON_WORKER_ENGINE_URL is unset)';
+      state.lastError = 'no inference engine found (start Ollama, install llama.cpp + a GGUF in the model dir — phone-ready GGUFs: https://racon.metademic.org/join — or set RACON_WORKER_ENGINE_URL)';
       log(state.lastError);
     } else {
       log(`engine ${engine.name} at ${engine.url}; ${modelsCache.length} models`);

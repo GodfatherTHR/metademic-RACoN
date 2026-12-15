@@ -97,10 +97,35 @@ class ApiKeyService:
         self._lock = threading.Lock()
         self._last_touch: dict[str, float] = {}
         self._projection_path = Path(projection_path) if projection_path else None
+        self._active_devices: dict[str, dict[str, int]] = {}
 
     def configure_projection(self, path: Optional[Path]) -> None:
         """Set the legacy port-8000 key file refreshed after every change."""
         self._projection_path = Path(path) if path else None
+
+    def acquire_device(self, key_id: str, device_id: str) -> bool:
+        """Allow one active device per key at a time; same-device concurrency is allowed."""
+        device = (device_id or "default").strip()[:128] or "default"
+        with self._lock:
+            active = self._active_devices.setdefault(key_id, {})
+            if active and device not in active:
+                return False
+            active[device] = active.get(device, 0) + 1
+            return True
+
+    def release_device(self, key_id: str, device_id: str) -> None:
+        device = (device_id or "default").strip()[:128] or "default"
+        with self._lock:
+            active = self._active_devices.get(key_id)
+            if not active:
+                return
+            count = active.get(device, 0)
+            if count <= 1:
+                active.pop(device, None)
+            else:
+                active[device] = count - 1
+            if not active:
+                self._active_devices.pop(key_id, None)
 
     def create(
         self,

@@ -215,9 +215,10 @@
         <li><a href="/downloads/RACoN-linux-x86_64-v1.5.3.tar.gz" download>Linux worker — tarball (v1.5.3)</a><span>PC / server</span></li>
         <li><a href="/downloads/racon_1.5.3_amd64.deb" download>Linux worker — .deb (v1.5.3)</a><span>Debian / Ubuntu</span></li>
         <li><a href="/downloads/RACoN_Setup_v1.5.1.exe" download>Windows installer (v1.5.1)</a><span>100 MB</span></li>
-        <li><code>npx -y @metademic/racon worker --service</code><span>Any OS with Node</span></li>
+        <li><code>npm install -g @metademic/racon &amp;&amp; racon-cli setup</code><span>Any OS with Node 22.19+</span></li>
       </ul>
       <p class="hint">Browser node: <a href="/serve">Serve from this browser</a> — SmolLM2-360M runs fully on-device (~370 MB once, cached after).</p>
+      <p class="hint">CLI users: paste a key from <a href="/chat/profile">Chat → Profile → API keys</a> with <code>racon-cli login</code>, then run <code>racon-cli setup</code> to download a serving model and install the startup worker service.</p>
     </section>
 
     <footer class="foot">

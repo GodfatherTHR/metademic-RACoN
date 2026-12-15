@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -752,6 +753,63 @@ class NetworkGateway:
 
     # ------------------------------------------------------------------ task
 
+    def _select_task_model(self, messages: list[dict[str, Any]]) -> Optional[str]:
+        """Pick a fast, capable worker model for decomposed tasks.
+
+        Distributed task nodes are short and independent, so a compact model that is
+        actually loaded on a free worker beats a slow 4B+ model picked for a monolithic
+        deep prompt. Explicit ``racon-task:<model>`` requests bypass this.
+        """
+        from backend.racon.orchestration.model_router import (
+            classify_messages,
+            parse_parameter_count,
+        )
+
+        load_by_model: dict[str, int] = {}
+        for node in online_workers():
+            if not self._supports_streaming(node):
+                continue
+            active = len(getattr(node, "active_tasks", None) or [])
+            for raw_name in getattr(node, "models", None) or []:
+                name = str(raw_name).strip()
+                if (
+                    not name
+                    or not self._servable_model(name)
+                    or "embed" in name.lower()
+                    or name.lower().startswith("nomic-")
+                ):
+                    continue
+                load_by_model[name] = min(load_by_model.get(name, active), active)
+        if not load_by_model:
+            return None
+        profiles = [_profile_for_worker_model(name) for name in load_by_model]
+        classification = classify_messages(messages, tools=None)
+        candidates = [profile for profile in profiles if not profile.is_embedding]
+        if not candidates:
+            return None
+        required: Optional[str] = None
+        if classification.needs_tools:
+            required = "tool_use"
+        elif classification.category.value == "reasoning":
+            required = "reasoning"
+        elif classification.category.value == "code":
+            required = "code"
+        elif classification.category.value == "image" or classification.has_media_inputs:
+            required = "vision"
+        if required:
+            matching = [profile for profile in candidates if profile.supports(required)]
+            if matching:
+                candidates = matching
+
+        def task_key(profile: Any) -> tuple:
+            params = profile.parameter_count_b
+            if params is None:
+                params = parse_parameter_count(profile.name) or 8.0
+            effective = params + (0.5 if params < 0.45 else 0.0)
+            return (load_by_model.get(profile.name, 0), effective, profile.name)
+
+        return min(candidates, key=task_key).name
+
     async def _handle_task(
         self,
         request: Any,
@@ -760,7 +818,9 @@ class NetworkGateway:
         api_key_id: Optional[str],
     ):
         prompt = _messages_to_prompt(messages)
-        model = intent.model or await self._select_model(messages, tools=request.tools)
+        model = intent.model or self._select_task_model(messages) or await self._select_model(
+            messages, tools=request.tools
+        )
         if not model:
             raise GatewayError(
                 503,
@@ -882,13 +942,61 @@ class NetworkGateway:
         try:
             yield chunk({"role": "assistant"})
             events: list[dict[str, Any]] = list(replay)
+            emitted_answer = False
             while True:
                 if events:
                     event = events.pop(0)
                 else:
-                    event = await queue.get()
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=10.0)
+                    except asyncio.TimeoutError:
+                        yield b": keepalive\n\n"
+                        continue
                 event_type = str(event.get("event") or "")
-                if event_type == "task_delta":
+                if event_type == "plan":
+                    yield chunk(
+                        {},
+                        racon={
+                            "mode": "task",
+                            "job_id": job_id,
+                            "event": "plan",
+                            "planner_mode": event.get("planner_mode"),
+                            "planner_note": event.get("planner_note"),
+                            "tasks": event.get("tasks") or [],
+                        },
+                    )
+                elif event_type == "task_started":
+                    yield chunk(
+                        {},
+                        racon={
+                            "mode": "task",
+                            "job_id": job_id,
+                            "event": "task_started",
+                            "task_id": event.get("task_id"),
+                            "title": event.get("title"),
+                            "worker_id": event.get("worker_id"),
+                            "model": event.get("model"),
+                            "attempt": event.get("attempt"),
+                        },
+                    )
+                elif event_type == "task_done":
+                    yield chunk(
+                        {},
+                        racon={
+                            "mode": "task",
+                            "job_id": job_id,
+                            "event": "task_done",
+                            "task_id": event.get("task_id"),
+                            "title": event.get("title"),
+                            "status": event.get("status"),
+                            "worker_id": event.get("worker_id"),
+                            "model": event.get("model"),
+                            "duration_ms": event.get("duration_ms"),
+                            "error": event.get("error"),
+                            "attempt": event.get("attempt"),
+                        },
+                    )
+                elif event_type == "task_delta":
                     delta = event.get("delta") or {}
                     yield chunk(
                         {},
@@ -905,6 +1013,7 @@ class NetworkGateway:
                 elif event_type == "synthesis_delta":
                     text = str(event.get("delta") or "")
                     if text:
+                        emitted_answer = True
                         yield chunk({"content": text})
                 elif event_type == "job_done":
                     status = str(event.get("status") or "failed")
@@ -922,6 +1031,9 @@ class NetworkGateway:
                         )
                         yield b"data: [DONE]\n\n"
                         return
+                    if result and not emitted_answer:
+                        emitted_answer = True
+                        yield chunk({"content": str(result)})
                     yield chunk(
                         {},
                         finish="stop",
@@ -1074,6 +1186,13 @@ class NetworkGateway:
         model_ids = await self._local_model_ids()
         if not model_ids:
             return None
+        text_only = [
+            name
+            for name in model_ids
+            if not re.search(r"(?:omni|vision|llava|mmproj|audio|[.-]vl(?:[.-]|$))", name, re.I)
+        ]
+        if text_only:
+            model_ids = text_only
         profiles = [_profile_for_worker_model(name) for name in model_ids]
         decision = route_request(
             messages,

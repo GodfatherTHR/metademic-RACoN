@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4a7a">
+  <meta name="description" content="Manage your RACoN account and racon-cli API keys.">
+  <title>Profile · RACoN</title>
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.17">
+  <link rel="stylesheet" href="/chat/assets/profile.css?v=1">
+</head>
+<body class="profile-page">
+  <a class="skip-link" href="#main">Skip to profile</a>
+
+  <header class="profile-top">
+    <div class="profile-top-inner">
+      <a class="brand" href="/chat" aria-label="RACoN Chat">
+        <img src="/assets/racon-mark.jpg" alt="" width="28" height="28">
+        <span>RACoN</span>
+      </a>
+      <nav class="profile-nav" aria-label="Quick links">
+        <a href="/chat">Back to chat</a>
+        <a href="/join">Join by phone</a>
+        <a href="/">Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="profile-main" id="main">
+    <section class="profile-head">
+      <p class="profile-kicker">Account</p>
+      <h1>Profile</h1>
+      <p class="profile-lead">Manage your account and give <strong>racon-cli</strong> access to the RACoN agent.</p>
+    </section>
+
+    <section class="profile-card guest-gate" id="guest-gate" hidden>
+      <h2>Sign in required</h2>
+      <p class="profile-note">Sign in to your RACoN account in chat first, then come back here to create an API key.</p>
+      <a class="primary-btn guest-link" href="/chat">Go to chat</a>
+    </section>
+
+    <div id="profile-content" hidden>
+      <section class="profile-card identity-card" aria-label="Signed in account">
+        <div class="profile-identity">
+          <div class="profile-avatar" id="profile-avatar" aria-hidden="true">R</div>
+          <div class="profile-identity-text">
+            <h2 id="profile-name">Account</h2>
+            <p id="profile-email" class="profile-note"></p>
+          </div>
+        </div>
+        <button class="ghost-btn" id="sign-out" type="button">Sign out</button>
+      </section>
+
+      <section class="profile-card" aria-labelledby="keys-title">
+        <div class="profile-card-head">
+          <div>
+            <h2 id="keys-title">API keys</h2>
+            <p class="profile-note">One active key per account. Only one device can run a request with it at a time.</p>
+          </div>
+          <button class="ghost-btn small" id="refresh-keys" type="button">Refresh</button>
+        </div>
+
+        <form class="key-form" id="key-form">
+          <label class="field">
+            <span>Key name (optional)</span>
+            <input id="key-name" type="text" maxlength="80" placeholder="racon-cli on my laptop" autocomplete="off">
+          </label>
+          <button class="primary-btn" id="key-create" type="submit">Create API key</button>
+        </form>
+        <p class="form-error" id="key-error" role="alert" hidden></p>
+
+        <div class="new-key" id="new-key" hidden>
+          <p class="new-key-title">Copy this key now — it will not be shown again.</p>
+          <div class="new-key-row">
+            <code id="new-key-value"></code>
+            <button class="ghost-btn small" id="copy-new-key" type="button">Copy</button>
+          </div>
+          <p class="profile-note" id="replaced-note" hidden>Your previous API key was revoked automatically.</p>
+        </div>
+
+        <div class="key-list" id="key-list" aria-live="polite"></div>
+        <p class="profile-note key-updated" id="key-updated"></p>
+      </section>
+
+      <section class="profile-card" aria-labelledby="cli-title">
+        <h2 id="cli-title">Use it with racon-cli</h2>
+        <ol class="profile-steps">
+          <li>
+            <strong>Install the CLI</strong> (Node.js 22.19+):
+            <div class="command-row">
+              <code>npm install -g @metademic/racon</code>
+              <button class="copy-btn" type="button" data-copy-text="npm install -g @metademic/racon">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Paste your key</strong> into the CLI prompt:
+            <div class="command-row">
+              <code>racon-cli login</code>
+              <button class="copy-btn" type="button" data-copy-text="racon-cli login">Copy</button>
+            </div>
+          </li>
+          <li>
+            <strong>Start the agent</strong>:
+            <div class="command-row">
+              <code>racon-cli</code>
+              <button class="copy-btn" type="button" data-copy-text="racon-cli">Copy</button>
+            </div>
+          </li>
+        </ol>
+        <p class="profile-note">To serve models from your PC too, run <code>racon-cli setup</code>. Keys are stored as SHA-256 hashes in PostgreSQL; revoking one disconnects the running CLI immediately.</p>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/chat/assets/profile.js?v=1" defer></script>
+</body>
+</html>

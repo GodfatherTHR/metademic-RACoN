@@ -61,10 +61,10 @@ services:
       # cannot reach (http://host.docker.internal:11434). Operators who deliberately want
       # Ollama in the container set RACON_SERVER_RUNTIME=ollama.
       - RACON_RUNTIME=${RACON_SERVER_RUNTIME:-llama_cpp}
-      # Context ceiling for the OpenAI-compatible API. The llama.cpp adapter still caps
-      # the active window at each model's trained GGUF context, so a small model does not
-      # silently allocate a 262k KV cache. Set RACON_CONTEXT_SIZE in .env to change it.
-      - RACON_CONTEXT_SIZE=${RACON_CONTEXT_SIZE:-262144}
+      # Context ceiling for the coordinator container. Do not inherit the desktop .env's
+      # 262k setting: on this hardware a 262k q8_0 KV cache makes llama-server exit.
+      # Operators who need a larger window set RACON_SERVER_CONTEXT_SIZE explicitly.
+      - RACON_CONTEXT_SIZE=${RACON_SERVER_CONTEXT_SIZE:-32768}
       # Quantized KV cache keeps a long context inside the container's memory budget.
       - RACON_KV_CACHE_TYPE=${RACON_KV_CACHE_TYPE:-q8_0}
       - RACON_LLAMA_DIR=/opt/racon/llama

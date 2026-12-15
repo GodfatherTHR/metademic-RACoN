@@ -146,7 +146,7 @@
               <div class="view-panel" id="panel-chat">
                 <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
                 <pre class="term"><b>$ racon-cli</b>
-RACoN 1.5.2  network  racon  tools on
+RACoN 1.6.0  network  racon  tools on
 you&gt; plan a todo app with tests
 RACoN  routing to 2 workers
   task 1  scaffold   node-cpu  done
@@ -222,8 +222,8 @@ log         worker-service.log</pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 1.5.2.</h2>
-          <p>Five views, copy, and the sign-in worker.</p>
+          <h2 id="release-title">Release 1.6.0.</h2>
+          <p>Pi agent runtime, model setup, and startup worker.</p>
         </header>
 
         <table class="register register--release">
@@ -234,6 +234,10 @@ log         worker-service.log</pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">1.6.0 CLI</td>
+              <td data-label="What changed">Pi agent runtime, model download/serving, API-key login, startup worker setup.</td>
+            </tr>
             <tr>
               <td class="num">1.5.2 CLI</td>
               <td data-label="What changed">Five views, drag-to-copy, signed worker service.</td>
@@ -306,15 +310,17 @@ racon</code></pre>
               <div class="cli-copy">
                 <div class="artifact-top">
                   <h3>Terminal client</h3>
-                  <span class="artifact-badge">Node.js 22 or newer</span>
+                  <span class="artifact-badge">Node.js 22.19 or newer</span>
                 </div>
-                <p class="artifact-meta">A five-view agent UI and a sign-in worker.</p>
+                <p class="artifact-meta">Pi-powered coding agent, distributed tasks, and a startup worker. <a href="/chat/profile">Create an API key</a>.</p>
                 <div class="code-well">
                   <div class="code-head">
                     <span>Install</span>
                     <button class="copy-btn" type="button" data-copy-target="cli-install">Copy</button>
                   </div>
-                  <pre><code id="cli-install">npm install -g https://racon.metademic.org/downloads/metademic-racon-1.5.2.tgz
+                  <pre><code id="cli-install">npm install -g https://racon.metademic.org/downloads/metademic-racon-1.6.0.tgz
+racon-cli login    # paste a key from /chat/profile
+racon-cli setup    # download a model + install startup worker
 racon-cli</code></pre>
                 </div>
               </div>

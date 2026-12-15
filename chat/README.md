@@ -51,6 +51,29 @@ login stays available, and pre-login guest chats are carried into the account.
 The Google button only appears when both client ID and secret are configured. Routes:
 `/chat/api/auth/google/start` and `/chat/api/auth/google/callback`.
 
+## Profile API keys (`/chat/profile`)
+
+Signed-in users manage `racon-cli` inference keys at `/chat/profile` (also linked from the
+chat sidebar account menu). Keys are stored as SHA-256 hashes in the coordinator's
+`api_keys` table in the same PostgreSQL database, with `user_id` linked to
+`web_chat_users(id)` and scoped to `inference`, so the coordinator validates them without
+any extra token exchange.
+
+Policy enforced by the chat API and coordinator:
+
+- **One active key per account:** `POST /chat/api/profile/keys` revokes the previous active
+  key in the same transaction; a partial unique index enforces it in Postgres.
+- **One device at a time:** `racon-cli` sends a stable `X-RACoN-Device` header (per-install
+  `device-id` file). The coordinator holds a per-key active-device lock for the duration of
+  a request/stream and rejects a second device with `409 key_in_use`.
+- The plaintext `rk_...` token is returned exactly once at creation. Revoking a key takes
+  effect immediately; deleting a web chat user cascades to their keys.
+- The profile page polls `/chat/api/profile/keys` every 5 seconds so `last_used_at` and
+  active/revoked state stay current.
+
+Routes: `GET/POST /chat/api/profile/keys`, `DELETE /chat/api/profile/keys/{id}`. Management
+CLI `racon-cli login` pastes and validates a key; `racon-cli logout` removes it locally.
+
 ### Managing accounts
 
 Users live in `web_chat_users` (linked Google accounts have `google_sub` set). Use the
@@ -65,9 +88,10 @@ cd /opt/racon/chat
 ```
 
 `revoke` rotates session token hashes without deleting chat history. `delete` removes the
-user, which cascades to sessions, conversations, messages and memories. Deleting a user
-does not delete their Google account; manage the OAuth client, consent screen and branding
-in Google Cloud Console (APIs & Services → OAuth consent screen / Credentials).
+user, which cascades to sessions, conversations, messages, memories and profile API keys.
+Deleting a user does not delete their Google account; manage the OAuth client, consent
+screen and branding in Google Cloud Console (APIs & Services → OAuth consent screen /
+Credentials).
 
 ## Semantic response cache
 

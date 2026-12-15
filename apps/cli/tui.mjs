@@ -762,6 +762,14 @@ function modelsLines(state, width, height, theme, colors, glyphs) {
   });
   lines.push('');
   lines.push(`  ${paint(`${ids.length} models available · ↑/↓ move · enter selects`, theme.dim, theme)}`);
+  const serving = Array.isArray(data?.serving) ? data.serving : [];
+  lines.push(`  ${paint(`Serving: ${serving.length ? serving.join(', ') : 'all available models'}`, theme.dim, theme)}`);
+  if (Array.isArray(data?.local) && data.local.length) {
+    lines.push(`  ${paint(`Local GGUF: ${data.local.length} · racon-cli models serving`, theme.dim, theme)}`);
+  }
+  if (Array.isArray(data?.catalog) && data.catalog.length) {
+    lines.push(`  ${paint(`Catalog: ${data.catalog.length} · racon-cli models pull <id>`, theme.dim, theme)}`);
+  }
   return lines;
 }
 

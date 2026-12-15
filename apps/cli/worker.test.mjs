@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  DEFAULT_COORDINATOR,
   canonicalize,
+  createOllamaEngine,
   createWorker,
+  discoverCoordinator,
   loadOrCreateIdentity,
   payloadBytes,
   publicKeyHexOf,
@@ -22,10 +25,34 @@ function coordinatorKeypair() {
   return { privateKey, publicKeyHex: Buffer.from(der).subarray(-32).toString('hex') };
 }
 
+test('worker coordinator ignores a local coordinator unless explicitly requested', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'racon-discover-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { XDG_DATA_HOME: dir, LOCALAPPDATA: dir };
+  const localOk = async () => ({ ok: true });
+
+  assert.equal(await discoverCoordinator({ env, fetchImpl: localOk }), DEFAULT_COORDINATOR);
+  assert.equal(
+    await discoverCoordinator({ env: { ...env, RACON_WORKER_LOCAL: '1' }, fetchImpl: localOk }),
+    'http://127.0.0.1:8765'
+  );
+  assert.equal(
+    await discoverCoordinator({
+      env: { ...env, RACON_COORDINATOR_URL: 'https://example.test/' },
+      fetchImpl: localOk
+    }),
+    'https://example.test'
+  );
+});
+
 test('canonical payloads match Python sorted compact JSON', () => {
   assert.equal(
     canonicalize({ b: 1, a: [true, null, 'x'], expiry: 5, timestamp: 2.5 }),
     '{"a":[true,null,"x"],"b":1,"expiry":5.0,"timestamp":2.5}'
+  );
+  assert.equal(
+    canonicalize({ timeout_s: 180, temperature: 0.7, top_p: 1 }),
+    '{"temperature":0.7,"timeout_s":180.0,"top_p":1.0}'
   );
   assert.equal(canonicalize({ text: 'héllo\nworld' }), '{"text":"héllo\\nworld"}');
 });
@@ -157,4 +184,36 @@ test('worker enrolls, heartbeats, claims and reports a signed task', async t => 
 
   const canonical = payloadBytes({ expiry: 7 });
   assert.equal(canonical.toString('utf8'), '{"expiry":7.0}');
+});
+
+test('ollama engine disables hidden thinking for thinking models', async () => {
+  const bodies = [];
+  const engine = createOllamaEngine({
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(
+        JSON.stringify({
+          message: { content: 'ok' },
+          done: true,
+          done_reason: 'stop',
+          prompt_eval_count: 3,
+          eval_count: 1
+        }) + '\n',
+        { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }
+      );
+    }
+  });
+
+  const thinking = await engine.chat({
+    model: 'qwen3.5:4b-q4_K_M',
+    messages: [{ role: 'user', content: 'hello' }]
+  });
+  assert.equal(thinking.text, 'ok');
+  assert.equal(bodies[0].think, false);
+
+  await engine.chat({
+    model: 'qwen2.5:0.5b',
+    messages: [{ role: 'user', content: 'hello' }]
+  });
+  assert.equal('think' in bodies[1], false);
 });

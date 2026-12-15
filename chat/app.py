@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+import apikeys
 import engine
 import google_auth
 import memory
@@ -67,6 +68,7 @@ _BUCKET_CAP = 5000
 
 _send_hits: dict[str, deque] = defaultdict(deque)
 _auth_hits: dict[str, deque] = defaultdict(deque)
+_key_hits: dict[str, deque] = defaultdict(deque)
 _oauth_states: dict[str, dict[str, Any]] = {}
 _OAUTH_STATE_LIMIT = 1000
 
@@ -283,6 +285,10 @@ class MemoryPayload(BaseModel):
     content: str = Field(..., min_length=2, max_length=400)
 
 
+class ApiKeyPayload(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=100)
+
+
 # --------------------------------------------------------------------------- pages
 
 
@@ -290,6 +296,11 @@ class MemoryPayload(BaseModel):
 @app.api_route("/chat/", methods=["GET", "HEAD"], include_in_schema=False)
 async def chat_page() -> FileResponse:
     return FileResponse(str(STATIC_DIR / "chat.html"))
+
+
+@app.api_route("/chat/profile", methods=["GET", "HEAD"], include_in_schema=False)
+async def chat_profile_page() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "profile.html"))
 
 
 @app.get("/chat/api/health")
@@ -567,6 +578,61 @@ async def google_callback(request: Request):
     response.delete_cookie(google_auth.STATE_COOKIE, path="/chat")
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# --------------------------------------------------------------------------- profile API keys
+
+
+def _profile_user_id(request: Request) -> tuple[Optional[WebChatSession], Optional[str]]:
+    row = _load_session(request)
+    if row is None or not row.user_id:
+        return row, None
+    return row, row.user_id
+
+
+@app.get("/chat/api/profile/keys")
+async def list_profile_keys(request: Request):
+    _, user_id = _profile_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to manage API keys.")
+    keys = await asyncio.to_thread(apikeys.list_keys, user_id)
+    return {
+        "keys": keys,
+        "policy": {"one_active_key": True, "one_device_at_a_time": True},
+    }
+
+
+@app.post("/chat/api/profile/keys")
+async def create_profile_key(payload: ApiKeyPayload, request: Request):
+    if _rate_limited(_key_hits, _client_ip(request), AUTH_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "Too many key attempts. Try again in a minute.")
+    _, user_id = _profile_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to manage API keys.")
+    try:
+        created = await asyncio.to_thread(apikeys.create_key, user_id, payload.name or "")
+    except Exception as exc:
+        logger.exception("API key creation failed")
+        return _error(500, "key_create_failed", "Could not create an API key.")
+    keys = await asyncio.to_thread(apikeys.list_keys, user_id)
+    return {
+        "key": created["key"],
+        "record": created["record"],
+        "keys": keys,
+        "replaced_active": created["replaced_active"],
+    }
+
+
+@app.delete("/chat/api/profile/keys/{key_id}")
+async def revoke_profile_key(key_id: str, request: Request):
+    _, user_id = _profile_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to manage API keys.")
+    revoked = await asyncio.to_thread(apikeys.revoke_key, user_id, key_id)
+    if not revoked:
+        return _error(404, "key_not_found", "API key not found or already revoked.")
+    keys = await asyncio.to_thread(apikeys.list_keys, user_id)
+    return {"revoked": True, "id": key_id, "keys": keys}
 
 
 # --------------------------------------------------------------------------- memory

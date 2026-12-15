@@ -50,7 +50,11 @@ export function clipboardCommands(platform = process.platform) {
   ];
 }
 
-export async function copyText(text, platform = process.platform) {
+export async function copyText(
+  text,
+  platform = process.platform,
+  { output = process.stdout } = {}
+) {
   const value = String(text ?? '');
   if (!value) return { ok: false, error: 'nothing to copy' };
   const errors = [];
@@ -58,6 +62,17 @@ export async function copyText(text, platform = process.platform) {
     const result = await run(command, args, value);
     if (result.ok) return { ok: true, method: command, length: value.length };
     errors.push(`${command}: ${result.error}`);
+  }
+  // No native clipboard binary. OSC 52 is the terminal-level clipboard protocol and
+  // needs no installed tool; supported terminals (including several web terminals)
+  // copy the base64 payload directly.
+  try {
+    if (output && typeof output.write === 'function') {
+      output.write(osc52(value));
+      return { ok: true, method: 'osc52', length: value.length };
+    }
+  } catch (error) {
+    errors.push(`osc52: ${error.message}`);
   }
   return { ok: false, error: errors.join('; '), length: value.length };
 }

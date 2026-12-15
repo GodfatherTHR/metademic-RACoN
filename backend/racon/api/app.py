@@ -424,11 +424,35 @@ def create_app() -> FastAPI:
                         "X-RateLimit-Remaining": "0",
                     },
                 )
+            device_id = (request.headers.get("x-racon-device") or "default").strip()[:128] or "default"
+            key_service = get_api_key_service()
+            if not key_service.acquire_device(record.id, device_id):
+                return _openai_error(
+                    409,
+                    "This API key is already running on another device. Stop the agent on that device first.",
+                    error_type="conflict_error",
+                    code="key_in_use",
+                )
             request.state.api_key_id = record.id
             request.state.api_key_record = record
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception:
+                key_service.release_device(record.id, device_id)
+                raise
             response.headers["X-RateLimit-Limit"] = str(record.rate_limit_per_min)
             response.headers["X-RateLimit-Remaining"] = str(remaining)
+            iterator = getattr(response, "body_iterator", None)
+            if iterator is not None:
+                async def _guarded_body():
+                    try:
+                        async for chunk in iterator:
+                            yield chunk
+                    finally:
+                        key_service.release_device(record.id, device_id)
+                response.body_iterator = _guarded_body()
+            else:
+                key_service.release_device(record.id, device_id)
             return response
 
         scope = get_token_scope(token)

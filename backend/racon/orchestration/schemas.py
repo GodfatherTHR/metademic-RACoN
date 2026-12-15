@@ -44,7 +44,7 @@ class TaskSpec(BaseModel):
     depends_on: list[str] = Field(default_factory=list, max_length=MAX_DEPENDENCIES)
     requirements: TaskRequirements = Field(default_factory=TaskRequirements)
     max_tokens: int = Field(default=512, ge=1, le=4096)
-    timeout_s: float = Field(default=180.0, gt=0.0, le=900.0)
+    timeout_s: float = Field(default=600.0, gt=0.0, le=900.0)
     retries: int = Field(default=1, ge=0, le=3)
 
     @field_validator("task_id")

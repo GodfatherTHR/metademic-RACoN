@@ -1,59 +1,83 @@
 # RACoN CLI
 
-A terminal agent and inference client for the RACoN network and RACoN Desktop. Requires
-Node.js 22 or newer; no Python installation is needed for network mode.
+Terminal coding agent (powered by the [pi](https://github.com/earendil-works/pi) agent runtime),
+OpenAI-compatible inference client, and distributed worker for RACoN. Requires Node.js 22.19
+or newer; no Python is needed.
+
+## Install
+
+macOS / Linux:
 
 ```sh
-npm install -g https://racon.metademic.org/downloads/metademic-racon-1.5.2.tgz
-racon-cli
+curl -fsSLO https://racon.metademic.org/downloads/install-cli.sh
+bash install-cli.sh
 ```
 
-The registry package name is `@metademic/racon`. Once published to npm,
-`npm install -g @metademic/racon` also works.
+Windows PowerShell:
 
-## Interactive agent
+```powershell
+Invoke-WebRequest https://racon.metademic.org/downloads/install-cli.ps1 -OutFile install-cli.ps1
+.\install-cli.ps1
+```
 
-`racon-cli` opens a full terminal UI with a streaming transcript, multiline composer,
-scrollback, slash menu, live task panel, and status bar. `Ctrl+O` shows every key and command.
-
-Network mode enables local tools. Build requests can create real files in the workspace after
-approval:
+npm / Homebrew:
 
 ```sh
-racon-cli --workspace F:\projects\todo
-racon-cli --no-tools
-racon-cli --plain
-racon-cli --local
+npm install -g @metademic/racon
+racon-cli setup
+# or: brew install --formula packaging/homebrew/racon-cli.rb
+```
+
+The installers select a serving model and enable the startup worker service. A global npm
+install also runs a safe postinstall hook that registers the per-user startup service.
+
+## API key
+
+Create an API key at <https://racon.metademic.org/chat/profile> (**Profile → API keys**), then:
+
+```sh
+racon-cli login     # paste the rk_... key (hidden input)
+racon-cli logout    # remove the saved key
+```
+
+One active key per account; only one device can run a request with a key at a time. New key
+creation revokes the previous key, and revoking a key disconnects the CLI immediately.
+
+## Agent, models, and `/task`
+
+```sh
+racon-cli                         # interactive TUI (pi agent + local tools)
+racon-cli --no-tools              # text-only agent
+racon-cli --plain                 # readline chat
+racon-cli ask "Explain RACoN"     # one-shot streaming answer
+racon-cli models catalog          # model hub with [installed]/[serving]
+racon-cli models pull <id>        # download, verify SHA-256, select serving model
+racon-cli models serving          # local models + serving/runtime status
+racon-cli models serve <id>       # choose what this worker serves
+racon-cli setup                   # model + startup worker service
+racon-cli /task <prompt>          # inside TUI: distributed DAG across workers
 ```
 
 Tools: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`.
-Reads are automatic inside the workspace. Writes, edits, and commands require `y` once, `a`
-for the rest of the session, or `n` to deny. The workspace guard rejects path escapes.
+Writes/edits/commands require approval; reads are automatic inside the workspace. `/task`
+uses the coordinator DAG planner with live plan/task events, retries, and cancellation.
 
-Commands: `/help`, `/status`, `/clear`, `/reset`, `/model <id>`, `/tools on|off`,
-`/task <prompt>`, `/exit`.
-
-`/task` sends the prompt to the distributed worker planner. The normal agent path keeps
-file work on the machine that runs the CLI.
-
-## One-shot and models
+## Worker service
 
 ```sh
-racon-cli ask "Explain how RACoN routes requests."
-racon-cli ask --model racon-single "What is GGUF?"
-racon-cli models
-racon-cli models --local
+racon-cli service install
+racon-cli service status
+racon-cli service start|stop|restart|uninstall
+racon-cli worker --status
 ```
 
-`ask` streams one answer to stdout, accepts piped input, and does not use local tools.
+The service starts the worker at login/internet-on on Windows (Startup folder), Linux (systemd
+user unit), macOS (launch agent), and Termux (wake-lock). It advertises the selected serving
+models from `worker-config.json`; `RACON_WORKER_MODELS` can override for one run.
 
-## Network and local mode
+## Connection
 
-Network mode reuses the desktop's `gateway.json` or `client.json`. For a CLI-only
-installation, set `RACON_API_KEY` to an inference key. Set `RACON_GATEWAY_URL` or pass
-`--url` for a private deployment. Remote HTTP is rejected unless you pass `--allow-http` for
-a trusted private network.
-
-`--local` uses a running RACoN Desktop engine with CLI discovery support. Install a local
-model in Desktop first. Local mode disables tools by default and never retries a prompt on
-the network.
+Credentials resolve in order: `cli-auth.json` (from `login`), `client.json`, `gateway.json`,
+or `RACON_API_KEY` / `RACON_CLIENT_TOKEN`. Remote URLs require HTTPS unless `--allow-http` is
+passed for a trusted private network. See `docs/CLI.md` for the full command and environment
+reference.

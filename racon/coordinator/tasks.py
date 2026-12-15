@@ -72,7 +72,8 @@ class TaskManager:
                 return self._tasks[existing_task_id].envelope
 
         task_id = f"task-{secrets.token_hex(8)}"
-        expiry = time.time() + expiry_seconds
+        # Integral seconds keep the signed float canonical across Python and JS workers.
+        expiry = float(int(time.time()) + int(expiry_seconds))
 
         # Construct canonical payload for coordinator signature
         from protocols.crypto import canonicalize_json
@@ -137,9 +138,19 @@ class TaskManager:
                 )
                 return False
 
-            if record.state in (TaskState.COMPLETED, TaskState.CANCELLED):
-                logger.warning("Task %s already in terminal state %s", result.task_id, record.state.value)
-                return False
+            if record.state in (TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED):
+                logger.info(
+                    "Acknowledging late result for task %s already in terminal state %s (reported %s)",
+                    result.task_id,
+                    record.state.value,
+                    result.status.value,
+                )
+                self._cancel_messages.pop(result.task_id, None)
+                try:
+                    get_lease_ledger().release_task(result.task_id)
+                except Exception:
+                    pass
+                return True
 
             record.state = result.status
             record.completed_at = time.time()
@@ -240,7 +251,7 @@ class TaskManager:
 
         # Sign cancellation message
         from protocols.crypto import canonicalize_json
-        now = time.time()
+        now = float(int(time.time()))
         payload = canonicalize_json({
             "task_id": task_id,
             "node_id": node_id,

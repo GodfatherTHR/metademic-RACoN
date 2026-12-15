@@ -31,6 +31,13 @@ async function run(command, args, options = {}) {
   }
 }
 
+function isTermux() {
+  if (process.platform !== 'linux') return false;
+  if (process.env.TERMUX_VERSION) return true;
+  const prefix = process.env.PREFIX || '';
+  return prefix.includes('com.termux') || prefix.includes('/data/data/com.termux');
+}
+
 function paths() {
   const dataDir = resolveWorkerDataDir();
   const appData = process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
@@ -42,8 +49,22 @@ function paths() {
     vbs: join(dataDir, 'worker-service.vbs'),
     startup: join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'RACoN CLI Worker.vbs'),
     systemd: join(homedir(), '.config', 'systemd', 'user', 'racon-cli-worker.service'),
-    launchd: join(homedir(), 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`)
+    launchd: join(homedir(), 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`),
+    termuxLauncher: join(dataDir, 'worker-service.sh'),
+    termuxPid: join(dataDir, 'worker-service.pid')
   };
+}
+
+function termuxLauncherScript() {
+  const info = paths();
+  return [
+    '#!/data/data/com.termux/files/usr/bin/sh',
+    '# RACoN worker launcher (Termux: no systemd — wake-lock + nohup).',
+    'command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock',
+    `nohup "${info.node}" "${info.script}" worker --service >>"${info.log}" 2>&1 &`,
+    'echo $! > "' + info.termuxPid + '"',
+    ''
+  ].join('\n');
 }
 
 function vbsQuote(value) {
@@ -76,6 +97,14 @@ export async function installService() {
     return {
       ok: true,
       message: `Installed startup launcher at ${info.startup}; worker starting hidden in the background.\nLog: ${info.log}`
+    };
+  }
+  if (process.platform === 'linux' && isTermux()) {
+    writeFileSync(info.termuxLauncher, termuxLauncherScript(), { encoding: 'utf8', mode: 0o755 });
+    await startService();
+    return {
+      ok: true,
+      message: `Installed Termux launcher at ${info.termuxLauncher}; worker starting in the background (wake-lock held).\nLog: ${info.log}`
     };
   }
   if (process.platform === 'linux') {
@@ -127,9 +156,16 @@ export async function installService() {
 </dict>
 </plist>
 `, 'utf8');
-    const loaded = await run('launchctl', ['load', '-w', info.launchd]);
-    if (!loaded.ok) return { ok: false, message: loaded.stderr || 'launchctl load failed' };
-    return { ok: true, message: `Installed launch agent ${SERVICE_LABEL}.\nLog: ${info.log}` };
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+    const domain = `gui/${uid}`;
+    const label = `${domain}/${SERVICE_LABEL}`;
+    await run('launchctl', ['bootout', label]);
+    let loaded = await run('launchctl', ['bootstrap', domain, info.launchd]);
+    if (!loaded.ok) loaded = await run('launchctl', ['load', '-w', info.launchd]);
+    if (!loaded.ok) return { ok: false, message: loaded.stderr || 'launchctl bootstrap failed' };
+    await run('launchctl', ['enable', label]);
+    await run('launchctl', ['kickstart', '-k', label]);
+    return { ok: true, message: `Installed and started launch agent ${SERVICE_LABEL} (starts at login).\nLog: ${info.log}` };
   }
   return { ok: false, message: `Unsupported platform: ${process.platform}` };
 }
@@ -142,6 +178,11 @@ export async function uninstallService() {
     try { rmSync(info.vbs, { force: true }); } catch {}
     return { ok: true, message: 'Removed the startup launcher and stopped the worker.' };
   }
+  if (process.platform === 'linux' && isTermux()) {
+    try { rmSync(info.termuxLauncher, { force: true }); } catch {}
+    try { rmSync(info.termuxPid, { force: true }); } catch {}
+    return { ok: true, message: 'Removed the Termux worker launcher and stopped the worker.' };
+  }
   if (process.platform === 'linux') {
     await run('systemctl', ['--user', 'disable', '--now', 'racon-cli-worker.service']);
     try { rmSync(info.systemd, { force: true }); } catch {}
@@ -149,6 +190,8 @@ export async function uninstallService() {
     return { ok: true, message: 'Removed racon-cli-worker.service.' };
   }
   if (process.platform === 'darwin') {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+    await run('launchctl', ['bootout', `gui/${uid}/${SERVICE_LABEL}`]);
     await run('launchctl', ['unload', '-w', info.launchd]);
     try { rmSync(info.launchd, { force: true }); } catch {}
     return { ok: true, message: `Removed ${SERVICE_LABEL}.` };
@@ -172,13 +215,52 @@ export async function startService() {
       return { ok: false, message: `Could not start the worker: ${error.message}` };
     }
   }
+  if (process.platform === 'linux' && isTermux()) {
+    const info = paths();
+    if (!existsSync(info.termuxLauncher)) {
+      writeFileSync(info.termuxLauncher, termuxLauncherScript(), { encoding: 'utf8', mode: 0o755 });
+    }
+    const result = await run('sh', [info.termuxLauncher]);
+    return result.ok
+      ? { ok: true, message: 'Worker started in the background (Termux wake-lock held).' }
+      : { ok: false, message: result.stderr || 'Termux launcher failed' };
+  }
   if (process.platform === 'linux') {
     const result = await run('systemctl', ['--user', 'start', 'racon-cli-worker.service']);
     return result.ok ? { ok: true, message: 'Worker service started.' } : { ok: false, message: result.stderr };
   }
   if (process.platform === 'darwin') {
-    const result = await run('launchctl', ['start', SERVICE_LABEL]);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+    let result = await run('launchctl', ['kickstart', '-k', `gui/${uid}/${SERVICE_LABEL}`]);
+    if (!result.ok) result = await run('launchctl', ['start', SERVICE_LABEL]);
     return result.ok ? { ok: true, message: 'Worker agent started.' } : { ok: false, message: result.stderr };
+  }
+  return { ok: false, message: `Unsupported platform: ${process.platform}` };
+}
+
+export async function restartService() {
+  if (process.platform === 'win32') {
+    await stopService();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return startService();
+  }
+  if (process.platform === 'linux' && isTermux()) {
+    await stopService();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return startService();
+  }
+  if (process.platform === 'linux') {
+    const result = await run('systemctl', ['--user', 'restart', 'racon-cli-worker.service']);
+    return result.ok
+      ? { ok: true, message: 'Worker service restarted.' }
+      : { ok: false, message: result.stderr || 'systemctl restart failed' };
+  }
+  if (process.platform === 'darwin') {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+    const kicked = await run('launchctl', ['kickstart', '-k', `gui/${uid}/${SERVICE_LABEL}`]);
+    if (kicked.ok) return { ok: true, message: 'Worker agent restarted.' };
+    await stopService();
+    return startService();
   }
   return { ok: false, message: `Unsupported platform: ${process.platform}` };
 }
@@ -193,6 +275,11 @@ export async function stopService() {
     return worker.running
       ? { ok: true, message: 'Worker stopped.' }
       : { ok: true, message: 'Worker is not running.' };
+  }
+  if (process.platform === 'linux' && isTermux()) {
+    // The pid kill above already stopped the worker; release the wake-lock.
+    await run('termux-wake-unlock', []);
+    return { ok: true, message: worker.running ? 'Worker stopped.' : 'Worker is not running.' };
   }
   if (process.platform === 'linux') {
     const result = await run('systemctl', ['--user', 'stop', 'racon-cli-worker.service']);
@@ -218,6 +305,12 @@ export async function serviceStatus() {
     detail = installed
       ? `startup folder launcher · ${running ? 'worker running' : 'worker stopped'}`
       : 'not installed';
+  } else if (platformName === 'linux' && isTermux()) {
+    installed = existsSync(info.termuxLauncher);
+    running = Boolean(worker.running);
+    detail = installed
+      ? `Termux launcher (wake-lock) · ${running ? 'worker running' : 'worker stopped'}`
+      : 'not installed';
   } else if (platformName === 'linux') {
     installed = existsSync(info.systemd);
     const active = await run('systemctl', ['--user', 'is-active', 'racon-cli-worker.service']);
@@ -225,7 +318,9 @@ export async function serviceStatus() {
     detail = installed ? `systemd user unit · ${active.stdout.trim() || 'inactive'}` : 'not installed';
   } else if (platformName === 'darwin') {
     installed = existsSync(info.launchd);
-    const listed = await run('launchctl', ['list', SERVICE_LABEL]);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+    let listed = await run('launchctl', ['print', `gui/${uid}/${SERVICE_LABEL}`]);
+    if (!listed.ok) listed = await run('launchctl', ['list', SERVICE_LABEL]);
     running = worker.running || listed.ok;
     detail = installed ? `launch agent · ${running ? 'loaded' : 'loaded, not running'}` : 'not installed';
   } else {
