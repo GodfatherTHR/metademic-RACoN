@@ -55,6 +55,10 @@ Endpoint: `GET /api/v1/admin/world-map` (`backend/racon/api/routes_admin.py`,
   and side list shows every encrypted label. Offline/unlocated workers list separately.
 - UI note explicitly states geolocation is approximate and labels are HMAC pseudonyms.
 
+### 2.1 Public landing page map
+
+The public landing page (`website/index.html`, `world-map.js`, `world-map.css`) embeds the same world map section immediately after **“Runs on your machines.”** It uses the unauthenticated, read-only, trimmed endpoint `GET /api/v1/public/world-map` (excludes local/probe/revoked nodes; exposes only `worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`) and polls every 4 seconds so pins/counts flip between online (green) and offline-seen (black) automatically. Geometry is loaded from `/admin/world-geo.json`. Raw IPs/names/IDs never reach the browser.
+
 ## 3. DemicDB (`/demicdb`, alias `/admin/demicdb`)
 
 Self-contained page: `backend/racon/admin_ui/demicdb.html`.

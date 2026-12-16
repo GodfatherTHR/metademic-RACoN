@@ -45,7 +45,7 @@ pytest tests/test_orchestration.py tests/test_network_gateway.py \
   tests/test_netdefaults.py tests/test_client_config.py tests/test_model_matching.py \
   tests/test_model_catalog.py tests/test_desktop_shell.py tests/test_local_worker.py \
   tests/test_hardware.py -q
-# 109 passed in 13.7s
+# 110 passed in 13.7s
 ```
 
 Other focused runs verified individually: `test_netdefaults.py` (3), `test_client_config.py`

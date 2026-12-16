@@ -19,6 +19,7 @@ from .log_buffer import get_log_buffer_handler
 from .routes_admin import router as admin_router
 from .routes_demicdb import router as demicdb_router
 from .routes_keys import router as keys_router
+from .routes_public import router as public_router
 from .routes_benchmarks import router as benchmarks_router
 from .routes_cloud import router as cloud_router
 from .routes_distributed import router as distributed_router
@@ -50,6 +51,8 @@ logger = logging.getLogger("racon.api")
 # and web builds is deliberately not enough for operator actions.
 _ADMIN_ONLY_PREFIXES = ("/api/v1/admin",)
 _ADMIN_ONLY_ROUTES = {("PUT", "/api/v1/settings")}
+# Explicitly public, read-only endpoints (still normalized before matching).
+_PUBLIC_GET_PATHS = {"/api/v1/public/world-map"}
 _API_KEY_LIMITER = SlidingWindowLimiter()
 
 # OpenAI-style clients differ in whether they include /v1 in their configured base URL.
@@ -361,7 +364,8 @@ def create_app() -> FastAPI:
             if "raw_path" in request.scope:
                 request.scope["raw_path"] = path.encode("utf-8")
 
-        protected = path.startswith("/api/v1") or path.startswith("/v1")
+        public_read = request.method in ("GET", "HEAD") and path in _PUBLIC_GET_PATHS
+        protected = (path.startswith("/api/v1") or path.startswith("/v1")) and not public_read
         if not protected:
             return await call_next(request)
 
@@ -558,6 +562,7 @@ def create_app() -> FastAPI:
     app.include_router(worker_router)
     app.include_router(admin_router)
     app.include_router(demicdb_router)
+    app.include_router(public_router)
     app.include_router(keys_router)
     app.include_router(metrics_router)
     app.include_router(distributed_router)

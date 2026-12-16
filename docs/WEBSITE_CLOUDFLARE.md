@@ -29,6 +29,10 @@ Chat service (`racon-chat.service`) binds Docker bridge `172.17.0.1:8080`; websi
 `location /chat` proxies with SSE buffering off. Website `/health` also proxies built-in
 `racn-coordinator:8765` for direct LAN site checks.
 
+### 1.1 Landing-page live world map
+
+The landing page (`/`) shows a live **World map** section directly after the “Runs on your machines.” section. Browser JS (`/world-map.js`, styles `/world-map.css`) fetches SVG land geometry from `/admin/world-geo.json` and polls `GET /api/v1/public/world-map` every 4 seconds (no admin token; sanitized/trimmed payload; revoked/local/probe nodes excluded). Online pins render green; previously connected offline pins render black; counts and tooltips update automatically as workers heartbeat or go offline. Website nginx proxies `/api/` and `/admin/world-geo.json` to `racn-coordinator` for direct/LAN use; Cloudflare routes the same paths directly in production.
+
 ## 2. Website pages and assets (`website/`)
 
 - `/` — product/landing page, install/download cards, CLI install snippet (1.6.0 tarball,

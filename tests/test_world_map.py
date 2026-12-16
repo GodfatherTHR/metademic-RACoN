@@ -139,3 +139,129 @@ def test_world_map_uses_encrypted_labels_and_never_exposes_hosts(monkeypatch):
     assert len(geo_response.json()["land"]) > 1000
     assert admin_response.status_code == 200
     assert "Worker world geometry" in admin_response.text
+
+
+def test_public_world_map_is_unauthenticated_trimmed_and_omits_revoked(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.racon.api import routes_admin
+    from backend.racon.api.app import app
+
+    nodes = [
+        {
+            "id": "node-public-online",
+            "name": "secret-online-host",
+            "is_local": False,
+            "online": True,
+            "trust_state": "approved",
+            "status": "available",
+            "role": "contributor",
+            "host": "103.38.55.226",
+            "os": "linux",
+            "models": ["qwen2.5:0.5b"],
+            "active_tasks": [],
+            "last_heartbeat": "2026-12-16T00:00:00+00:00",
+            "heartbeat_age_s": 1.2,
+        },
+        {
+            "id": "node-public-offline",
+            "name": "secret-offline-host",
+            "is_local": False,
+            "online": False,
+            "trust_state": "approved",
+            "status": "offline",
+            "role": "contributor",
+            "host": "2606:4700:4700::1111",
+            "os": "windows",
+            "models": [],
+            "active_tasks": [],
+            "last_heartbeat": "2026-12-15T10:00:00+00:00",
+            "heartbeat_age_s": 300.0,
+        },
+        {
+            "id": "node-public-revoked",
+            "name": "secret-revoked-host",
+            "is_local": False,
+            "online": False,
+            "trust_state": "revoked",
+            "status": "offline",
+            "role": "contributor",
+            "host": "103.38.55.226",
+            "os": "linux",
+            "models": [],
+            "active_tasks": [],
+            "last_heartbeat": "2026-12-10T10:00:00+00:00",
+            "heartbeat_age_s": 9999.0,
+        },
+        {
+            "id": "node-local",
+            "name": "Local Node",
+            "is_local": True,
+            "online": True,
+            "trust_state": "approved",
+            "status": "available",
+            "host": "127.0.0.1",
+            "os": "linux",
+            "models": [],
+            "active_tasks": [],
+        },
+    ]
+
+    async def fake_geo(hosts):
+        return {
+            "103.38.55.226": {
+                "geo": {
+                    "latitude": 23.7104,
+                    "longitude": 90.4074,
+                    "city": "Dhaka",
+                    "region": "Dhaka Division",
+                    "country": "Bangladesh",
+                    "country_code": "BD",
+                    "provider": "test",
+                },
+                "status": "located",
+            },
+            "2606:4700:4700::1111": {
+                "geo": {
+                    "latitude": 37.7621,
+                    "longitude": -122.3971,
+                    "city": "San Francisco",
+                    "region": "California",
+                    "country": "United States",
+                    "country_code": "US",
+                    "provider": "test",
+                },
+                "status": "located",
+            },
+        }
+
+    monkeypatch.setattr(routes_admin, "_merge_nodes", lambda: nodes)
+    monkeypatch.setattr(routes_admin, "geolocate_ips", fake_geo)
+
+    with TestClient(app) as anonymous:
+        public_response = anonymous.get("/api/v1/public/world-map")
+        admin_denied = anonymous.get("/api/v1/admin/world-map")
+
+    assert public_response.status_code == 200
+    assert "no-store" in public_response.headers.get("cache-control", "")
+    data = public_response.json()
+    assert data["summary"]["total"] == 2  # local + revoked omitted publicly
+    assert data["summary"]["online"] == 1
+    assert data["summary"]["offline"] == 1
+    labels = {item["worker_label"] for item in data["nodes"]}
+    assert len(labels) == 2
+    assert all(re.fullmatch(r"[0-9a-f]{8}", label) for label in labels)
+    allowed_fields = {"worker_label", "online", "connected_before", "trust_state", "status", "geo", "geo_status"}
+    assert all(set(item) == allowed_fields for item in data["nodes"])
+    blob = json.dumps(data)
+    for secret in (
+        "103.38.55.226",
+        "2606:4700",
+        "node-public",
+        "secret-online-host",
+        "secret-offline-host",
+        "secret-revoked-host",
+        "localhost",
+    ):
+        assert secret not in blob
+    assert admin_denied.status_code == 401

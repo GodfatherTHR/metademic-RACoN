@@ -18,6 +18,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <script src="/js-flag.js"></script>
   <link rel="stylesheet" href="/style.css?v=2.0">
+  <link rel="stylesheet" href="/world-map.css?v=1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,6 +36,7 @@
 
       <nav class="site-nav" id="site-nav" aria-label="Main">
         <a href="#platforms">Platforms</a>
+        <a href="#world-map">World map</a>
         <a href="#views">Views</a>
         <a href="#network">Network</a>
         <a href="/chat">Chat</a>
@@ -119,6 +121,54 @@
             </tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section class="section section--worldmap" id="world-map" aria-labelledby="world-map-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="world-map-title">World map, live.</h2>
+          <p>Nodes around the world, updating online and offline status automatically.</p>
+        </header>
+
+        <div class="worldmap-frame">
+          <div class="worldmap-head">
+            <div class="worldmap-live">
+              <span class="wm-pulse" aria-hidden="true"></span>
+              Live network
+            </div>
+            <div class="worldmap-stats" aria-live="polite">
+              <span><i class="wm-key wm-key-online"></i>online <b id="wmap-online">—</b></span>
+              <span><i class="wm-key wm-key-offline"></i>offline <b id="wmap-offline">—</b></span>
+              <span class="wm-updated" id="wmap-updated">connecting…</span>
+            </div>
+          </div>
+
+          <div class="worldmap-stage" id="wmap-stage">
+            <svg id="wmap-svg" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live world map of RACoN worker nodes">
+              <g id="wmap-viewport">
+                <path id="wmap-graticule" class="wm-graticule" d=""></path>
+                <path id="wmap-land" class="wm-land" d=""></path>
+                <g id="wmap-markers"></g>
+              </g>
+              <rect x="0.5" y="0.5" width="999" height="499" class="wm-frame-line"></rect>
+            </svg>
+            <div class="worldmap-controls">
+              <button type="button" id="wmap-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" id="wmap-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+              <button type="button" id="wmap-reset" class="wide" title="Reset map view">Reset</button>
+            </div>
+            <div class="worldmap-loading" id="wmap-loading">Loading live network…</div>
+            <div class="worldmap-tooltip" id="wmap-tooltip" hidden></div>
+          </div>
+
+          <div class="worldmap-legend">
+            <span><i class="wm-key wm-key-online"></i>online</span>
+            <span><i class="wm-key wm-key-offline"></i>offline · seen</span>
+            <span><i class="wm-key wm-key-pending"></i>pending</span>
+            <span class="worldmap-note">Encrypted worker labels · approximate public-IP locations · refreshes every 4s</span>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -356,5 +406,6 @@ racon-cli</code></pre>
   </footer>
 
   <script src="/app.js?v=2.0"></script>
+  <script src="/world-map.js?v=1" defer></script>
 </body>
 </html>

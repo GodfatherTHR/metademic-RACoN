@@ -160,6 +160,15 @@ bound; errors 400/404/422 with detail.
 | GET | `/admin/world-geo.json` | Offline SVG world land geometry |
 | GET | `/demicdb`, `/demicdb/`, `/admin/demicdb` | DemicDB HTML |
 
+## 8b. Public landing map API
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/public/world-map` | public GET (no token) | Sanitized live worker map for the landing page. Excludes local/probe/revoked nodes; fields per node: `worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`; includes `summary`, `generated_at`, `note`. Same HMAC labels + approximate city geolocation as admin map; no raw IP/name/id. |
+| GET | `/admin/world-geo.json` | public static JSON | Offline equirectangular SVG land geometry used by the landing and admin maps. |
+
+The landing page polls `/api/v1/public/world-map` every 4 seconds to update online/offline pins and counts. Admin `/api/v1/admin/world-map` remains admin-token gated and includes operator detail fields/revoked nodes.
+
 ## 9. Web chat bridge (coordinator-side)
 
 `/api/v1/network/availability` (GET) and `/api/v1/network/node-chat` (POST) used by chat

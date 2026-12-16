@@ -336,18 +336,27 @@ def admin_nodes() -> list[dict[str, Any]]:
     return _merge_nodes()
 
 
-@router.get("/world-map")
-async def admin_world_map() -> dict[str, Any]:
+async def build_world_map_payload(
+    *,
+    include_revoked: bool = True,
+    public: bool = False,
+) -> dict[str, Any]:
     """Geolocated worker map data with encrypted worker names.
 
     Raw IP addresses and plaintext node names are used only server-side. The response
     exposes approximate city-level coordinates and a deterministic HMAC worker label.
+    Public callers receive a trimmed payload and do not see revoked nodes.
     """
     nodes = [
         node
         for node in _merge_nodes()
         if not node.get("is_local") and not str(node.get("id") or "").startswith("probe-")
     ]
+    if not include_revoked:
+        nodes = [
+            node for node in nodes
+            if str(node.get("trust_state") or "").lower() != "revoked"
+        ]
     hosts = [str(node.get("host") or "").strip() for node in nodes]
     geo_by_host = await geolocate_ips(host for host in hosts if host)
     items: list[dict[str, Any]] = []
@@ -357,23 +366,35 @@ async def admin_world_map() -> dict[str, Any]:
         geo_info = geo_by_host.get(host) if host else None
         if geo_info is None:
             geo_info = {"geo": None, "status": "missing" if not host else "unresolved"}
-        items.append(
-            {
-                "worker_label": _worker_label(node_id),
-                "online": bool(node.get("online")),
-                "connected_before": bool(node.get("last_heartbeat")),
-                "trust_state": node.get("trust_state") or "offline",
-                "status": node.get("status") or "offline",
-                "role": node.get("role") or "contributor",
-                "os": _short_os(node.get("os")),
-                "models_count": len(node.get("models") or []),
-                "active_tasks": len(node.get("active_tasks") or []),
-                "last_heartbeat": node.get("last_heartbeat"),
-                "heartbeat_age_s": node.get("heartbeat_age_s"),
-                "geo": geo_info.get("geo"),
-                "geo_status": geo_info.get("status") or "unresolved",
+        item = {
+            "worker_label": _worker_label(node_id),
+            "online": bool(node.get("online")),
+            "connected_before": bool(node.get("last_heartbeat")),
+            "trust_state": node.get("trust_state") or "offline",
+            "status": node.get("status") or "offline",
+            "role": node.get("role") or "contributor",
+            "os": _short_os(node.get("os")),
+            "models_count": len(node.get("models") or []),
+            "active_tasks": len(node.get("active_tasks") or []),
+            "last_heartbeat": node.get("last_heartbeat"),
+            "heartbeat_age_s": node.get("heartbeat_age_s"),
+            "geo": geo_info.get("geo"),
+            "geo_status": geo_info.get("status") or "unresolved",
+        }
+        if public:
+            item = {
+                key: item[key]
+                for key in (
+                    "worker_label",
+                    "online",
+                    "connected_before",
+                    "trust_state",
+                    "status",
+                    "geo",
+                    "geo_status",
+                )
             }
-        )
+        items.append(item)
     items.sort(key=lambda item: (0 if item["online"] else 1, item["worker_label"]))
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -392,6 +413,12 @@ async def admin_world_map() -> dict[str, Any]:
             "Worker labels are HMAC-SHA256 pseudonyms; raw IPs, names and IDs are not exposed."
         ),
     }
+
+
+@router.get("/world-map")
+async def admin_world_map() -> dict[str, Any]:
+    """Admin worker map payload (includes revoked nodes and operator detail fields)."""
+    return await build_world_map_payload(include_revoked=True, public=False)
 
 
 @router.get("/model-suggestions")

@@ -269,6 +269,16 @@ There are **three distinct scheduling layers** — keep them separate when resea
   installs service on global npm installs (skippable via `RACON_NO_AUTO_SERVICE=1`).
 - `packaging/`: installers, Homebrew formula, CLI install scripts.
 
+### 4.7a Public landing page world map
+
+`website/index.html` includes a live map section immediately after “Runs on your machines.”
+It loads geometry from `/admin/world-geo.json` and polls the unauthenticated read-only
+endpoint `GET /api/v1/public/world-map` every 4 seconds. Public payload is trimmed
+(`worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`)
+and excludes local, probe and revoked nodes; admin `/api/v1/admin/world-map` remains
+admin-only. See `website/world-map.js`, `website/world-map.css`,
+`backend/racon/api/routes_public.py`.
+
 ### 4.7 Admin, World Map, DemicDB
 
 - `/admin` (`backend/racon/admin_ui/index.html`) served by coordinator; token login; tabs:
