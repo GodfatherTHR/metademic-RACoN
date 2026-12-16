@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $Server = if ($env:RACON_SERVER_URL) { $env:RACON_SERVER_URL } else { "https://racon.metademic.org" }
-$Tarball = "metademic-racon-1.6.0.tgz"
+$Tarball = "metademic-racon-1.7.1.tgz"
 $Temp = Join-Path $env:TEMP ("racon-cli-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Temp | Out-Null
 

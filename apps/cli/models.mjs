@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { once } from 'node:events';
-import { basename, dirname, join, parse as parsePath } from 'node:path';
+import { basename, dirname, join, parse as parsePath, resolve as resolvePath } from 'node:path';
 import { apiJson } from './client.mjs';
 import {
   discoverLocalGgufModels,
   filterServingModels,
   findLlamaServer,
+  isMmprojFile,
   normaliseServingId,
   readWorkerConfig,
   resolveWorkerDataDir,
@@ -126,6 +127,65 @@ export function safeModelFilename(name) {
   const base = basename(value);
   if (!base || base === '.' || base === '..') throw new Error(`Invalid model filename: ${name}`);
   return base;
+}
+
+export function ensureLocalGgufInModelDir(sourcePath, env = process.env) {
+  const source = resolvePath(String(sourcePath || ''));
+  if (!existsSync(source)) throw new Error(`File not found: ${sourcePath}`);
+  const filename = basename(source);
+  const directory = localModelDir(env);
+  mkdirSync(directory, { recursive: true });
+  const target = join(directory, filename);
+  if (resolvePath(target) === source || existsSync(target)) {
+    return { path: target, linked: false, copied: false };
+  }
+  if (process.platform !== 'win32') {
+    try {
+      symlinkSync(source, target, 'file');
+      return { path: target, linked: true, copied: false };
+    } catch {
+      // Fall through to copy if symlinks are unavailable in this filesystem.
+    }
+  }
+  copyFileSync(source, target);
+  return { path: target, linked: false, copied: true };
+}
+
+export function importLocalGgufModel(sourcePath, env = process.env, { serve = true } = {}) {
+  const raw = String(sourcePath || '').trim().replace(/^["']|["']$/g, '');
+  if (!raw) throw new Error('Provide a path to a .gguf model file.');
+  const home = env.HOME || env.USERPROFILE || process.env.HOME || process.env.USERPROFILE || '';
+  const source = resolvePath(raw.startsWith('~') ? join(home, raw.slice(1)) : raw);
+  if (!existsSync(source)) throw new Error(`File not found: ${sourcePath}`);
+  const info = statSync(source);
+  if (!info.isFile()) throw new Error(`Not a file: ${sourcePath}`);
+  const filename = basename(source);
+  if (!filename.toLowerCase().endsWith('.gguf')) throw new Error('Only .gguf files can be imported.');
+  if (isMmprojFile(filename)) throw new Error('That is a multimodal projector (mmproj) file, not a model. Import the main model .gguf instead.');
+  const directory = localModelDir(env);
+  mkdirSync(directory, { recursive: true });
+  const target = join(directory, filename);
+  let copied = false;
+  if (resolvePath(source) !== resolvePath(target)) {
+    if (existsSync(target)) {
+      const id = parsePath(filename).name;
+      throw new Error(`Already installed: ${target}. Select it with "racon-cli models serve ${id}".`);
+    }
+    copyFileSync(source, target);
+    copied = true;
+  }
+  const id = parsePath(filename).name;
+  if (serve) setServingModels([id], env);
+  return {
+    id,
+    filename,
+    path: target,
+    source,
+    directory,
+    sizeBytes: statSync(target).size,
+    copied,
+    serving: serve ? [id] : servingModelIds(env)
+  };
 }
 
 function validateDownloadUrl(raw) {

@@ -1,6 +1,6 @@
 # Windows Autostart & Worker Service (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 
 ## CLI worker startup service
 

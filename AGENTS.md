@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-16
 **Deployed app version:** 1.5.3
-**CLI version:** 1.6.0
+**CLI version:** 1.7.1
 **Repository:** https://github.com/GodfatherTHR/metademic-RACoN
 
 This file is the primary entry point for an AI research agent or a human collaborator who
@@ -253,6 +253,15 @@ There are **three distinct scheduling layers** — keep them separate when resea
 
 ### 4.6 CLI (`apps/cli/`)
 
+`racon-cli` 1.7.0 includes an interactive `setup` menu (use installed model, import local
+GGUF, download Model Hub, keep current, skip), `setup --import PATH`, auto-serving
+`models import`, interactive `models serve` picker, and the refreshed TUI/console UI.
+`ui.mjs` provides styled prompts/panels/menus; `models.mjs` exports
+`importLocalGgufModel`; `tui.mjs` renders the upgraded TUI. 41 CLI Node tests cover these
+flows. `models serve <id>` / `models serve` changes the serving model in
+`worker-config.json` and restarts the installed worker service.
+
+
 - `racon.mjs`: command parser/entry (`chat`, `ask`, `login`, `logout`, `setup`,
   `models`, `worker`, `service`), model download/serving selection, workspace guard.
 - `agent.mjs`: pi agent runtime (`@earendil-works/pi-agent-core` + `pi-ai`) tool loop,
@@ -377,7 +386,7 @@ Ollama or skip that test if you only want unit-level research.
 ```bash
 cd apps/cli
 npm install --ignore-scripts
-npm test          # 39 tests (Node.js 22.19+)
+npm test          # 43 tests (Node.js 22.19+)
 ```
 
 ### Run a local API without production credentials

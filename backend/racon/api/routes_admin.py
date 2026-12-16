@@ -220,6 +220,7 @@ def admin_overview() -> dict[str, Any]:
     running = sum(1 for job in jobs if job.get("status") in ("queued", "planning", "running", "synthesizing"))
     completed = sum(1 for job in jobs if job.get("status") == "completed")
     failed = sum(1 for job in jobs if job.get("status") in ("failed", "cancelled"))
+    workers = [node for node in nodes if not node.get("is_local")]
 
     return {
         "server": {
@@ -237,6 +238,13 @@ def admin_overview() -> dict[str, Any]:
             "approved": sum(1 for node in nodes if node.get("trust_state") == "approved"),
             "pending": sum(1 for node in nodes if node.get("trust_state") == "pending"),
             "offline": sum(1 for node in nodes if not node.get("online")),
+        },
+        "workers": {
+            "total": len(workers),
+            "online": sum(1 for node in workers if node.get("online")),
+            "approved": sum(1 for node in workers if node.get("trust_state") == "approved"),
+            "pending": sum(1 for node in workers if node.get("trust_state") == "pending"),
+            "offline": sum(1 for node in workers if not node.get("online")),
         },
         "scheduler": {
             "jobs_total": len(jobs),

@@ -4,9 +4,26 @@ All notable changes to this project are documented here. Historical entries are 
 below; current architecture/setup docs are in [`AGENTS.md`](AGENTS.md),
 [`ARCHITECTURE.md`](ARCHITECTURE.md), and [`docs/README.md`](docs/README.md).
 
-## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.6.0
+## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.7.1
 
 ### Added
+### Fixed
+
+- **CLI 1.7.1 / web chat free nodes**: active local workers could advertise zero models when
+  the selected serving id was a GGUF but the service used an explicit Ollama engine URL;
+  `createDefaultEngine` now composes Ollama + local llama.cpp GGUF engines, `setup` prefers
+  installed/servable models (marking GGUF as needing llama.cpp when absent), and selecting a
+  GGUF discovered from a shell/cwd now links/copies it into the canonical worker model dir
+  so the background service can see it. Admin worker counts exclude the local coordinator
+  node and `/chat` now shows both free and online worker counts; the host worker was
+  re-pointed to an installed model so `/chat` shows 2 free / 2 online instead of 0 free.
+
+
+- **CLI 1.7.0**: interactive `setup` menu (installed local model / import local GGUF /
+  Model Hub download / keep current / skip), `setup --import PATH`, `models import` now
+  selects the imported GGUF and restarts the worker, interactive `models serve` picker,
+  console UI helper with styled prompts/panels/progress, and refreshed TUI palette/header/
+  tabs/welcome card/composer/status bar. CLI 1.7.0 published to npm as `@metademic/racon`.
 
 - **Credential-free research snapshot docs**: [`AGENTS.md`](AGENTS.md) whole-system map for
   agents, [`COLLABORATOR.md`](COLLABORATOR.md) collaboration/no-credentials guide, plus

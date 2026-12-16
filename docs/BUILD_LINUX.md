@@ -1,6 +1,6 @@
 # RACoN on Ubuntu / Linux — Build & Package (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 
 ## 1. Server deployment (Docker Compose)
 
@@ -36,7 +36,7 @@ npm pack ./apps/cli --pack-destination downloads
 
 Install options: `downloads/install-cli.sh` (downloads tarball, configures client.json,
 runs `racon-cli setup --yes` to select model + startup service), `npm install -g
-@metademic/racon`, or Homebrew formula `packaging/homebrew/racon-cli.rb`. Version 1.6.0
+@metademic/racon`, or Homebrew formula `packaging/homebrew/racon-cli.rb`. Version 1.7.1
 requires Node.js 22.19+.
 
 Startup service: `racon-cli setup` / `racon-cli service install` installs systemd user unit

@@ -1,11 +1,11 @@
 {
   "name": "@metademic/racon",
-  "version": "1.6.0",
+  "version": "1.7.1",
   "description": "RACoN terminal coding agent, streaming inference client, and distributed worker",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "racon-cli": "./racon.mjs"
+    "racon-cli": "racon.mjs"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -25,6 +25,7 @@
     "worker.mjs",
     "service.mjs",
     "models.mjs",
+    "ui.mjs",
     "scripts/"
   ],
   "keywords": [

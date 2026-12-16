@@ -1,6 +1,6 @@
 # RACoN Documentation Index
 
-**Snapshot:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Snapshot:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 
 ## Start Here (Current)
 

@@ -658,24 +658,43 @@
     var row = make("div", "net-row");
     var dot = make("span", "dot");
     var text = make("span");
+    var detail = make("div", "net-detail");
+    var free = Number((net && net.free_count) || 0);
+    var online = Number((net && net.online_count) || 0);
 
     if (!net || !net.reachable) {
       dot.className = "dot is-warn";
       text.textContent = "Coordinator unreachable";
-    } else if (net.free_count > 0) {
+    } else if (free > 0) {
       dot.className = "dot is-live";
-      text.textContent = net.free_count + (net.free_count === 1 ? " node free" : " nodes free");
-    } else {
+      text.textContent = free + (free === 1 ? " node free" : " nodes free");
+    } else if (online > 0) {
       dot.className = "dot is-warn";
       text.textContent = "No free node";
+    } else {
+      dot.className = "dot is-warn";
+      text.textContent = "No workers online";
     }
     row.appendChild(dot);
     row.appendChild(text);
     el.netCard.appendChild(row);
 
+    if (net && net.reachable) {
+      if (online > 0) {
+        detail.textContent = online + (online === 1 ? " worker online" : " workers online") + " · " + free + " free";
+      } else {
+        detail.textContent = "Server model fallback available";
+      }
+      el.netCard.appendChild(detail);
+    }
+
     el.status.textContent =
-      net && net.reachable && net.free_count > 0
-        ? net.free_count + (net.free_count === 1 ? " node" : " nodes") + " ready"
+      net && net.reachable
+        ? (free > 0
+          ? free + (free === 1 ? " node" : " nodes") + " ready"
+          : online > 0
+            ? online + (online === 1 ? " worker" : " workers") + " online"
+            : "RACoN online")
         : "RACoN online";
   }
 

@@ -19,9 +19,9 @@ if (!skip && globalInstall) {
       if (result.ok) console.log(`RACoN worker startup service: ${result.message}`);
       else console.warn(`RACoN worker startup service was not installed: ${result.message}`);
     }
-    console.log('Next: run "racon-cli setup" to download a model and serve inference, or "racon-cli login" to paste an API key.');
+    console.log('Next: run "racon-cli setup" to choose/import/download a serving model and start the worker, or "racon-cli login" to paste an API key.');
   } catch (error) {
     console.warn(`RACoN worker startup service setup skipped: ${error.message}`);
-    console.warn('Run "racon-cli setup" after installation to finish.');
+    console.warn('Run "racon-cli setup" after installation to finish (it can import a local .gguf too).');
   }
 }

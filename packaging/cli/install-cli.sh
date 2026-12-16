@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SERVER="${RACON_SERVER_URL:-https://racon.metademic.org}"
-TARBALL="metademic-racon-1.6.0.tgz"
+TARBALL="metademic-racon-1.7.1.tgz"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -83,7 +83,7 @@ umask 077
 printf 'RACON_COORDINATOR_URL=%s\nRACON_JOIN_CODE=%s\n' "${COORDINATOR}" "${JOIN_CODE}" > "${DATA_DIR}/.env"
 
 echo
-echo "RACoN CLI installed: $("${CLI}" --version 2>/dev/null || echo '1.6.0')"
+echo "RACoN CLI installed: $("${CLI}" --version 2>/dev/null || echo '1.7.0')"
 echo "Server:  ${SERVER}"
 echo "Worker:  ${COORDINATOR}"
 echo "Config:  ${DATA_DIR}/client.json"

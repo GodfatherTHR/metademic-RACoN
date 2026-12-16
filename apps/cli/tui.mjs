@@ -268,25 +268,34 @@ function makeTheme(colors, truecolor) {
     const plain = '';
     return {
       enabled: false,
-      accent: plain, accentStrong: plain, teal: plain, text: plain, muted: plain,
+      accent: plain, accentStrong: plain, accentSoft: plain, accentGlow: plain,
+      teal: plain, violet: plain, text: plain, muted: plain,
       dim: plain, border: plain, borderStrong: plain, success: plain, warning: plain,
-      danger: plain, bold: plain, italic: plain, underline: plain, opposite: plain
+      danger: plain, tabBg: plain, pillBg: plain, accentBg: plain,
+      bold: plain, italic: plain, underline: plain, opposite: plain
     };
   }
   const fg = (hex, index) => truecolor ? `${ESC}38;2;${hexToRgb(hex)}m` : `${ESC}38;5;${index}m`;
+  const bg = (hex, index) => truecolor ? `${ESC}48;2;${hexToRgb(hex)}m` : `${ESC}48;5;${index}m`;
   return {
     enabled: true,
     accent: fg('#5b9dff', 75),
-    accentStrong: fg('#2f81f7', 69),
+    accentStrong: fg('#3b82f6', 69),
+    accentSoft: fg('#8ab4ff', 111),
+    accentGlow: fg('#7dd3fc', 117),
     teal: fg('#2dd4bf', 43),
+    violet: fg('#a78bfa', 141),
     text: fg('#e6edf3', 252),
-    muted: fg('#8fa0b5', 246),
-    dim: fg('#687b91', 242),
-    border: fg('#223148', 238),
-    borderStrong: fg('#32465f', 237),
+    muted: fg('#9fb0c7', 247),
+    dim: fg('#6b7c93', 242),
+    border: fg('#2b3d55', 238),
+    borderStrong: fg('#3b5475', 237),
     success: fg('#3fb950', 35),
-    warning: fg('#d29922', 179),
+    warning: fg('#e3b341', 179),
     danger: fg('#f85149', 203),
+    tabBg: bg('#1b2b45', 236),
+    pillBg: bg('#18263a', 235),
+    accentBg: bg('#24406a', 24),
     bold: BOLD,
     italic: ITALIC,
     underline: UNDERLINE,
@@ -313,6 +322,11 @@ function glyphsFor(ascii) {
     caret: ascii ? CARET_ASCII : CARET,
     spinner: ascii ? SPINNER_ASCII : SPINNER,
     arrow: ascii ? '->' : '→',
+    chevron: ascii ? '>' : '›',
+    diamond: ascii ? '*' : '◆',
+    spark: ascii ? '*' : '✦',
+    tabActive: ascii ? '*' : '●',
+    tabIdle: ascii ? 'o' : '○',
     up: ascii ? '^' : '↑',
     down: ascii ? 'v' : '↓',
     check: ascii ? 'ok' : '✓',
@@ -633,7 +647,7 @@ function buildTranscript(state, width, theme, colors, glyphs) {
   return lines;
 }
 
-function tabBarLines(state, width, theme, colors) {
+function tabBarLines(state, width, theme, colors, glyphs) {
   const spans = [];
   let col = 0;
   const parts = [];
@@ -645,10 +659,11 @@ function tabBarLines(state, width, theme, colors) {
   };
   add('  ', '');
   VIEWS.forEach((view, index) => {
-    if (index) add(' ', '');
+    if (index) add('  ', theme.border);
     const active = (state.view || 'chat') === view;
-    const label = active ? `[${view}]` : ` ${view} `;
-    const start = add(label, active ? theme.bold + theme.accent : theme.dim);
+    const marker = active ? glyphs.tabActive : glyphs.tabIdle;
+    const label = `${marker} ${view}`;
+    const start = add(label, active ? theme.bold + theme.accent + theme.selectedBg : theme.dim);
     spans.push({ view, start, end: start + displayWidth(label) - 1 });
   });
   state._tabSpans = spans.filter(span => span.start < width);
@@ -690,7 +705,8 @@ function kvLine(lines, width, theme, label, value, style = theme.text) {
 function dashboardLines(state, width, height, theme, colors, glyphs) {
   const lines = [];
   const data = state.viewData?.dashboard;
-  lines.push(paint('Dashboard', theme.bold + theme.text, theme));
+  lines.push(paint(`${glyphs.diamond} Dashboard`, theme.bold + theme.accent, theme));
+  lines.push(paint(glyphs.horizontal.repeat(Math.min(width, 56)), theme.border, theme));
   lines.push('');
   if (!data) {
     lines.push(`  ${paint('Collecting live status from the coordinator…', theme.dim, theme)}`);
@@ -739,7 +755,8 @@ function modelsLines(state, width, height, theme, colors, glyphs) {
   const lines = [];
   const data = state.viewData?.models;
   const ids = Array.isArray(data?.ids) ? data.ids : [];
-  lines.push(paint('Models', theme.bold + theme.text, theme));
+  lines.push(paint(`${glyphs.diamond} Models`, theme.bold + theme.accent, theme));
+  lines.push(paint(glyphs.horizontal.repeat(Math.min(width, 56)), theme.border, theme));
   lines.push('');
   if (data?.error) {
     lines.push(`  ${paint(truncateVisible(data.error, width - 4), theme.danger, theme)}`);
@@ -776,7 +793,8 @@ function modelsLines(state, width, height, theme, colors, glyphs) {
 function workersLines(state, width, height, theme, colors, glyphs) {
   const lines = [];
   const data = state.viewData?.workers;
-  lines.push(paint('Workers', theme.bold + theme.text, theme));
+  lines.push(paint(`${glyphs.diamond} Workers`, theme.bold + theme.accent, theme));
+  lines.push(paint(glyphs.horizontal.repeat(Math.min(width, 56)), theme.border, theme));
   lines.push('');
   if (!data) {
     lines.push(`  ${paint('Loading worker inventory…', theme.dim, theme)}`);
@@ -814,7 +832,8 @@ function workersLines(state, width, height, theme, colors, glyphs) {
 function serviceLines(state, width, height, theme, colors, glyphs) {
   const lines = [];
   const data = state.viewData?.service;
-  lines.push(paint('Startup service', theme.bold + theme.text, theme));
+  lines.push(paint(`${glyphs.diamond} Startup service`, theme.bold + theme.accent, theme));
+  lines.push(paint(glyphs.horizontal.repeat(Math.min(width, 56)), theme.border, theme));
   lines.push('');
   if (!data) {
     lines.push(`  ${paint('Reading service and worker state…', theme.dim, theme)}`);
@@ -933,30 +952,46 @@ function welcomeLines(width, height, theme, colors, state, glyphs) {
   const logoWidth = Math.max(...logo.map(line => displayWidth(line)));
   if (width >= logoWidth + 4 && height >= 20) {
     const pad = ' '.repeat(Math.max(0, Math.floor((width - logoWidth) / 2)));
-    for (const line of logo) {
-      lines.push(pad + paint(line, theme.bold + theme.accent, theme));
-    }
+    const shades = [
+      theme.accentStrong, theme.accent, theme.accent,
+      theme.accentSoft, theme.accentGlow, theme.teal
+    ];
+    logo.forEach((line, index) => {
+      lines.push(pad + paint(line, theme.bold + (shades[index % shades.length] || theme.accent), theme));
+    });
   } else {
-    lines.push(`  ${paint('R A C o N', theme.bold + theme.accent, theme)}`);
+    const mark = state.version ? `R A C o N  v${String(state.version).replace(/^v/i, '')}` : 'R A C o N';
+    lines.push(' '.repeat(Math.max(0, Math.floor((width - displayWidth(mark)) / 2))) + paint(mark, theme.bold + theme.accent, theme));
   }
   lines.push('');
   const tagline = 'Resource-Aware Collaborative Network · terminal agent';
-  lines.push(' '.repeat(Math.max(0, Math.floor((width - displayWidth(tagline)) / 2))) + paint(tagline, theme.dim, theme));
+  lines.push(' '.repeat(Math.max(0, Math.floor((width - displayWidth(tagline)) / 2))) + paint(truncateVisible(tagline, width), theme.dim, theme));
   lines.push('');
-  lines.push(`  ${paint('Ask RACoN to build, explain, or change something in this workspace.', theme.muted, theme)}`);
-  lines.push(`  ${paint('Writes and commands create real files after you approve them.', theme.muted, theme)}`);
-  lines.push('');
-  lines.push(`  ${paint('Try', theme.bold + theme.text, theme)}`);
+
   const examples = [
     'Build a FastAPI service with tests and a README',
     'Explain the architecture of this repository',
     '/task Summarize every document in docs/'
   ];
-  for (const example of examples) {
-    lines.push(`    ${paint(glyphs.select + ' ', theme.accent, theme)}${paint(truncateVisible(example, width - 6), theme.muted, theme)}`);
+  const cardWidth = Math.min(Math.max(38, width - 8), 68);
+  const inner = Math.max(12, cardWidth - 4);
+  const pad = ' '.repeat(Math.max(0, Math.floor((width - cardWidth) / 2)));
+  if (width >= 48 && height >= 18) {
+    const title = `${paint(glyphs.spark, theme.teal, theme)} ${paint('Try a prompt', theme.bold + theme.text, theme)}`;
+    lines.push(`${pad}${paint(glyphs.topLeft + glyphs.horizontal.repeat(2), theme.borderStrong, theme)} ${title} ${paint(glyphs.horizontal.repeat(Math.max(0, cardWidth - 5 - displayWidth(title) - 1)) + glyphs.topRight, theme.borderStrong, theme)}`);
+    for (const example of examples) {
+      const body = `${paint(glyphs.chevron, theme.accent, theme)} ${paint(truncateVisible(example, Math.max(8, inner - 2)), theme.muted, theme)}`;
+      lines.push(`${pad}${paint(glyphs.vertical, theme.borderStrong, theme)} ${padEndVisible(body, inner)} ${paint(glyphs.vertical, theme.borderStrong, theme)}`);
+    }
+    lines.push(`${pad}${paint(glyphs.bottomLeft + glyphs.horizontal.repeat(Math.max(0, cardWidth - 2)) + glyphs.bottomRight, theme.borderStrong, theme)}`);
+  } else {
+    lines.push(`  ${paint('Try', theme.bold + theme.text, theme)}`);
+    for (const example of examples.slice(0, 2)) {
+      lines.push(`    ${paint(glyphs.select + ' ', theme.accent, theme)}${paint(truncateVisible(example, Math.max(8, width - 6)), theme.muted, theme)}`);
+    }
   }
-  lines.push('');
-  lines.push(`  ${paint('/ for commands', theme.teal, theme)}${paint('   ·   ', theme.dim, theme)}${paint('Ctrl+O for all keys', theme.teal, theme)}${paint('   ·   ', theme.dim, theme)}${paint('Ctrl+T expands tool output', theme.teal, theme)}`);
+  const hints = `${paint('/ for commands', theme.teal, theme)}${paint('  ·  ', theme.border, theme)}${paint('Ctrl+O for keys', theme.teal, theme)}${paint('  ·  ', theme.border, theme)}${paint('Ctrl+T tool output', theme.teal, theme)}`;
+  lines.push(' '.repeat(Math.max(0, Math.floor((width - displayWidth(hints)) / 2))) + truncateVisible(hints, width));
   return lines;
 }
 
@@ -1059,9 +1094,10 @@ export function composerCursor(state, width) {
   return { line, col: Math.min(inner - 1, col) };
 }
 
-function boxLine(text, width, glyphs) {
+function boxLine(text, width, glyphs, theme = null) {
   const cell = Math.max(0, width - 4);
-  return `${glyphs.vertical} ${padEndVisible(truncateVisible(text, cell), cell)} ${glyphs.vertical}`;
+  const edge = theme ? paint(glyphs.vertical, theme.border, theme) : glyphs.vertical;
+  return `${edge} ${padEndVisible(truncateVisible(text, cell), cell)} ${edge}`;
 }
 
 function fitCell(text, width) {
@@ -1078,27 +1114,31 @@ function composerBlock(state, width, theme, colors, glyphs) {
   const start = Math.max(0, cursor.line - contentHeight + 1);
   const visible = wrapped.slice(start, start + contentHeight);
   while (visible.length < contentHeight) visible.push('');
-  const rows = [`${glyphs.topLeft}${glyphs.horizontal.repeat(Math.max(0, width - 2))}${glyphs.topRight}`];
+  const label = ' ask ';
+  const top = width > 16
+    ? `${paint(glyphs.topLeft + glyphs.horizontal, theme.borderStrong, theme)}${paint(label, theme.bold + theme.accentSoft, theme)}${paint(glyphs.horizontal.repeat(Math.max(0, width - 3 - displayWidth(label))) + glyphs.topRight, theme.borderStrong, theme)}`
+    : paint(`${glyphs.topLeft}${glyphs.horizontal.repeat(Math.max(0, width - 2))}${glyphs.topRight}`, theme.borderStrong, theme);
+  const rows = [top];
   visible.forEach((line, index) => {
     const first = index === 0 && start === 0;
     const prompt = first ? paint('> ', theme.bold + theme.accent, theme) : '  ';
     const body = empty && first
-      ? paint('Ask RACoN anything…  (/ for commands)', theme.dim, theme)
+      ? paint('Message RACoN…  type / for commands', theme.dim, theme)
       : line;
-    rows.push(boxLine(`${prompt}${body}`, width, glyphs));
+    rows.push(boxLine(`${prompt}${body}`, width, glyphs, theme));
   });
-  rows.push(`${glyphs.bottomLeft}${glyphs.horizontal.repeat(Math.max(0, width - 2))}${glyphs.bottomRight}`);
+  rows.push(paint(`${glyphs.bottomLeft}${glyphs.horizontal.repeat(Math.max(0, width - 2))}${glyphs.bottomRight}`, theme.borderStrong, theme));
   return rows;
 }
 
 function statusLine(state, width, theme, colors, glyphs) {
+  const toolsOn = state.toolsEnabled;
   const left = [
-    paint('●', theme.success, theme),
-    paint(state.mode, theme.teal, theme),
-    paint('·', theme.dim, theme),
-    paint(state.model, theme.text, theme),
-    paint('·', theme.dim, theme),
-    paint(`tools ${state.toolsEnabled ? 'on' : 'off'}`, state.toolsEnabled ? theme.success : theme.dim, theme)
+    paint(glyphs.tabActive, theme.success, theme),
+    paint(` ${state.mode} `, theme.bold + theme.accentSoft + theme.selectedBg, theme),
+    paint(` ${state.model} `, theme.text + theme.pillBg, theme),
+    paint('tools', theme.dim, theme),
+    paint(toolsOn ? 'on' : 'off', toolsOn ? theme.success : theme.dim, theme)
   ].join(' ');
   let right = '';
   if (state.busy) {
@@ -1107,35 +1147,47 @@ function statusLine(state, width, theme, colors, glyphs) {
     right = `${paint(state.spinner || glyphs.spinner[0], theme.warning, theme)} ${paint(`working ${seconds}s`, theme.warning, theme)}${paint(activity, theme.dim, theme)}`;
   } else if (state.usage && (state.usage.prompt_tokens || state.usage.completion_tokens)) {
     const format = value => Number(value) >= 1000 ? `${(Number(value) / 1000).toFixed(1)}k` : String(Number(value) || 0);
-    right = paint(`${glyphs.up} ${format(state.usage.prompt_tokens || 0)}  ${glyphs.down} ${format(state.usage.completion_tokens || 0)} tokens`, theme.dim, theme);
+    right = `${paint(`${glyphs.up} ${format(state.usage.prompt_tokens || 0)}`, theme.teal, theme)}${paint('  ', theme.dim, theme)}${paint(`${glyphs.down} ${format(state.usage.completion_tokens || 0)}`, theme.violet, theme)}${paint(' tokens', theme.dim, theme)}`;
   } else {
-    right = paint('Ctrl+O help', theme.dim, theme);
+    right = paint(`${glyphs.chevron} Ctrl+O help`, theme.dim, theme);
   }
   const gap = Math.max(1, width - displayWidth(left) - displayWidth(right));
   return truncateVisible(left, Math.max(0, width - displayWidth(right) - 1)) + ' '.repeat(gap) + truncateVisible(right, Math.max(0, width - displayWidth(left) - 1));
 }
 
 function hintLine(width, theme, colors, glyphs) {
-  const full = 'enter send · ctrl+j newline · / commands · ctrl+o help · ctrl+c cancel · ctrl+d exit';
-  const short = 'enter send · / commands · ctrl+o help';
-  const text = width >= displayWidth(full) + 2 ? full : short;
+  const render = parts => parts
+    .map(([key, action]) => `${paint(key, theme.accentSoft, theme)}${paint(` ${action}`, theme.dim, theme)}`)
+    .join(paint('  ·  ', theme.border, theme));
+  const full = [['enter', 'send'], ['ctrl+j', 'newline'], ['/', 'commands'], ['ctrl+o', 'help'], ['ctrl+c', 'cancel'], ['ctrl+d', 'exit']];
+  const short = [['enter', 'send'], ['/', 'commands'], ['ctrl+o', 'help']];
+  const text = width >= displayWidth(render(full)) + 2 ? render(full) : render(short);
   return paint(truncateVisible(text, width), theme.dim, theme);
 }
 
 function headerLines(state, width, theme, colors, glyphs) {
-  const brand = `${paint('RACoN', theme.bold + theme.accent, theme)}${paint(' ' + (state.version || ''), theme.dim, theme)}`;
-  const right = state.endpoint ? paint(state.endpoint.replace(/^https?:\/\//, ''), theme.dim, theme) : '';
+  const versionBadge = state.version
+    ? ` ${paint(`v${String(state.version).replace(/^v/i, '')} `, theme.bold + theme.accentSoft + theme.tabBg, theme)}`
+    : '';
+  const brand = `${paint(glyphs.diamond, theme.accentGlow, theme)} ${paint('RACoN', theme.bold + theme.accent, theme)}${versionBadge}`;
+  const endpointText = state.endpoint ? state.endpoint.replace(/^https?:\/\//, '') : '';
+  const right = endpointText
+    ? `${paint(glyphs.tabActive, theme.success, theme)} ${paint(endpointText, theme.dim, theme)}`
+    : '';
   const gap = Math.max(1, width - displayWidth(brand) - displayWidth(right));
-  const row1 = truncateVisible(brand, Math.max(0, width - displayWidth(right) - 1)) + ' '.repeat(gap) + truncateVisible(right, Math.max(0, width - displayWidth(brand) - 1));
-  const workspace = `${paint('workspace', theme.dim, theme)} ${paint(truncateVisible(state.workspace || '', Math.max(8, width - 12)), theme.muted, theme)}`;
-  return [row1, truncateVisible(workspace, width)];
+  const row1 = truncateVisible(brand, Math.max(0, width - displayWidth(right) - 1)) +
+    ' '.repeat(gap) +
+    truncateVisible(right, Math.max(0, width - displayWidth(brand) - 1));
+  const workspaceLabel = `${paint(glyphs.chevron, theme.teal, theme)} ${paint('workspace', theme.dim, theme)}`;
+  const path = paint(truncateVisible(state.workspace || '', Math.max(8, width - displayWidth(workspaceLabel) - 2)), theme.muted, theme);
+  return [row1, truncateVisible(`${workspaceLabel} ${path}`, width)];
 }
 
 export function renderFrame(state, { width = 80, height = 24, colors = true, ascii = false } = {}) {
   const theme = makeTheme(colors, truecolorEnabled(colors ? { isTTY: true } : null));
   const glyphs = glyphsFor(ascii);
   const header = headerLines(state, width, theme, colors, glyphs);
-  const tabs = tabBarLines(state, width, theme, colors);
+  const tabs = tabBarLines(state, width, theme, colors, glyphs);
   const helpOpen = Boolean(state.showHelp);
   const view = VIEWS.includes(state.view) ? state.view : 'chat';
   const chat = !helpOpen && view === 'chat';

@@ -765,7 +765,7 @@
   function renderOverview() {
     const o = state.overview || {};
     const server = o.server || {};
-    const nodes = o.nodes || {};
+    const nodes = o.workers || o.nodes || {};
     const scheduler = o.scheduler || {};
     $("serverVersion").textContent = server.version || "—";
     $("dbBackend").textContent = (server.database && server.database.backend) || "—";

@@ -11,7 +11,7 @@
 | `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.17`) |
 | `GET /chat/profile` | Profile page: account + API keys + CLI instructions (`profile.html/css/js`) |
 | `GET /chat/api/health` | Chat service liveness + configured server model |
-| `GET /chat/api/network` | Coordinator reachability / active worker summary |
+| `GET /chat/api/network` | Coordinator reachability / free + online worker summary (rendered together in the chat sidebar) |
 | `GET /chat/api/bootstrap` | Auth state, feature flags (Google enabled), allowance |
 | `POST /chat/api/auth/signup`, `/login`, `/logout` | Email/password accounts and sessions |
 | `GET /chat/api/auth/google/start`, `/callback` | Google OAuth 2.0 Authorization Code + PKCE |
@@ -38,6 +38,10 @@ Google client ID + secret are configured in `chat.env`; email/password remains a
 
 **No production credentials are in the repo.** `chat/chat.env.example` shows placeholders;
 Google login can simply be left unconfigured for local research.
+
+Admin overview worker counts (`workers`) exclude the local coordinator node; chat shows
+both `free_count` and `online_count` so an active-but-busy/no-model worker cannot look like
+zero free nodes without context.
 
 ## Answer routing (`chat/engine.py`)
 

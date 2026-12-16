@@ -1,7 +1,7 @@
 # RACoN Verification & Testing Guide (Current)
 
 **Updated:** 2026-12-16
-**App:** 1.5.3 / **CLI:** 1.6.0
+**App:** 1.5.3 / **CLI:** 1.7.0
 
 No production credentials, network services, model files, or GPUs are required for the
 default Python tests. `tests/conftest.py` injects deterministic test token
@@ -57,7 +57,7 @@ CLI tests (Node.js 22.19+):
 ```bash
 cd apps/cli
 npm install --ignore-scripts
-npm test          # 39 passed
+npm test          # 43 passed
 ```
 
 CLI tests use a local HTTP fixture, temp data dirs, and synthetic keys—no network/real key.

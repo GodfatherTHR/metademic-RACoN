@@ -1,4 +1,4 @@
-# RACoN CLI (Current — 1.6.0)
+# RACoN CLI (Current — 1.7.1)
 
 **Updated:** 2026-12-16
 For research agents: [`../../AGENTS.md`](../../AGENTS.md), [`../../COLLABORATOR.md`](../../COLLABORATOR.md),
@@ -58,10 +58,27 @@ racon-cli ask "Explain RACoN"     # one-shot streaming answer
 racon-cli models catalog          # model hub with [installed]/[serving]
 racon-cli models pull <id>        # download, verify SHA-256, select serving model
 racon-cli models serving          # local models + serving/runtime status
+racon-cli models serve            # interactive serving-model picker (TTY)
 racon-cli models serve <id>       # choose what this worker serves
-racon-cli setup                   # model + startup worker service
+racon-cli models import <file>    # import local GGUF + serve it
+racon-cli setup                   # interactive model menu + startup worker
+racon-cli setup --import <file>   # import a local GGUF during setup
 racon-cli /task <prompt>          # inside TUI: distributed DAG across workers
 ```
+
+## Change the serving model
+
+Run `racon-cli models serve` for an interactive picker, or pass an id directly:
+
+```sh
+racon-cli models serve <model-id>
+racon-cli models serve --all
+racon-cli setup          # also lets you pick/import/download a model
+```
+
+`racon-cli setup` in a terminal now offers: use an installed local model, **import a local
+GGUF file**, download from the Model Hub, keep the current selection, or skip model setup.
+Non-interactive runs (`--yes`, installers) keep the automatic selection behavior.
 
 Tools: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`.
 Writes/edits/commands require approval; reads are automatic inside the workspace. `/task`

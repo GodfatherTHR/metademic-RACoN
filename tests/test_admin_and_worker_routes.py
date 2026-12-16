@@ -87,6 +87,25 @@ def test_admin_dashboard_is_served(client):
     assert "RACoN Admin" in response.text
 
 
+def test_admin_overview_worker_counts_exclude_local_coordinator(client, monkeypatch):
+    from backend.racon.api import routes_admin
+
+    fake_nodes = [
+        {"id": "node-local", "is_local": True, "online": True, "trust_state": "approved"},
+        {"id": "node-worker-a", "is_local": False, "online": True, "trust_state": "approved"},
+        {"id": "node-worker-b", "is_local": False, "online": False, "trust_state": "offline"},
+    ]
+    monkeypatch.setattr(routes_admin, "_merge_nodes", lambda: fake_nodes)
+    overview = client.get("/api/v1/admin/overview")
+    assert overview.status_code == 200
+    data = overview.json()
+    assert data["nodes"]["total"] == 3
+    assert data["nodes"]["online"] == 2
+    assert data["workers"]["total"] == 2
+    assert data["workers"]["online"] == 1
+    assert data["workers"]["offline"] == 1
+
+
 def test_enroll_heartbeat_and_worker_hardware_visibility(client):
     private, _public_hex, request, _body = _enroll(client)
 

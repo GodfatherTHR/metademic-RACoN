@@ -1,8 +1,8 @@
 class RaconCli < Formula
   desc "RACoN terminal coding agent, streaming inference client, and distributed worker"
   homepage "https://racon.metademic.org"
-  url "https://racon.metademic.org/downloads/metademic-racon-1.6.0.tgz"
-  sha256 "98bc4868b34ee97a7698326ab0b6db3a9e7749654bb8c8c708fd67f1dc5bf425"
+  url "https://racon.metademic.org/downloads/metademic-racon-1.7.1.tgz"
+  sha256 "1fba849d8664becaea9a9e7535a53a32e754eb04f01267cadb71da330ad4a1da"
   license "Apache-2.0"
 
   depends_on "node"

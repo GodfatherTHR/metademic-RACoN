@@ -5,7 +5,7 @@
 - **Website / public chat:** https://racon.metademic.org
 - **Source:** https://github.com/GodfatherTHR/metademic-RACoN
 - **Current application version:** 1.5.3
-- **Current CLI version:** 1.6.0 (Node.js 22.19+)
+- **Current CLI version:** 1.7.1 (Node.js 22.19+)
 - **Snapshot date:** 2026-12-16
 - **License:** Apache-2.0
 
@@ -41,10 +41,11 @@ RACoN connects independent machines into a private AI network:
   - orchestration selector + lease/capacity ledger for real worker placement;
   - optional Together-AI agentic scheduler (`racon` / `racon-agent`) for small-model
     chat-vs-task decisions, tool-call planning, distributed task execution and merge.
-- **`racon-cli`** (`apps/cli/`): pi-agent-powered terminal coding agent, TUI, local tools
-  with approvals/workspace guard, model download/verification and serving selection,
-  `racon-cli login` API-key paste, per-user startup worker service (Windows/Linux/macOS/
-  Termux), Homebrew/npm/installer packaging.
+- **`racon-cli`** (`apps/cli/`): pi-agent-powered terminal coding agent, refreshed TUI,
+  local tools with approvals/workspace guard, interactive setup menu with local GGUF
+  import/download/model picker (`racon-cli models serve`), `racon-cli login` API-key paste,
+  per-user startup worker service (Windows/Linux/macOS/Termux), Homebrew/npm/installer
+  packaging.
 - **Operator admin** (`/admin`): node inventory, world geometry map with IP-geolocated
   pins and HMAC-encrypted worker labels, API keys, routing log, users, scheduler/jobs,
   downloads/invites, diagnostics.
@@ -101,7 +102,7 @@ pytest tests/test_orchestration.py tests/test_network_gateway.py \
 CLI tests (Node.js 22.19+):
 
 ```bash
-cd apps/cli && npm install --ignore-scripts && npm test   # 39 tests
+cd apps/cli && npm install --ignore-scripts && npm test   # 43 tests
 ```
 
 ### 3.2 Local sandbox configuration

@@ -1,6 +1,6 @@
 # RACoN Security Architecture & Guidelines (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 See root [`../SECURITY.md`](../SECURITY.md) for reporting policy, current auth surface table,
 and operator hardening checklist. This page details the implementation boundaries.
 

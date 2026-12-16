@@ -13,7 +13,9 @@ import { copyText } from './clipboard.mjs';
 import { installService, restartService, serviceStatus, startService, stopService, uninstallService } from './service.mjs';
 import {
   defaultCatalogEntry,
+  ensureLocalGgufInModelDir,
   findCatalogEntry,
+  importLocalGgufModel,
   loadCatalog,
   localModelDir,
   localModelStatus,
@@ -23,6 +25,7 @@ import {
   pullCatalogModel,
   servingIdForEntry
 } from './models.mjs';
+import { createUi } from './ui.mjs';
 import {
   createWorker,
   discoverCoordinator,
@@ -41,15 +44,18 @@ const help = `Usage: racon-cli [chat|ask|models|worker|service|setup|login|logou
   racon-cli ask "Hello"        Stream one answer and exit (also accepts stdin)
   racon-cli login              Paste a RACoN API key (rk_...) and save it for this device
   racon-cli logout             Remove the saved pasted API key
-  racon-cli setup              Download/select a model and install the startup worker service
+  racon-cli setup              Choose/import/download a model and install the startup worker
+  racon-cli setup --import PATH
+                               Import a local GGUF file and serve it during setup
   racon-cli models             List models available on the selected endpoint
   racon-cli models catalog     Show the Model Hub catalog (installed/serving markers)
   racon-cli models pull <id>   Download a model to this PC, verify it, and serve it
   racon-cli models serving     Show local models, selected serving model, and runtime status
+  racon-cli models serve       Open a picker to change the serving model (TTY)
   racon-cli models serve <id>  Choose the local model(s) this worker serves (--all clears)
   racon-cli models list-local  List GGUF files this worker can serve
   racon-cli models import <path>
-                               Import a local GGUF file into the worker model dir
+                               Import a local GGUF file and select it for serving
   racon-cli models remove <id> Delete an imported GGUF file
   racon-cli worker             Run this PC as a network worker
   racon-cli service install    Start the worker automatically at sign-in
@@ -58,10 +64,11 @@ const help = `Usage: racon-cli [chat|ask|models|worker|service|setup|login|logou
 
   --local                      Use the running RACoN Desktop engine only
   --url URL                    Set the network API base URL (with or without /v1)
-  --model ID                   Pick a model (network default: racon)
+  --model ID                   Pick a model (network default: racon; setup: alias for --serve-model)
   --serve-model ID             Model to download/select during setup
+  --import PATH                Import a local .gguf model during setup and serve it
   --all                        Clear the serving model filter (serve all local models)
-  --yes                        Do not prompt during setup
+  --yes                        Do not prompt during setup (non-interactive defaults)
   --no-service                 Skip startup service installation during setup
   --view VIEW                  Start on chat|dashboard|models|workers|service
   --workspace DIR              Workspace for local tools (default: current folder)
@@ -606,6 +613,7 @@ async function runModelsCommand(action, values, rest) {
     }
   };
   const env = process.env;
+  const ui = createUi({ ascii: Boolean(values.ascii) });
   const serving = servingModelIds(env);
   const servingSet = new Set(serving.map(normaliseServingId));
 
@@ -614,6 +622,7 @@ async function runModelsCommand(action, values, rest) {
     if (!models.length) {
       stdout.write(`No local GGUF models found. Search dirs:\n${modelSearchDirs(env).map(safe).join('\n')}\n`);
       stdout.write('Install one with: racon-cli models pull <catalog-id>\n');
+      stdout.write('Or import your own: racon-cli models import <path.gguf>\n');
       return;
     }
     for (const model of models) {
@@ -625,21 +634,15 @@ async function runModelsCommand(action, values, rest) {
   if (action === 'import') {
     const source = rest[0];
     if (!source) throw new Error('Usage: racon-cli models import <path-to-gguf>');
-    const resolved = await import('node:path').then(m => m.resolve(source));
-    const { copyFileSync, existsSync: exists, statSync: stat } = await import('node:fs');
-    if (!exists(resolved)) throw new Error(`File not found: ${source}`);
-    const name = resolved.split(/[\\/]/).pop();
-    if (!name.toLowerCase().endsWith('.gguf')) throw new Error('Only .gguf files can be imported.');
-    const dir = localModelDir(env);
-    mkdirSync(dir, { recursive: true });
-    const target = join(dir, name);
-    if (resolved !== target) {
-      if (exists(target)) throw new Error(`Already installed: ${target}`);
-      copyFileSync(resolved, target);
+    if (!findLlamaServer(env)) {
+      stderr.write('Note: llama-server was not found. Install llama.cpp so this GGUF can actually serve inference.\n');
     }
-    stdout.write(`Imported ${name} (${formatBytes(stat(target).size)}) into ${dir}\n`);
-    const id = name.replace(/\.gguf$/i, '');
-    stdout.write(`Serve it with: racon-cli models serve ${id}\n`);
+    const result = importLocalGgufModel(source, env);
+    stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
+    stdout.write(`Now serving: ${result.id}\n`);
+    const restarted = await restartWorkerIfInstalled();
+    if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+    stdout.write('Switch models later: racon-cli models serve <id> (or run racon-cli models serve)\n');
     return;
   }
   if (action === 'remove') {
@@ -678,7 +681,9 @@ async function runModelsCommand(action, values, rest) {
         stdout.write(`  ${tag}${mark}\n`);
       }
     }
-    stdout.write('\nCommands: racon-cli models pull <id> · models serve <id> · models serve --all\n');
+    stdout.write('\nChange serving model: racon-cli models serve <id>  (interactive picker: racon-cli models serve)\n');
+    stdout.write('Import local GGUF: racon-cli models import <path.gguf>\n');
+    stdout.write('Download from catalog: racon-cli models pull <id>\n');
     return;
   }
   if (action === 'serve') {
@@ -688,7 +693,56 @@ async function runModelsCommand(action, values, rest) {
       await restartWorkerIfInstalled();
       return;
     }
-    if (!rest.length) throw new Error('Usage: racon-cli models serve <model-id> [...] (or --all)');
+    if (!rest.length) {
+      if (!stdin.isTTY) throw new Error('Usage: racon-cli models serve <model-id> [...] (or --all; interactive picker needs a TTY)');
+      const localOptions = await availableLocalIds(env);
+      if (!localOptions.length) {
+        throw new Error('No local models found. Run "racon-cli models import <path.gguf>" or "racon-cli models pull <id>".');
+      }
+      const llamaReady = Boolean(findLlamaServer(env));
+      const options = localOptions.map(item => ({
+        label: item.id,
+        hint: item.kind === 'ollama' ? 'Ollama' : `GGUF · ${formatBytes(item.sizeBytes)}${llamaReady ? '' : ' · needs llama.cpp'}`,
+        value: item.id,
+        recommended: (item.kind === 'ollama' || llamaReady) && servingSet.has(normaliseServingId(item.id))
+      }));
+      options.push({
+        label: 'Serve all local models (clear filter)',
+        hint: 'Advertise every locally available model',
+        value: '__all__'
+      });
+      let picked;
+      try {
+        const recommendedIndex = options.findIndex(option => option.recommended);
+        const fallbackIndex = recommendedIndex >= 0
+          ? recommendedIndex
+          : (llamaReady ? 0 : Math.max(0, localOptions.findIndex(item => item.kind === 'ollama')));
+        picked = await ui.menu({
+          title: 'Change serving model',
+          subtitle: 'Select what this worker should advertise.',
+          options,
+          defaultIndex: fallbackIndex
+        });
+      } finally {
+        ui.close();
+      }
+      if (picked === '__all__') {
+        setServingModels([], env);
+        stdout.write('Cleared serving filter; the worker will advertise all available models.\n');
+        await restartWorkerIfInstalled();
+        return;
+      }
+      if (!picked.toLowerCase().includes(':') && !findLlamaServer(env) && localOptions.some(item => item.id === picked && item.kind === 'gguf')) {
+        stderr.write(`Warning: ${picked} is a GGUF file but llama-server was not found. Install llama.cpp so the worker can serve it.\n`);
+      }
+      const pickedLocal = discoverLocalGgufModels(env).find(model => model.id === picked);
+      if (pickedLocal) ensureLocalGgufInModelDir(pickedLocal.path, env);
+      setServingModels([picked], env);
+      stdout.write(`Serving model(s): ${picked}\n`);
+      const restarted = await restartWorkerIfInstalled();
+      if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+      return;
+    }
     const available = await availableLocalIds(env);
     const selected = [];
     for (const requested of rest) {
@@ -696,6 +750,8 @@ async function runModelsCommand(action, values, rest) {
       if (!canonical) {
         throw new Error(`Model '${requested}' is not installed locally. Run "racon-cli models pull ${requested}" or "racon-cli models list-local".`);
       }
+      const pickedLocal = discoverLocalGgufModels(env).find(model => model.id === canonical);
+      if (pickedLocal) ensureLocalGgufInModelDir(pickedLocal.path, env);
       if (!selected.includes(canonical)) selected.push(canonical);
     }
     setServingModels(selected, env);
@@ -859,95 +915,256 @@ async function runLogoutCommand() {
 
 async function runSetupCommand(values) {
   const env = process.env;
-  let config = null;
-  try {
-    config = await connect(values, env, AbortSignal.timeout(15000));
-  } catch (error) {
-    stderr.write(`Note: ${error.message}\n`);
-  }
-  const { catalog } = await loadCatalog(config, { signal: AbortSignal.timeout(20000) });
+  const ui = createUi({ ascii: Boolean(values.ascii) });
   const progress = formatProgress();
   const local = discoverLocalGgufModels(env);
+  const llamaReady = Boolean(findLlamaServer(env));
   const serving = servingModelIds(env);
-  const requested = String(values['serve-model'] || '').trim();
+  const requested = String(values['serve-model'] || values.model || '').trim();
+  const importPath = String(values.import || '').trim();
+  const interactive = Boolean(stdin.isTTY && stdout.isTTY && !values.yes && !requested && !importPath);
+  const catalogState = { loaded: false, catalog: null, config: null };
+  const getCatalog = async () => {
+    if (!catalogState.loaded) {
+      try {
+        catalogState.config = await connect(values, env, AbortSignal.timeout(15000));
+      } catch (error) {
+        stderr.write(`Note: ${error.message}\n`);
+      }
+      const { catalog } = await loadCatalog(catalogState.config, { signal: AbortSignal.timeout(20000) });
+      catalogState.catalog = catalog;
+      catalogState.loaded = true;
+    }
+    return catalogState.catalog;
+  };
+  const pullSetupModel = async modelId => {
+    const catalog = await getCatalog();
+    const result = await pullCatalogModel({
+      config: catalogState.config,
+      modelId,
+      env,
+      catalog,
+      onStatus: message => stdout.write(`${message}\n`),
+      onProgress: event => progress.update(event)
+    });
+    progress.done();
+    chosen = result.modelId;
+    return result;
+  };
   let chosen = '';
   try {
-    if (requested) {
+    if (importPath) {
+      const result = importLocalGgufModel(importPath, env);
+      chosen = result.id;
+      stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
+      stdout.write(`Selected local model: ${chosen}\n`);
+    } else if (interactive) {
+      ui.banner('setup', 'Pick a model, import your own GGUF, or select the worker service.');
+      const ollamaIds = await ollamaModels(env).catch(() => []);
+      const servingSet = new Set(serving.map(normaliseServingId));
+      const hasServableLocal = llamaReady && local.length > 0;
+      const options = [];
+      if (local.length || ollamaIds.length) {
+        const counts = [
+          local.length ? `${local.length} GGUF${llamaReady ? '' : ' (needs llama.cpp)'}` : '',
+          ollamaIds.length ? `${ollamaIds.length} Ollama` : ''
+        ].filter(Boolean).join(' · ');
+        options.push({
+          label: 'Use an installed local model',
+          hint: counts,
+          value: 'existing',
+          recommended: hasServableLocal || ollamaIds.length > 0
+        });
+      }
+      options.push({
+        label: 'Import a local GGUF file',
+        hint: llamaReady ? 'Choose a .gguf model already on this PC' : 'Choose a .gguf (install llama.cpp to serve it)',
+        value: 'import'
+      });
+      options.push({
+        label: 'Download a model from the Model Hub',
+        hint: 'Verified HTTPS download with progress',
+        value: 'download',
+        recommended: !hasServableLocal && !ollamaIds.length
+      });
+      if (serving.length) {
+        options.push({
+          label: 'Keep current serving selection',
+          hint: serving.join(', '),
+          value: 'keep'
+        });
+      }
+      options.push({
+        label: 'Skip model setup',
+        hint: 'Only install/start the worker service',
+        value: 'skip'
+      });
+      const defaultIndex = Math.max(0, options.findIndex(option => option.recommended));
+      const action = await ui.menu({
+        title: 'What should this PC serve?',
+        subtitle: 'Change this anytime with: racon-cli models serve <id>',
+        options,
+        defaultIndex
+      });
+      if (action === 'existing') {
+        const choices = [
+          ...local.map(model => ({
+            label: model.id,
+            hint: `GGUF · ${formatBytes(model.sizeBytes)}${llamaReady ? '' : ' · needs llama.cpp'}`,
+            value: model.id,
+            recommended: llamaReady && servingSet.has(normaliseServingId(model.id))
+          })),
+          ...ollamaIds.map(id => ({
+            label: id,
+            hint: 'Ollama',
+            value: id,
+            recommended: servingSet.has(normaliseServingId(id)) || (!llamaReady && !servingSet.size)
+          }))
+        ];
+        const recommendedIndex = choices.findIndex(option => option.recommended);
+        const fallbackIndex = recommendedIndex >= 0
+          ? recommendedIndex
+          : (llamaReady ? 0 : Math.max(0, choices.findIndex(option => option.hint === 'Ollama')));
+        chosen = await ui.menu({
+          title: 'Choose a local model',
+          subtitle: 'The worker will advertise this model to the network.',
+          options: choices,
+          defaultIndex: fallbackIndex
+        });
+        const chosenLocal = local.find(model => model.id === chosen);
+        if (!llamaReady && chosenLocal) {
+          throw new Error(`llama-server was not found, so ${chosen} cannot be served yet. Install llama.cpp or choose an installed Ollama model.`);
+        }
+        if (chosenLocal) ensureLocalGgufInModelDir(chosenLocal.path, env);
+        setServingModels([chosen], env);
+        stdout.write(`Selected local model: ${chosen}\n`);
+      } else if (action === 'import') {
+        const source = await ui.ask('Path to GGUF file:');
+        if (!source) throw new Error('No GGUF file path provided.');
+        if (!llamaReady) {
+          stderr.write('Note: llama-server was not found. Install llama.cpp so this imported GGUF can serve inference.\n');
+        }
+        const result = importLocalGgufModel(source, env);
+        chosen = result.id;
+        stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
+        stdout.write(`Selected local model: ${chosen}\n`);
+      } else if (action === 'download') {
+        const catalog = await getCatalog();
+        if (!catalog.length) throw new Error('No downloadable model found in the model catalog.');
+        const recommended = defaultCatalogEntry(catalog);
+        const choices = catalog.map(entry => {
+          const entryId = entry.id;
+          const name = entry.display_name || entryId;
+          const runtime = entry.runtime === 'ollama' || entry.ollama_tag ? 'Ollama' : 'llama.cpp';
+          const size = entry.size_bytes ? formatBytes(entry.size_bytes) : entry.size_display || '';
+          const idHint = name === entryId ? '' : ` · ${entryId}`;
+          return {
+            label: name,
+            hint: `${runtime}${size ? ` · ${size}` : ''}${idHint}`,
+            value: entryId,
+            recommended: recommended && entryId === recommended.id
+          };
+        });
+        const pickedId = await ui.menu({
+          title: 'Choose a model to download',
+          subtitle: 'The smallest CPU-friendly model is recommended.',
+          options: choices,
+          defaultIndex: Math.max(0, choices.findIndex(option => option.recommended))
+        });
+        await pullSetupModel(pickedId);
+        stdout.write(`Selected model for serving: ${chosen}\n`);
+      } else if (action === 'keep') {
+        chosen = serving[0] || '';
+        stdout.write(`Keeping current serving selection: ${serving.join(', ')}\n`);
+      } else {
+        stdout.write('Skipped model setup.\n');
+      }
+    } else if (requested) {
       const existing = canonicalLocalId(requested, await availableLocalIds(env));
-      if (existing && !findCatalogEntry(catalog, requested)) {
+      if (existing) {
         chosen = existing;
+        if (!llamaReady && local.some(model => model.id === chosen)) {
+          stderr.write(`Warning: ${chosen} is a GGUF file but llama-server was not found. Install llama.cpp so the worker can serve it.\n`);
+        }
+        const requestedLocal = local.find(model => model.id === chosen);
+        if (requestedLocal) ensureLocalGgufInModelDir(requestedLocal.path, env);
         setServingModels([chosen], env);
         stdout.write(`Selected local model: ${chosen}\n`);
       } else {
-        const result = await pullCatalogModel({
-          config,
-          modelId: requested,
-          env,
-          catalog,
-          onStatus: message => stdout.write(`${message}\n`),
-          onProgress: event => progress.update(event)
-        });
-        progress.done();
-        chosen = result.modelId;
+        const catalog = await getCatalog();
+        const entry = findCatalogEntry(catalog, requested);
+        if (!entry) throw new Error(`Unknown catalog model: ${requested}. Run "racon-cli models catalog" to list models.`);
+        await pullSetupModel(requested);
       }
-    } else if (serving.length && local.some(model => serving.some(id => normaliseServingId(id) === normaliseServingId(model.id)))) {
-      chosen = serving[0];
-      stdout.write(`Using already selected serving model: ${chosen}\n`);
-    } else if (local.length) {
-      chosen = local[0].id;
-      setServingModels([chosen], env);
-      stdout.write(`Selected local model: ${chosen}\n`);
-    } else if (await ollamaReachable(env)) {
-      const tags = await ollamaModels(env);
-      const preferred = ['smollm2:360m', 'qwen2.5:0.5b', 'llama3.2:1b']
-        .map(normaliseServingId)
-        .map(id => tags.find(tag => normaliseServingId(tag) === id))
-        .find(Boolean) || tags[0];
-      if (preferred) {
+    } else {
+      const ollamaIds = await ollamaModels(env).catch(() => []);
+      const servingLocal = serving.some(id => local.some(model => normaliseServingId(id) === normaliseServingId(model.id)));
+      const servingOllama = serving.some(id => ollamaIds.some(tag => normaliseServingId(tag) === normaliseServingId(id)));
+      if (serving.length && servingOllama) {
+        chosen = serving[0];
+        stdout.write(`Using already selected Ollama serving model: ${chosen}\n`);
+      } else if (serving.length && servingLocal && llamaReady) {
+        chosen = serving[0];
+        stdout.write(`Using already selected serving model: ${chosen}\n`);
+      } else if (llamaReady && local.length) {
+        chosen = local[0].id;
+        ensureLocalGgufInModelDir(local[0].path, env);
+        setServingModels([chosen], env);
+        stdout.write(`Selected local model: ${chosen}\n`);
+      } else if (ollamaIds.length) {
+        const preferred = ['smollm2:360m', 'qwen2.5:0.5b', 'llama3.2:1b']
+          .map(normaliseServingId)
+          .map(id => ollamaIds.find(tag => normaliseServingId(tag) === id))
+          .find(Boolean) || ollamaIds[0];
         chosen = preferred;
         setServingModels([chosen], env);
         stdout.write(`Using installed Ollama model: ${chosen}\n`);
+      } else if (await ollamaReachable(env)) {
+        await pullSetupModel('smollm2:360m');
+      } else if (local.length) {
+        chosen = local[0].id;
+        stderr.write(`Warning: llama-server was not found; ${chosen} cannot be served until llama.cpp is installed.\n`);
+        ensureLocalGgufInModelDir(local[0].path, env);
+        setServingModels([chosen], env);
+        stdout.write(`Selected local model: ${chosen}\n`);
       } else {
-        const result = await pullCatalogModel({
-          config,
-          modelId: 'smollm2:360m',
-          env,
-          catalog,
-          onStatus: message => stdout.write(`${message}\n`),
-          onProgress: event => progress.update(event)
-        });
-        progress.done();
-        chosen = result.modelId;
+        const catalog = await getCatalog();
+        const entry = defaultCatalogEntry(catalog);
+        if (!entry) throw new Error('No downloadable model found in the model catalog.');
+        stdout.write(`No local model found; downloading ${entry.id}...\n`);
+        await pullSetupModel(entry.id);
       }
-    } else {
-      const entry = defaultCatalogEntry(catalog);
-      if (!entry) throw new Error('No downloadable model found in the model catalog.');
-      stdout.write(`No local model found; downloading ${entry.id}...\n`);
-      const result = await pullCatalogModel({
-        config,
-        modelId: entry.id,
-        env,
-        catalog,
-        onStatus: message => stdout.write(`${message}\n`),
-        onProgress: event => progress.update(event)
-      });
-      progress.done();
-      chosen = result.modelId;
     }
   } finally {
     progress.done();
+    ui.close();
   }
+  let serviceResult = null;
   if (!values['no-service']) {
-    const result = await installService();
-    stdout.write(`${result.message}\n`);
-    if (!result.ok) process.exitCode = 1;
+    serviceResult = await installService();
+    stdout.write(`${serviceResult.message}\n`);
+    if (!serviceResult.ok) process.exitCode = 1;
   }
   const runtimeReady = Boolean(findLlamaServer(env)) || await ollamaReachable(env);
   if (!runtimeReady) {
     stderr.write('Runtime note: neither llama-server nor Ollama is reachable. Install Ollama (https://ollama.com) or llama.cpp so this PC can serve inference.\n');
   }
-  stdout.write(`\nReady: serving ${chosen}\n`);
-  stdout.write('Check enrollment: racon-cli service status\n');
+  const activeServing = chosen || (serving.length ? serving.join(', ') : '');
+  if (stdout.isTTY && !values.yes) {
+    ui.panel('Setup complete', [
+      ['Serving', activeServing || 'no model selected'],
+      ['Service', serviceResult ? (serviceResult.ok ? 'installed · running' : 'installation failed') : 'skipped'],
+      ['Change model', 'racon-cli models serve <id>'],
+      ['Interactive', 'racon-cli models serve'],
+      ['Import GGUF', 'racon-cli models import <path.gguf>'],
+      ['Enrollment', 'racon-cli service status']
+    ]);
+  } else {
+    stdout.write(`\nReady: serving ${activeServing || 'no model selected'}\n`);
+    stdout.write('Change serving model: racon-cli models serve <id>  (interactive picker: racon-cli models serve)\n');
+    stdout.write('Import local GGUF: racon-cli setup --import <path.gguf>  or  racon-cli models import <path.gguf>\n');
+    stdout.write('Check enrollment: racon-cli service status\n');
+  }
 }
 
 async function runServiceCommand(action) {
@@ -977,7 +1194,7 @@ async function main() {
   }
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     local: { type: 'boolean' }, url: { type: 'string' }, model: { type: 'string' },
-    'serve-model': { type: 'string' }, all: { type: 'boolean' }, yes: { type: 'boolean' },
+    'serve-model': { type: 'string' }, import: { type: 'string' }, all: { type: 'boolean' }, yes: { type: 'boolean' },
     'no-service': { type: 'boolean' },
     view: { type: 'string' },
     workspace: { type: 'string' }, 'no-tools': { type: 'boolean' },

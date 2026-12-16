@@ -1,6 +1,6 @@
 # RACoN Detailed Architecture (Current)
 
-**Status:** Current as of 2026-12-16 — app 1.5.3 / CLI 1.6.0.
+**Status:** Current as of 2026-12-16 — app 1.5.3 / CLI 1.7.1.
 For a compact agent-oriented map see [`../AGENTS.md`](../AGENTS.md); for product overview
 see [`../README.md`](../README.md). Historical ADR context is in [`adr/`](adr/).
 

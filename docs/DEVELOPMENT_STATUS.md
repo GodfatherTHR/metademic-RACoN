@@ -1,7 +1,7 @@
 # RACoN Development Status (Current)
 
 **Updated:** 2026-12-16
-**Version:** app 1.5.3 / CLI 1.6.0
+**Version:** app 1.5.3 / CLI 1.7.1
 **Branch:** `main`
 
 This is the current engineering summary. Earlier dated development logs were retained as
@@ -30,7 +30,7 @@ historical context in `CHANGELOG.md` and Git history; current architecture is in
 
 ## Recently completed (current snapshot context)
 
-- CLI 1.6.0: pi agent runtime integration, model serving selection/download verification,
+- CLI 1.7.1: pi agent runtime integration, model serving selection/download verification,
   `setup`, auto-installed startup service, API-key paste login/logout, cross-platform
   packaging/Homebrew.
 - `/task` DAG hardening: event streaming + keepalive, fast task model selection, terminal
@@ -48,7 +48,7 @@ historical context in `CHANGELOG.md` and Git history; current architecture is in
   Focused suite verified: 109 passed (orchestration, gateway, DAG streaming, world map,
   DemicDB, netdefaults/client config, model matching/catalog, desktop shell, local worker,
   hardware). Additional suites cover scheduler, leases, worker protocol, chat features, CLI.
-- CLI tests: `npm --prefix apps/cli test` (39 passed).
+- CLI tests: `npm --prefix apps/cli test` (43 passed).
 - Live deployment checks: health, auth scope enforcement, admin/DemicDB/world-map pages,
   PostgreSQL CRUD round-trip, `/task` multi-task streaming, API-key device lock/rotation,
   CLI `login`/`ask`, public routes from Cloudflare domain.

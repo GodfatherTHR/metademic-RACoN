@@ -196,7 +196,7 @@
               <div class="view-panel" id="panel-chat">
                 <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
                 <pre class="term"><b>$ racon-cli</b>
-RACoN 1.6.0  network  racon  tools on
+RACoN 1.7.1  network  racon  tools on
 you&gt; plan a todo app with tests
 RACoN  routing to 2 workers
   task 1  scaffold   node-cpu  done
@@ -272,8 +272,8 @@ log         worker-service.log</pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 1.6.0.</h2>
-          <p>Pi agent runtime, model setup, and startup worker.</p>
+          <h2 id="release-title">Release 1.7.1.</h2>
+          <p>Local GGUF serving fixes, clearer worker counts, and the refreshed terminal UI.</p>
         </header>
 
         <table class="register register--release">
@@ -284,6 +284,14 @@ log         worker-service.log</pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">1.7.1 CLI</td>
+              <td data-label="What changed">Serving-model fixes: local GGUF + Ollama engine composition, runtime-aware setup, model-dir linking.</td>
+            </tr>
+            <tr>
+              <td class="num">1.7.0 CLI</td>
+              <td data-label="What changed">Interactive setup menu, local GGUF import + serving picker, refreshed TUI theme and layout.</td>
+            </tr>
             <tr>
               <td class="num">1.6.0 CLI</td>
               <td data-label="What changed">Pi agent runtime, model download/serving, API-key login, startup worker setup.</td>
@@ -368,9 +376,9 @@ racon</code></pre>
                     <span>Install</span>
                     <button class="copy-btn" type="button" data-copy-target="cli-install">Copy</button>
                   </div>
-                  <pre><code id="cli-install">npm install -g https://racon.metademic.org/downloads/metademic-racon-1.6.0.tgz
+                  <pre><code id="cli-install">npm install -g @metademic/racon
 racon-cli login    # paste a key from /chat/profile
-racon-cli setup    # download a model + install startup worker
+racon-cli setup    # choose/import a model + install startup worker
 racon-cli</code></pre>
                 </div>
               </div>

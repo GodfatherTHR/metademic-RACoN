@@ -1,4 +1,4 @@
-# RACoN terminal CLI (Current — 1.6.0)
+# RACoN terminal CLI (Current — 1.7.1)
 
 **Updated:** 2026-12-16
 **Research collaborators:** start with [`../AGENTS.md`](../AGENTS.md) and
@@ -107,30 +107,50 @@ racon-cli models                     # list models available on the selected end
 racon-cli models catalog             # Model Hub catalog with [installed] / [serving]
 racon-cli models pull <catalog-id>   # download/verify and select the model for serving
 racon-cli models serving             # local models, current serving selection, runtime status
+racon-cli models serve               # interactive serving-model picker (terminal)
 racon-cli models serve <model-id>    # choose which local model(s) the worker advertises
 racon-cli models serve --all         # clear the filter and serve every available model
 racon-cli models list-local          # local GGUF files
-racon-cli models import <path.gguf>  # import a local GGUF file
+racon-cli models import <path.gguf>  # import a local GGUF and select it for serving
 racon-cli models remove <model-id>   # delete a local GGUF file
 ```
 
-`models pull` writes the selection to `worker-config.json` (`serving_models`) and restarts the
-worker service when it is installed. `RACON_WORKER_MODELS=a,b` overrides the selection for one
-run. If `serving_models` is empty the worker advertises all models its engine discovers.
+**Change the serving model at any time:** run `racon-cli models serve` for an interactive
+picker, or `racon-cli models serve <model-id>`. Use `racon-cli models serve --all` to clear
+the filter and advertise every locally available model. `racon-cli models import <path.gguf>`
+copies the file into the worker model directory, selects it for serving, and restarts the
+worker service if it is installed.
+
+`models pull` and `models import` write the selection to `worker-config.json`
+(`serving_models`) and restart the worker service when it is installed.
+`RACON_WORKER_MODELS=a,b` overrides the selection for one run. If `serving_models` is empty
+the worker advertises all models its engine discovers.
 
 ## Setup and startup worker service
 
 One command prepares the machine and enables the sign-in service:
 
 ```sh
-racon-cli setup
+racon-cli setup                            # interactive menu in a terminal
+racon-cli setup --import ./my-model.gguf   # import a local GGUF and serve it
 racon-cli setup --serve-model SmolLM2-360M-Instruct-Q4_K_M
-racon-cli setup --no-service
+racon-cli setup --yes                      # non-interactive automatic selection
+racon-cli setup --no-service               # skip startup service installation
 ```
 
-`setup` connects if credentials exist, reuses an existing local/Ollama model or downloads a
-fast CPU-friendly model, marks it as serving, and calls `service install`. It works even
-without a pasted API key because model downloads use public HTTPS URLs.
+When both Ollama and a local GGUF exist, setup prefers a model the current runtime can
+actually serve; GGUF entries are marked `needs llama.cpp` when `llama-server` is absent.
+Selecting a GGUF that was discovered outside the worker model directory links (or copies on
+Windows) it into the canonical model dir so the background worker service can find it.
+
+In a terminal, `setup` shows a menu to choose an installed local model, **import a local GGUF
+file**, download from the Model Hub, keep the current serving selection, or skip model setup.
+Afterwards it installs/starts the startup worker service and prints the exact commands to
+change or import models later. `--import PATH` makes the import flow scriptable with or
+without a TTY. When stdin is not a TTY or `--yes` is passed, setup keeps the automatic
+behavior: reuse an existing local/Ollama model, otherwise download the smallest fast
+CPU-friendly catalog model. It works even without a pasted API key because model downloads
+use public HTTPS URLs.
 
 Service commands:
 
@@ -229,7 +249,8 @@ npm pack ./apps/cli --pack-destination downloads
 npm publish ./apps/cli --access public
 ```
 
-This produces `downloads/metademic-racon-<version>.tgz` (1.6.0 currently). Update the Homebrew
+This produces `downloads/metademic-racon-<version>.tgz` (1.7.1 currently). Update the Homebrew
 formula SHA-256 and the website CLI install command when the version bumps. Verify the tarball
 installs cleanly before publishing. Never include `chat.env`, `client.json`, or API keys in the
-package.
+package. Publishing to npm requires access to the `@metademic` scope plus either account 2FA
+or a granular access token with read/write publish scope and **Bypass 2FA** enabled.

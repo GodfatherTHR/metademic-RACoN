@@ -1,6 +1,6 @@
 # RACoN Operations & Runbook (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 
 All commands assume the repo/deployment at `/opt/racon` on Linux. **No production
 credentials are stored in the repo**; server config lives in gitignored env files.

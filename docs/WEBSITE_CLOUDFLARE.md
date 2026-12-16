@@ -1,6 +1,6 @@
 # Website and Cloudflare Ingress (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
 
 `https://racon.metademic.org` is published through a Cloudflare Tunnel from the Linux
 server. Origins bind behind the tunnel; no external CDN is required by the website/chat.
@@ -35,7 +35,7 @@ The landing page (`/`) shows a live **World map** section directly after the “
 
 ## 2. Website pages and assets (`website/`)
 
-- `/` — product/landing page, install/download cards, CLI install snippet (1.6.0 tarball,
+- `/` — product/landing page, install/download cards, CLI install snippet (1.7.1 tarball,
   login/setup commands), API/release links.
 - `/api.html` — API guide; points to `/chat/profile` for API keys (one active key per
   account, one device at a time).

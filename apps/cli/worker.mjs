@@ -730,10 +730,19 @@ export async function createDefaultEngine({ env = process.env, fetchImpl = globa
   if (String(env.RACON_WORKER_ENGINE || '').toLowerCase() === 'off') return null;
   if (env.RACON_WORKER_ENGINE_URL) {
     const type = String(env.RACON_WORKER_ENGINE || 'openai').toLowerCase();
-    const engine = type === 'ollama'
-      ? createOllamaEngine({ url: env.RACON_WORKER_ENGINE_URL, fetchImpl })
-      : createOpenAIEngine({ url: env.RACON_WORKER_ENGINE_URL, token: env.RACON_CLIENT_TOKEN || env.RACON_API_KEY || '', fetchImpl });
-    return engine;
+    if (type !== 'ollama') {
+      return createOpenAIEngine({ url: env.RACON_WORKER_ENGINE_URL, token: env.RACON_CLIENT_TOKEN || env.RACON_API_KEY || '', fetchImpl });
+    }
+    const engines = [createOllamaEngine({ url: env.RACON_WORKER_ENGINE_URL, fetchImpl })];
+    // An explicit Ollama URL must not hide a local llama.cpp GGUF engine: otherwise
+    // selecting a downloaded GGUF leaves the active worker advertising no models.
+    let local = null;
+    try { local = createLocalGgufEngine({ env, fetchImpl }); } catch {}
+    if (local) {
+      const localModels = await local.listModels().catch(() => []);
+      if (localModels.length) engines.push(local);
+    }
+    return engines.length === 1 ? engines[0] : createCompositeEngine(engines);
   }
   const engines = [];
   const ollamaUrl = String(env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');

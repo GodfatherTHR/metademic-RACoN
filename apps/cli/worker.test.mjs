@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import test from 'node:test';
 import {
   DEFAULT_COORDINATOR,
   canonicalize,
+  createDefaultEngine,
   createOllamaEngine,
   createWorker,
   discoverCoordinator,
@@ -24,6 +25,37 @@ function coordinatorKeypair() {
   const der = publicKey.export({ format: 'der', type: 'spki' });
   return { privateKey, publicKeyHex: Buffer.from(der).subarray(-32).toString('hex') };
 }
+
+test('explicit Ollama engine also exposes a local GGUF engine when available', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'racon-engine-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const modelDir = join(dir, 'models');
+  await mkdir(modelDir, { recursive: true });
+  await writeFile(join(modelDir, 'local-test-model.gguf'), 'gguf');
+  const fakeLlama = join(dir, 'llama-server');
+  await writeFile(fakeLlama, '#!/bin/sh\nexit 0\n');
+  await chmod(fakeLlama, 0o755);
+  const env = {
+    HOME: dir,
+    RACON_MODEL_DIR: modelDir,
+    RACON_WORKER_ENGINE: 'ollama',
+    RACON_WORKER_ENGINE_URL: 'http://ollama.test:11434',
+    RACON_LLAMA_SERVER: fakeLlama,
+    PATH: ''
+  };
+  const body = JSON.stringify({ models: [{ name: 'smollm2:360m' }] });
+  const fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => body,
+    json: async () => JSON.parse(body)
+  });
+  const engine = await createDefaultEngine({ env, fetchImpl });
+  assert.equal(engine.name, 'ollama+llama_cpp');
+  const models = await engine.listModels();
+  assert.ok(models.includes('local-test-model'));
+  assert.ok(models.includes('smollm2:360m'));
+});
 
 test('worker coordinator ignores a local coordinator unless explicitly requested', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'racon-discover-'));
