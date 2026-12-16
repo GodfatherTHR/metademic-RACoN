@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../../AGENTS.md`](../../AGENTS.md), [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md), and [`../../docs/README.md`](../../docs/README.md).
+
 # ADR-006: Dual Listeners on Coordinator (Public Worker API vs. Loopback Admin API)
 
 ## Status

@@ -1,81 +1,113 @@
-# Security policy — RACoN
+# Security Policy — RACoN
 
 ## Reporting a vulnerability
 
-Please **do not** open a public issue for security bugs. Email the maintainers
-privately (see the repository owner profile) with:
+Please **do not** open a public issue for security bugs. Email the maintainers privately
+(see repository owner profile) with description/impact, reproduction steps or proof of
+concept, and affected version/commit/surface (`/v1`, `/admin`, `/demicdb`, worker
+enrollment, web chat, desktop, CLI).
 
-- a description and impact,
-- reproduction steps or a proof of concept,
-- affected version/commit and surface (`/v1`, `/admin`, worker enrolment, desktop).
+We aim to acknowledge within 3 business days and ship a fix or mitigation before public
+disclosure.
 
-We aim to acknowledge within 3 business days and to ship a fix or mitigation
-before public disclosure. Coordinated disclosure is appreciated.
+## Supported version
 
-## Supported versions
+Only the latest `main` release is supported. Current snapshot: app **1.5.3**, CLI
+**1.6.0** (2026-12-16).
 
-Only the latest release on `main` is supported. Older tags will not receive
-backports unless a critical vulnerability is announced.
+---
 
-## Threat model (what this repo is/isn't)
+## Credentials and the research snapshot
 
-RACoN is designed to be self-hosted. The coordinator exposes:
+**The repository and research snapshot contain no credentials and require none for local
+research/testing.** Excluded secrets include:
 
-| Surface | Audience | Auth |
+- `AUTH_TOKEN`, `RACON_CLIENT_TOKEN`, `RACON_JOIN_CODE` production values
+- `POSTGRES_PASSWORD` and production database dumps
+- Google OAuth client ID/secret, `chat.env`
+- Cloudflare tunnel credential JSON / `cert.pem`
+- `rk_…` inference keys and `cli-auth.json` / `client.json` / `gateway.json`
+- `HF_TOKEN`, `TOGETHER_API_KEY`, `SUPABASE_*` keys
+- GGUF model files, installer binaries, prebuilt images
+
+Tests use `tests/conftest.py` deterministic test token and isolated temporary paths; local
+sandboxes use `.env.example` / `chat/chat.env.example` placeholders. Never commit real
+values or paste them into issues/docs/zip files.
+
+---
+
+## Current auth surfaces
+
+| Surface | Audience | Authentication |
 |---|---|---|
-| Public website (`/`, downloads) | anyone | none (static) |
-| OpenAI-compatible API (`/v1/*`, `/chat/completions`, `/models`) | API-key holders | `rk_…` API key (hashed at rest, scoped, revocable) |
-| Admin (`/admin`, `/api/v1/admin/*`) | operator only | `AUTH_TOKEN` (admin token) |
-| Desktop/web client | operator's users | `RACON_CLIENT_TOKEN` (limited scope, never admin) |
-| Worker enrolment (`/enroll`, `/heartbeat`, `/tasks/*`) | tailnet/LAN only — **never public tunnel** | join code + node identity |
+| Public website (`/`, `/join`, `/serve`, downloads) | anyone | none (static; no secrets embedded) |
+| Public web chat (`/chat`, `/chat/api/*`) | browser users | session cookie; guest allowance; email/password (PBKDF2-HMAC-SHA256) or optional Google OAuth (PKCE) |
+| Profile API keys (`/chat/profile`, `/chat/api/profile/keys`) | signed-in chat users | session cookie; creates/revokes own `rk_` inference keys |
+| OpenAI-compatible `/v1/*` | API-key holders | `rk_…` key (SHA-256 at rest, inference scope, rate limit); one active key per user; one active device at a time (`X-RACoN-Device`, 409 `key_in_use`) |
+| Coordinator `/api/v1/*` | desktop/admin clients | `AUTH_TOKEN` (admin) or `RACON_CLIENT_TOKEN` (limited client) via headers/query |
+| Admin API `/api/v1/admin/*` | operator only | `AUTH_TOKEN` admin scope only; client token gets 403; inference keys get 403 |
+| Admin UI `/admin` | operator | browser login → `AUTH_TOKEN` stored in sessionStorage; all data via admin APIs |
+| DemicDB UI `/demicdb` (`/admin/demicdb`) | operator | same admin token login + `/api/v1/admin/demicdb/*` admin-protected |
+| Worker ingress (`/enroll`, `/heartbeat`, `/tasks/claim|progress|report`) | workers | Ed25519 signatures + session token; invite/join code for enrollment; operator approval/revocation |
+| `/enroll`, `/discover`, `/worker/health` | workers/public probes | signed envelope for enroll; discover/health are read-only public metadata |
+| Web chat → coordinator bridge (`/api/v1/network/*`) | chat service | coordinator token header (server-side only) |
 
-**The token is the password.** There is no username/password account or MFA in
-this release. Treat `AUTH_TOKEN` like a root password: long, random, unique per
-install, stored only in `.env` (mode 600) / `CREDENTIALS.txt`, never committed.
+Notes:
+- `AUTH_TOKEN` is effectively a root operator password. Treat it like one; rotate if
+  exposed. It is never embedded in client builds or served to browsers except when entered
+  in `/admin` or `/demicdb` login.
+- `RACON_CLIENT_TOKEN` is limited scope and must never be the admin token or vendor secret.
+- Google access tokens are never stored; only verified Google subject/profile metadata.
+- Admin world-map API intentionally anonymizes worker identity: 8-char HMAC-SHA256 labels
+  and approximate city geolocation; raw IPs, names, node IDs are server-side only.
+- DemicDB identifiers validated against live catalog; values bound parameters; catalog type
+  casts; `ctid` row targeting; views read-only; all requests admin-token gated.
+- Device lock is held for the duration of an active `/v1` request/stream and released on
+  completion/disconnect; late cancelled task results are acknowledged idempotently.
 
-## Operator hardening checklist (read before exposing a server)
+---
 
-Publishing source code does not by itself give anyone access to your server —
-access requires your live tokens/keys. But a public repo tells attackers your
-endpoints and defaults. Before exposing any install beyond your tailnet:
+## Operator hardening checklist
 
-1. **Generate fresh secrets per install.** Never reuse the values in any kit
-   `.env` (`AUTH_TOKEN`, `RACON_CLIENT_TOKEN`, `POSTGRES_PASSWORD`,
-   `SUPABASE_SECRET_KEY`, `TOGETHER_API_KEY`, Tailscale key, Cloudflare tunnel
-   credentials). `install.sh` regenerates the PostgreSQL password and warns on
-   placeholder tokens — heed it.
-2. **Put only the website + `/v1` behind the public tunnel.** Keep `/enroll`,
-   `/heartbeat`, `/tasks/*` on tailnet/LAN (the shipped
-   `deploy/linux/cloudflared-config.yml` already does this — do not widen it).
-3. **Revoke unused API keys.** Keys are SHA-256-hashed at rest; a leaked dump
-   lets existing `rk_` keys keep working, so rotate by revoking, not by hoping.
-4. **Worker network is open-by-invite-code.** Anyone holding the join code can
-   enrol a worker. Use a long random join code (not a public string), keep
-   `RACON_AUTO_APPROVE_WORKERS` a deliberate choice, and revoke rogue nodes from
-   the admin UI. Treat worker-supplied model output as untrusted.
-5. **Scope CORS.** Prefer explicit origins (`RACON_CORS_ORIGINS=http://localhost:1420,…`)
-   over `*` on any internet-facing install.
-6. **TLS everywhere, least-privilege tokens.** Desktop/web clients must only
-   ever receive the limited client token — never the admin token or vendor
-   secret keys (`SUPABASE_SECRET_KEY`, `TOGETHER_API_KEY` are server-side only).
-7. **Patch promptly.** Watch GitHub security advisories for base images and
-   dependencies; rebuild with `deploy/linux/update.sh`.
-8. **Backups are secrets.** DB dumps contain key hashes and history. Encrypt
-   them, keep them off public repos/drive shares, and rotate keys after any
-   suspected exposure.
+1. **Generate fresh secrets per install.** Never reuse kit/example values (`AUTH_TOKEN`,
+   `RACON_CLIENT_TOKEN`, `POSTGRES_PASSWORD`, OAuth client secret, tunnel credentials,
+   `TOGETHER_API_KEY`, `HF_TOKEN`).
+2. **Keep ingress scoped.** Public tunnel config (`website/cloudflared/config.yml`) routes
+   only intended paths; `/admin`, `/demicdb`, `/api/*` remain admin-token gated. Worker
+   ingress is signed; use a non-default join code and deliberate auto-approve setting for
+   open deployments, or disable auto-join/auto-approve for stricter networks.
+3. **Rotate/revoke keys.** Inference keys are SHA-256 hashed; creating a new key revokes the
+   previous active key for that web user; revoke unused keys via profile/admin. Rotate
+   `AUTH_TOKEN` if leaked.
+4. **Keep CORS tight.** Prefer explicit `RACON_CORS_ORIGINS` over `*` on internet-facing
+   installs.
+5. **TLS everywhere.** Remote clients should use HTTPS (public tunnel/domain). Loopback
+   desktop engine is local-only; `--allow-http` is for trusted private networks only.
+6. **Database backups are secrets.** Dumps contain key hashes, chat data, routing history;
+   encrypt and keep off public sources. `db/schema-postgres.sql` is DDL-only.
+7. **Dependency/base-image patching.** Rebuild images via `deploy/linux/update.sh`; watch
+   advisories for nginx/postgres/Python/Node/ONNX dependencies.
+8. **Do not expose host internals** such as `/etc/cloudflared` credentials, `.env`,
+   `chat.env`, `client.json`, `gateway.json`, `cli-auth.json` or model vendor files in
+   repositories, zip archives, logs or screenshots.
 
-## What must never be committed
+## Threat model summary
 
-`.env` (anything except `.env.example` with placeholders), Cloudflare
-`cert.pem`/tunnel credential JSON, `CREDENTIALS.txt`, production DB dumps,
-GGUF models and installer binaries. The repo `.gitignore` enforces this —
-if you suspect a secret was ever committed, **rotate it immediately**;
-deleting the file in a later commit does not undo exposure.
+- Public static site: integrity/defacement risk; no secrets; served read-only container.
+- Public API: key guessing/abuse controlled by rate limits, hashed keys, scopes, device
+  lock; model output untrusted; request size limits on ingress.
+- Worker plane: malicious/compromised workers constrained by signed envelopes, assigned-node
+  binding, expiry, result signature verification, trust approval/revocation, lease caps.
+- Admin/DemicDB: full operator power; protected only by admin token and transport; never
+  expose admin token to clients or untrusted users; no SQL console/arbitrary SQL injection
+  surface.
+- Web chat: account takeover/CSRF/XSS/spam; cookies HttpOnly; static pages CSP-compatible
+  (no inline scripts/styles/CDN); guest allowance server-side; secrets server-side only.
+- Supply chain/models: only HTTPS downloads with SHA-256 verification where catalog pins;
+  downloaded models run locally; third-party model behavior is out of scope for platform
+  security.
 
-## Scope
-
-In scope: coordinator API/auth, admin surface, worker enrolment/leases,
-desktop client token handling, install scripts, Dockerfiles/compose.
-Out of scope: vulnerabilities in third-party models you download, your
-Cloudflare/Tailscale account misconfiguration, and issues requiring physical
-access to an unlocked server.
+In scope: coordinator API/auth, admin/DemicDB/world-map, worker enrollment/leases,
+web chat backend/defaults, CLI credential handling, install scripts, Dockerfiles/compose.
+Out of scope: vulnerabilities in third-party models, Cloudflare/Tailscale account
+misconfiguration, physical access to an unlocked server.

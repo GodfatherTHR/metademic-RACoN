@@ -382,27 +382,41 @@ def detect_gpu() -> GpuInfo:
                 gpu.vendor = "Intel"
             return gpu
 
-    # Windows WMI gives the name at minimum. Integrated GPUs often have no readable
-    # utilization counter through a standard CLI, so supported stays False.
+    # Windows WMI gives the adapter name and AdapterRAM (VRAM size in bytes).
+    # Prefer the discrete adapter (largest AdapterRAM) over integrated graphics.
+    # Utilization stays unavailable without vendor tools, so supported stays
+    # False for telemetry purposes, but name + total VRAM are real measurements.
     if platform.system() == "Windows":
         result = _run_quiet(
             [
                 "powershell",
+                "-NoProfile",
+                "-NonInteractive",
                 "-Command",
-                "Get-CimInstance Win32_VideoController | "
-                "Select-Object -First 1 -ExpandProperty Name",
+                "Get-CimInstance Win32_VideoController "
+                "| Sort-Object AdapterRAM -Descending "
+                "| Select-Object -First 1 "
+                "| ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
             ]
         )
         if result is not None and result.returncode == 0 and result.stdout.strip():
-            gpu.name = result.stdout.strip()
+            line = result.stdout.strip().splitlines()[0].strip()
+            name, _, ram = line.partition("|")
+            gpu.name = name.strip() or None
             gpu.detection_method = "wmi"
-            lowered = gpu.name.lower()
-            if "intel" in lowered:
-                gpu.vendor = "Intel"
-            elif "amd" in lowered or "radeon" in lowered:
-                gpu.vendor = "AMD"
-            elif "nvidia" in lowered:
-                gpu.vendor = "NVIDIA"
+            if ram.strip():
+                try:
+                    gpu.vram_total_mb = int(ram.strip()) / (1024 * 1024)
+                except ValueError:
+                    pass
+            if gpu.name:
+                lowered = gpu.name.lower()
+                if "intel" in lowered:
+                    gpu.vendor = "Intel"
+                elif "amd" in lowered or "radeon" in lowered:
+                    gpu.vendor = "AMD"
+                elif "nvidia" in lowered:
+                    gpu.vendor = "NVIDIA"
             return gpu
 
     return gpu

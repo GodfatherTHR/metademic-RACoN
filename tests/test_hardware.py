@@ -118,13 +118,18 @@ def test_lightweight_cpu_utilization_range():
 
 
 def test_missing_gpu_metrics_not_fabricated(monkeypatch):
-    """For Intel UHD 630 (or any iGPU without nvidia-smi), vram_total_mb, vram_used_mb, utilization_pct should be None."""
+    """For Intel UHD 630 (or any iGPU without nvidia-smi), vram_used_mb/utilization stay None.
+
+    WMI now also reports AdapterRAM (real VRAM size); used/utilization remain
+    unavailable without vendor tools and must never be fabricated.
+    """
     def fake_subprocess_run(cmd, *args, **kwargs):
         if "nvidia-smi" in cmd[0]:
             raise FileNotFoundError("nvidia-smi not found")
-        if len(cmd) > 2 and "Win32_VideoController" in cmd[2]:
+        if any("Win32_VideoController" in str(part) for part in cmd):
             return subprocess.CompletedProcess(
-                cmd, returncode=0, stdout="Intel(R) UHD Graphics 630\n", stderr=""
+                cmd, returncode=0,
+                stdout="Intel(R) UHD Graphics 630|3221225472\n", stderr="",
             )
         return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr="")
 
@@ -134,7 +139,7 @@ def test_missing_gpu_metrics_not_fabricated(monkeypatch):
     snapshot = discover_hardware()
     assert snapshot.gpu.name == "Intel(R) UHD Graphics 630"
     assert snapshot.gpu.vendor == "Intel"
-    assert snapshot.gpu.vram_total_mb is None
+    assert snapshot.gpu.vram_total_mb == 3072.0
     assert snapshot.gpu.vram_used_mb is None
     assert snapshot.gpu.utilization_pct is None
     assert snapshot.gpu.supported is False

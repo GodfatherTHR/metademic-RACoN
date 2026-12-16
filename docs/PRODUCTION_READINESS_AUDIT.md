@@ -1,10 +1,12 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # RACoN Platform — Production Readiness Audit
 
-**Document version:** 2.0  
-**Audit Date:** 2026-10-21  
-**Baseline Release:** RACoN Lab v0.1.0 (Git Tag `v0.1.0`)  
-**Target Profile:** Production Windows Desktop Client with Coordinator behind Tailscale Funnel  
-**Authoritative Specifications:** `e:\downloads\RACoN_Detailed_Architecture.md` & Production Master Plan  
+**Document version:** 2.0
+**Audit Date:** 2026-10-21
+**Baseline Release:** RACoN Lab v0.1.0 (Git Tag `v0.1.0`)
+**Target Profile:** Production Windows Desktop Client with Coordinator behind Tailscale Funnel
+**Authoritative Specifications:** `e:\downloads\RACoN_Detailed_Architecture.md` & Production Master Plan
 
 ---
 

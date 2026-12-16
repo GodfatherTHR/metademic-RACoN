@@ -1,0 +1,116 @@
+# RACoN Web Chat — Current Guide
+
+**Service:** `chat/` (standalone FastAPI app + static UI), deployed as host systemd unit
+`racon-chat.service` bound to `172.17.0.1:8080`, proxied by website nginx at `/chat`.
+**Canonical code:** `chat/app.py`, `chat/engine.py`, `chat/static/`.
+
+## Pages and routes
+
+| Route | Purpose |
+|---|---|
+| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.17`) |
+| `GET /chat/profile` | Profile page: account + API keys + CLI instructions (`profile.html/css/js`) |
+| `GET /chat/api/health` | Chat service liveness + configured server model |
+| `GET /chat/api/network` | Coordinator reachability / active worker summary |
+| `GET /chat/api/bootstrap` | Auth state, feature flags (Google enabled), allowance |
+| `POST /chat/api/auth/signup`, `/login`, `/logout` | Email/password accounts and sessions |
+| `GET /chat/api/auth/google/start`, `/callback` | Google OAuth 2.0 Authorization Code + PKCE |
+| `GET/POST /chat/api/profile/keys`, `DELETE /chat/api/profile/keys/{id}` | Per-user inference API keys |
+| `GET/POST/DELETE /chat/api/memory` | Per-user persistent memory |
+| `GET/POST /chat/api/conversations`, `GET/DELETE /conversations/{id}`, `GET /conversations/{id}/messages` | Conversation history |
+| `POST /chat/api/messages` | Chat completion streaming (SSE) with cache/search/memory injection |
+
+All browser API requests use same-origin session cookies; static chat pages have no CDN and no
+inline script/style (CSP-compatible). Login screen shows “Continue with Google” only when
+Google client ID + secret are configured in `chat.env`; email/password remains available.
+
+## Accounts and auth
+
+- Passwords: PBKDF2-HMAC-SHA256 (210,000 iterations).
+- Session tokens: random, stored only as SHA-256 digests (`web_chat_sessions`), HttpOnly
+  cookie; guest allowance (`RACON_CHAT_FREE_PROMPTS`, default 3) counted server-side.
+- Google OAuth: verified-email profile fetch; existing email account is linked; new account
+  created automatically; only `google_sub`/`avatar_url` stored; Google access tokens never
+  persisted.
+- Guest conversations created before login can be carried into the account after sign-in.
+- User management CLI: `chat/manage_users.py list|show|revoke|delete <email> [--yes]`.
+  `delete` cascades sessions/conversations/messages/memories/profile API keys.
+
+**No production credentials are in the repo.** `chat/chat.env.example` shows placeholders;
+Google login can simply be left unconfigured for local research.
+
+## Answer routing (`chat/engine.py`)
+
+1. Query coordinator `GET /api/v1/network/availability` (1s cache).
+2. Prefer an active free worker (`streaming_chat`, heartbeat ≤30s, free slot); prompts queue
+   per node FIFO for slot fairness and local in-flight tracking avoids all prompts picking
+   the same node before the next heartbeat.
+3. Stream chosen node through `POST /api/v1/network/node-chat`.
+4. Fallback to server Ollama (`RACON_CHAT_SERVER_MODEL`) when no node is free or node fails
+   before the first token; if both fail, return an explicit error (no fabricated answer).
+
+## Semantic cache
+
+- Exact normalized prompt match + semantic similarity over a real local ONNX embedding
+  model `BAAI/bge-small-en-v1.5` (`fastembed`, cached under `chat/models/fastembed`).
+- Thresholds default `0.88` (`0.94` generative/code/creative), TTL decay relative to 7-day
+  TTL. Guardrails reject negation flips, number/entity/intent/language/currency changes and
+  ambiguous follow-ups (“tell me more”, etc.). Dependency-free hashed lexical fallback if
+  embedding model unavailable.
+- Personalized users (with memory) bypass shared cache; web-grounded answers are not put in
+  long-lived semantic cache; cached answers stream in chunks for live feel.
+- Stored in PostgreSQL `web_chat_semantic_cache`; config via `RACON_CHAT_SEMANTIC_*`.
+
+## Web search (self-hosted SearXNG)
+
+- `chat/web_search.py` calls SearXNG JSON API (`127.0.0.1:8888`) — no external API key/crawler.
+- Composer toggle: **Web: Auto / On / Off**; Auto triggers on time-sensitive/informational
+  self-contained prompts; skips code/creative/greeting/follow-up; cache first.
+- Bounded snippets injected with citation instructions `[1]`, `[2]`; sources sent in SSE
+  `meta`, saved in `web_chat_messages.sources`, rendered in UI. Search failures fail open.
+- Results cached in `web_chat_web_cache` (`RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES`).
+
+## Persistent per-user memory
+
+- Signed-in users only (`web_chat_user_memory`); explicit capture patterns or Memory panel;
+  per-`user_id` isolation; survives restarts; injected into system prompt bounded by
+  `RACON_CHAT_MEMORY_CONTEXT_CHARS` / `MAX_ITEMS`.
+- Users can view/add/delete/clear own memory via `/chat/api/memory`.
+
+## Profile API keys
+
+- Keys live in coordinator PostgreSQL table `api_keys` with `user_id` FK to
+  `web_chat_users`, SHA-256 hash at rest, scope `inference`, default 60 req/min.
+- **One active key per account:** creating a new key revokes the prior active key in one
+  transaction; partial unique index `uq_api_keys_user_active` enforces it.
+- **One device at a time:** `racon-cli` sends stable `X-RACoN-Device`; coordinator holds
+  per-key active-device lock for duration of request/stream and returns `409 key_in_use`
+  for a different device. Lock releases at end/disconnect.
+- Plaintext `rk_…` shown once at creation; revoke immediately disconnects CLI.
+- Profile page polls `/chat/api/profile/keys` every 5 seconds for last-used/active state.
+- CLI: `racon-cli login` (hidden paste, verifies key), `racon-cli logout`.
+
+## Storage
+
+Same PostgreSQL database as coordinator; chat writes only `web_chat_*` tables plus
+`api_keys` for profile key management. Tables: `web_chat_users`, `web_chat_sessions`,
+`web_chat_conversations`, `web_chat_messages`, `web_chat_semantic_cache`,
+`web_chat_web_cache`, `web_chat_user_memory`.
+
+Host resolution: PostgreSQL has no published host port; chat resolves `racn-postgres`
+container address via Docker inspect at startup and re-resolves on connection failure.
+
+## Configuration (`chat/chat.env`, mode 600)
+
+`RACON_CHAT_COORDINATOR_URL`, `RACON_CHAT_COORDINATOR_TOKEN` (server-side only),
+`RACON_CHAT_OLLAMA_URL`, `RACON_CHAT_SERVER_MODEL`, `RACON_CHAT_HOST/PORT`,
+`RACON_CHAT_FREE_PROMPTS`, `RACON_CHAT_SEMANTIC_*`, `RACON_CHAT_WEB_SEARCH_*`,
+`RACON_CHAT_MEMORY_*`, optional `RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`,
+`POSTGRES_USER/PASSWORD/DB`.
+
+## Testing
+
+Run from repo root (see [`docs/TESTING.md`](TESTING.md)):
+Python tests include `tests/test_chat_*.py` (auth/Google resolution, streaming fallback,
+panel, memory, semantic cache, web search, backend resolution). No real credentials or
+production Google tokens are needed; tests inject local test config.

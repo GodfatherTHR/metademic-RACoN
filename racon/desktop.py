@@ -48,6 +48,21 @@ def find_free_port(host: str = "127.0.0.1") -> int:
         return int(sock.getsockname()[1])
 
 
+# Preferred loopback port for the local engine. A stable origin keeps the SPA's
+# localStorage (manual connection overrides) alive across restarts; fall back to
+# a random free port when it is taken (e.g. a second instance is already running).
+PREFERRED_ENGINE_PORT = 1420
+
+
+def find_engine_port(host: str = "127.0.0.1") -> int:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, PREFERRED_ENGINE_PORT))
+            return PREFERRED_ENGINE_PORT
+    except OSError:
+        return find_free_port(host)
+
+
 def is_port_listening(port: int, host: str = "127.0.0.1") -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.4)
@@ -110,7 +125,7 @@ class LocalEngineServer:
 
     def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
         self.host = host
-        self.port = port or find_free_port(host)
+        self.port = port or find_engine_port(host)
         self._thread: Optional[threading.Thread] = None
         self._server = None
         self._last_activity = 0.0
@@ -224,7 +239,7 @@ def publish_cli_connection(base_url: str, token: str) -> Optional[Path]:
                 logger.debug("Could not remove temporary CLI connection", exc_info=True)
 
 
-def start_worker_agent(stop_event: threading.Event):
+def start_worker_agent(stop_event: threading.Event, coordinator_url: str = ""):
     """Enroll this machine and keep a provider agent alive in the background.
 
     The desktop app is also a network participant: without this the UI can submit jobs but
@@ -245,7 +260,7 @@ def start_worker_agent(stop_event: threading.Event):
         delay = 5.0
         while not stop_event.is_set():
             try:
-                ok, message = agent.auto_connect()
+                ok, message = agent.auto_connect(coordinator_url=coordinator_url or None)
             except Exception as exc:
                 ok, message = False, f"{type(exc).__name__}: {exc}"
             logger.info("Worker: %s", message)
@@ -357,12 +372,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         logger.exception("Could not start the local engine on port %s", server.port)
         return 1
 
-    worker_stop = threading.Event()
-    worker = start_worker_agent(worker_stop)
-
     from racon.client_config import load_client_config
 
     client = load_client_config()
+
+    worker_stop = threading.Event()
+    worker = start_worker_agent(worker_stop, coordinator_url=client.coordinator_url)
     params = {"token": token}
     if client.api_base:
         params["api"] = client.api_base

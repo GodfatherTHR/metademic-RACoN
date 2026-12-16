@@ -53,7 +53,7 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line);
     background: var(--panel-2); color: var(--text); cursor: pointer; font-weight: 600;
-    font-size: 13px; transition: .15s ease;
+    font-size: 13px; transition: .15s ease; text-decoration: none;
   }
   .btn:hover { border-color: #3b4a5f; transform: translateY(-1px); }
   .btn.primary { background: linear-gradient(180deg, #1d4ed8, #1e40af); border-color: #2563eb; }
@@ -198,6 +198,83 @@
   .pulse { animation: pulse 1s ease; }
   @keyframes pulse { 0% { background: rgba(52,211,153,.18); } 100% { background: transparent; } }
   .small { font-size: 11px; }
+
+  /* Worker world geometry map */
+  .world-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 18px 0 14px; }
+  .world-title { margin: 0; font-size: 19px; letter-spacing: -.2px; }
+  .world-sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .world-stats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .world-stat { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: #0b1018; font-size: 11px; color: var(--muted); }
+  .world-stat b { color: var(--text); font-weight: 700; }
+  .world-layout { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(270px, .75fr); gap: 14px; align-items: start; }
+  @media (max-width: 1050px) { .world-layout { grid-template-columns: 1fr; } }
+  .world-card { background: linear-gradient(180deg, rgba(19,26,36,.95), rgba(10,14,21,.96)); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.25); }
+  .world-map-shell { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid #18283b; background: radial-gradient(ellipse at 50% 38%, #0d2035 0%, #07101b 68%, #040810 100%); }
+  #worldSvg { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; touch-action: none; cursor: grab; user-select: none; }
+  #worldSvg.dragging { cursor: grabbing; }
+  #worldSvg .ocean-grid { fill: none; stroke: rgba(96,165,250,.09); stroke-width: .6; vector-effect: non-scaling-stroke; }
+  #worldSvg .ocean-grid-strong { fill: none; stroke: rgba(96,165,250,.17); stroke-width: .8; vector-effect: non-scaling-stroke; }
+  #worldSvg .world-land { fill: url(#landFill); stroke: #395b7c; stroke-width: .7; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  #worldSvg .world-frame { fill: none; stroke: rgba(96,165,250,.24); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+  #worldSvg .map-cluster-ring { fill: none; stroke: rgba(96,165,250,.32); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; vector-effect: non-scaling-stroke; }
+  #worldSvg .map-pin-group { cursor: pointer; }
+  #worldSvg .map-pin-online { fill: var(--green); stroke: #d1fae5; stroke-width: 1.1; filter: drop-shadow(0 0 5px rgba(52,211,153,.95)); }
+  #worldSvg .map-pin-offline { fill: #010307; stroke: rgba(221,232,244,.95); stroke-width: 1.45; filter: drop-shadow(0 1px 2px rgba(0,0,0,.9)); }
+  #worldSvg .map-pin-pending { fill: var(--amber); stroke: #fff7d6; stroke-width: 1.1; filter: drop-shadow(0 0 4px rgba(251,191,36,.75)); }
+  #worldSvg .map-pin-outline { fill: none; stroke: rgba(215,224,234,.3); stroke-width: .9; vector-effect: non-scaling-stroke; }
+  #worldSvg .map-pin-pulse { fill: none; stroke: var(--green); stroke-width: 1.1; transform-box: fill-box; transform-origin: center; animation: mapPulse 2.2s ease-out infinite; opacity: 0; pointer-events: none; vector-effect: non-scaling-stroke; }
+  #worldSvg .map-pin-group.selected .map-pin-outline { stroke: var(--cyan); stroke-width: 1.6; }
+  #worldSvg .map-pin-group.selected .map-pin-online { stroke: #fff; }
+  @keyframes mapPulse { 0% { transform: scale(.65); opacity: .7; } 100% { transform: scale(2.9); opacity: 0; } }
+  #worldSvg .map-label { cursor: pointer; }
+  #worldSvg .map-label rect { fill: rgba(4,8,14,.88); stroke: rgba(96,165,250,.28); stroke-width: .7; }
+  #worldSvg .map-label text { fill: #dce8f7; font: 600 10px ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .2px; pointer-events: none; }
+  #worldSvg .map-label:hover rect, #worldSvg .map-label.selected rect { stroke: var(--cyan); fill: rgba(9,22,37,.97); }
+  #worldSvg .map-label.selected text { fill: #fff; }
+  #worldSvg .map-label-dot.online { fill: var(--green); filter: drop-shadow(0 0 3px rgba(52,211,153,.9)); }
+  #worldSvg .map-label-dot.offline { fill: #010307; stroke: rgba(215,224,234,.88); stroke-width: 1; }
+  #worldSvg .map-label-dot.pending { fill: var(--amber); }
+  #worldSvg .map-leader { stroke: rgba(129,146,166,.5); stroke-width: .7; stroke-dasharray: 2 2; pointer-events: none; vector-effect: non-scaling-stroke; }
+  .map-controls { position: absolute; right: 10px; top: 10px; display: flex; gap: 5px; z-index: 3; }
+  .map-controls button { width: 30px; height: 30px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: rgba(8,13,20,.86); color: var(--text); font-weight: 700; cursor: pointer; }
+  .map-controls button.wide { width: auto; padding: 0 10px; font-size: 11px; }
+  .map-controls button:hover { border-color: #3b4a5f; background: #111b28; }
+  .map-legend { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 12px; flex-wrap: wrap; padding: 7px 10px; border-radius: 9px; border: 1px solid rgba(31,41,55,.8); background: rgba(5,9,15,.78); backdrop-filter: blur(8px); font-size: 10.5px; color: var(--muted); pointer-events: none; z-index: 2; }
+  .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .map-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .legend-online { background: var(--green); box-shadow: 0 0 7px rgba(52,211,153,.85); }
+  .legend-offline { background: #010307; border: 1.5px solid rgba(215,224,234,.85); box-sizing: border-box; }
+  .legend-pending { background: var(--amber); }
+  .map-tooltip { position: absolute; z-index: 6; max-width: 240px; padding: 10px 11px; border-radius: 10px; border: 1px solid #33485f; background: rgba(6,11,18,.96); box-shadow: 0 16px 40px rgba(0,0,0,.55); font-size: 11px; pointer-events: none; }
+  .map-tooltip b { font-size: 12px; }
+  .map-tooltip .tt-label { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: #e8f2ff; }
+  .map-tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 5px; color: var(--muted); }
+  .map-tooltip .tt-row b { font-size: 11px; color: var(--text); font-weight: 600; text-align: right; }
+  .map-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 12px; background: rgba(4,8,14,.55); z-index: 4; }
+  .map-loading[hidden], .map-tooltip[hidden] { display: none !important; }
+  .world-note { margin: 10px 2px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .world-side { padding: 12px; }
+  .world-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .world-side-head h2 { margin: 0; font-size: 12px; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); }
+  .world-filters { display: flex; gap: 6px; margin-bottom: 10px; }
+  .world-filters input, .world-filters select { min-width: 0; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: #070a0f; color: var(--text); font: inherit; font-size: 11.5px; }
+  .world-filters input { flex: 1; }
+  .world-list { max-height: 455px; overflow: auto; display: grid; gap: 5px; padding-right: 2px; }
+  .world-list::-webkit-scrollbar { width: 7px; }
+  .world-list::-webkit-scrollbar-thumb { background: #243041; border-radius: 9px; }
+  .world-row { display: flex; align-items: flex-start; gap: 9px; padding: 8px 9px; border: 1px solid transparent; border-radius: 9px; cursor: pointer; }
+  .world-row:hover, .world-row.selected { background: rgba(96,165,250,.08); border-color: rgba(96,165,250,.25); }
+  .world-row-dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; }
+  .world-row-dot.online { background: var(--green); box-shadow: 0 0 8px rgba(52,211,153,.85); }
+  .world-row-dot.offline { background: #010307; border: 1.5px solid rgba(215,224,234,.85); box-sizing: border-box; }
+  .world-row-dot.pending { background: var(--amber); }
+  .world-row-main { min-width: 0; flex: 1; }
+  .world-row-label { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; font-size: 12px; color: #e8f2ff; letter-spacing: .3px; }
+  .world-row-meta { color: var(--muted); font-size: 10.5px; margin-top: 2px; overflow-wrap: anywhere; }
+  .world-row-place { color: #9fb2c8; font-size: 10.5px; margin-top: 2px; }
+  .world-empty { padding: 18px 6px; text-align: center; color: var(--muted); font-size: 11.5px; }
+  .world-unlocated { margin-top: 10px; padding-top: 10px; border-top: 1px solid #17202c; }
+  .world-unlocated h3 { margin: 0 0 6px; color: var(--muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
 </style>
 </head>
 <body>
@@ -224,6 +301,7 @@
       <span class="chip">version <b id="serverVersion">—</b></span>
       <span class="chip">db <b id="dbBackend">—</b></span>
       <span class="chip">uptime <b id="uptime">—</b></span>
+      <a class="btn ghost" href="/demicdb">DemicDB</a>
       <button class="btn ghost" id="pauseBtn">Pause live</button>
       <button class="btn ghost" id="logoutBtn">Lock</button>
     </div>
@@ -232,8 +310,10 @@
   <nav class="tabs">
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="workers">Workers</button>
+    <button data-tab="world">World map</button>
     <button data-tab="keys">API keys</button>
     <button data-tab="routing">Live routing</button>
+    <button data-tab="users">Users</button>
     <button data-tab="scheduler">Agentic scheduler</button>
     <button data-tab="downloads">Downloads &amp; invites</button>
     <button data-tab="diagnostics">Diagnostics</button>
@@ -272,6 +352,76 @@
       <div id="workers" class="worker-grid"></div>
     </section>
 
+    <section class="tabpane" id="tab-world">
+      <div class="world-top">
+        <div>
+          <h2 class="world-title">Worker world geometry</h2>
+          <p class="world-sub">Exact IP geolocation pins · encrypted worker labels · live status</p>
+        </div>
+        <div class="world-stats" id="worldStats">
+          <span class="world-stat">online <b id="worldOnline">—</b></span>
+          <span class="world-stat">offline <b id="worldOffline">—</b></span>
+          <span class="world-stat">located <b id="worldLocated">—</b></span>
+          <span class="world-stat">unlocated <b id="worldUnlocatedCount">—</b></span>
+        </div>
+      </div>
+      <div class="world-layout">
+        <div class="world-card">
+          <div class="world-map-shell" id="worldMapShell">
+            <svg id="worldSvg" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label="World map of RACoN workers positioned by IP geolocation">
+              <defs>
+                <radialGradient id="oceanFill" cx="48%" cy="38%" r="78%">
+                  <stop offset="0%" stop-color="#10263d" />
+                  <stop offset="68%" stop-color="#07111d" />
+                  <stop offset="100%" stop-color="#040810" />
+                </radialGradient>
+                <linearGradient id="landFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#1c3855" />
+                  <stop offset="100%" stop-color="#102235" />
+                </linearGradient>
+              </defs>
+              <rect x="0" y="0" width="1000" height="500" fill="url(#oceanFill)" />
+              <g id="worldViewport">
+                <path id="worldGraticule" class="ocean-grid" d="" />
+                <path id="worldLand" class="world-land" d="" />
+                <g id="worldMarkers"></g>
+              </g>
+              <rect x="0.5" y="0.5" width="999" height="499" class="world-frame" />
+            </svg>
+            <div class="map-controls">
+              <button type="button" id="mapZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+              <button type="button" id="mapZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+              <button type="button" id="mapReset" class="wide" title="Reset map view">Reset</button>
+            </div>
+            <div class="map-legend" aria-hidden="true">
+              <span><i class="legend-online"></i>online</span>
+              <span><i class="legend-offline"></i>offline · seen</span>
+              <span><i class="legend-pending"></i>pending</span>
+            </div>
+            <div class="map-tooltip" id="mapTooltip" hidden></div>
+            <div class="map-loading" id="mapLoading">Loading world geometry…</div>
+          </div>
+          <p class="world-note" id="worldNote">Worker locations come from city-level public IP geolocation. Labels are encrypted pseudonyms (HMAC-SHA256); raw IPs, hostnames and node IDs are not shown.</p>
+        </div>
+        <aside class="world-card world-side">
+          <div class="world-side-head">
+            <h2>Encrypted workers</h2>
+            <span id="worldUpdated" class="muted small"></span>
+          </div>
+          <div class="world-filters">
+            <input id="worldSearch" type="search" placeholder="Filter label or place…" autocomplete="off" />
+            <select id="worldState">
+              <option value="">All</option>
+              <option value="online">Online</option>
+              <option value="offline">Offline</option>
+            </select>
+          </div>
+          <div id="worldList" class="world-list" aria-live="polite"><div class="world-empty">Open this tab to load workers…</div></div>
+          <div id="worldUnlocated" class="world-unlocated"></div>
+        </aside>
+      </div>
+    </section>
+
     <section class="tabpane" id="tab-keys">
       <div class="grid cols-2" style="margin:14px 0">
         <div class="card">
@@ -306,6 +456,7 @@
           <option value="job_task_assigned">job_task_assigned</option>
           <option value="job_task_completed">job_task_completed</option>
           <option value="job_task_failed">job_task_failed</option>
+          <option value="webchat_dispatch">webchat_dispatch</option>
           <option value="worker_approved">worker_approved</option>
           <option value="worker_revoked">worker_revoked</option>
         </select>
@@ -315,8 +466,24 @@
       <div class="card">
         <div class="scroll" style="max-height:68vh">
           <table>
-            <thead><tr><th>Time</th><th>Flow</th><th>Event</th><th>Task / Job</th><th>State</th><th>Detail</th></tr></thead>
+            <thead><tr><th>Time</th><th>Flow</th><th>Event</th><th>Task / Job</th><th>State</th><th>Auth</th><th>Client IP</th><th>Detail</th></tr></thead>
             <tbody id="eventRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="tabpane" id="tab-users">
+      <div class="toolbar" style="margin-top:14px">
+        <input id="userFilter" class="grow" placeholder="Filter by name or email…" />
+        <span class="chip">guest sessions <b id="guestStats">—</b></span>
+        <button class="btn" id="refreshUsers">Refresh</button>
+      </div>
+      <div class="card">
+        <div class="scroll" style="max-height:68vh">
+          <table>
+            <thead><tr><th>Name</th><th>Email</th><th>Joined</th><th>Last login</th><th>Chats</th><th>Prompts</th><th>Messages</th></tr></thead>
+            <tbody id="userRows"></tbody>
           </table>
         </div>
       </div>
@@ -400,6 +567,15 @@
     nodes: [],
     overview: null,
     scheduler: null,
+    world: {
+      nodes: [],
+      summary: null,
+      geo: null,
+      geoPromise: null,
+      view: { k: 1, x: 0, y: 0 },
+      selected: null,
+      suppressClick: false,
+    },
     keys: [],
     activeTab: "overview",
   };
@@ -511,12 +687,47 @@
       renderScheduler();
       await refreshEvents(initial);
       await refreshDownloads();
+      if (state.activeTab === "world") await loadWorldMap();
+      if (state.activeTab === "users") await loadUsers();
     } catch (err) {
       if (String(err.message) === "unauthorized") return;
       $("serverDot").className = "status-dot dot-bad";
       $("serverState").textContent = "unreachable";
       if (initial) toast(err.message, "error");
     }
+  }
+
+  state.users = [];
+  state.guests = null;
+
+  async function loadUsers() {
+    try {
+      const data = await api("/api/v1/admin/users");
+      state.users = data.users || [];
+      state.guests = data.guests || null;
+      renderUsers();
+    } catch (err) {
+      if (String(err.message) !== "unauthorized") toast(err.message, "error");
+    }
+  }
+
+  function renderUsers() {
+    const filter = ($("userFilter").value || "").toLowerCase();
+    const rows = (state.users || []).filter((u) =>
+      !filter || ((u.display_name || "") + " " + (u.email || "")).toLowerCase().includes(filter));
+    if (state.guests) {
+      $("guestStats").textContent = `${state.guests.sessions} sessions · ${state.guests.prompts} prompts`;
+    }
+    $("userRows").innerHTML = rows.length ? rows.map((u) => `
+      <tr>
+        <td>${esc(u.display_name || "—")}</td>
+        <td class="mono small">${esc(u.email || "—")}</td>
+        <td class="muted small">${esc(fmtTime(u.created_at))}</td>
+        <td class="muted small">${esc(fmtTime(u.last_login_at))}</td>
+        <td>${esc(u.conversations ?? 0)}</td>
+        <td>${esc(u.prompts ?? 0)}</td>
+        <td>${esc(u.messages ?? 0)}</td>
+      </tr>`).join("") : `<tr><td colspan="7" class="empty">No signed-in users yet.</td></tr>`;
   }
 
   async function refreshEvents(initial) {
@@ -665,6 +876,454 @@
     }).join("");
   }
 
+  /* ------------------------------------------------------- world geometry map */
+  const WORLD_W = 1000;
+  const WORLD_H = 500;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  let worldMeasureCtx = null;
+
+  function worldSvgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, String(value));
+    return el;
+  }
+
+  function worldMeasure() {
+    if (!worldMeasureCtx) {
+      const canvas = document.createElement("canvas");
+      worldMeasureCtx = canvas.getContext("2d");
+      worldMeasureCtx.font = '600 10px ui-monospace, SFMono-Regular, Consolas, monospace';
+    }
+    return worldMeasureCtx;
+  }
+
+  function worldKind(node) {
+    if (node.online) return "online";
+    if (node.trust_state === "pending" && !node.connected_before) return "pending";
+    return "offline";
+  }
+
+  function worldLocationText(node) {
+    if (!node.geo) {
+      const messages = {
+        private: "Private / local IP",
+        invalid: "No public IP recorded",
+        unresolved: "Location lookup unavailable",
+        disabled: "IP geolocation disabled",
+        missing: "No host recorded",
+      };
+      return messages[node.geo_status] || "Location unavailable";
+    }
+    const geo = node.geo;
+    const place = geo.city || geo.region || "";
+    const country = geo.country || "";
+    const text = [place, country].filter(Boolean).join(", ");
+    return text || `${Number(geo.latitude).toFixed(2)}, ${Number(geo.longitude).toFixed(2)}`;
+  }
+
+  function worldStatusText(node) {
+    if (node.online) {
+      return node.trust_state === "approved" ? "online" : `online · ${node.trust_state}`;
+    }
+    if (node.connected_before) {
+      const seen = node.heartbeat_age_s != null ? `seen ${fmtAge(node.heartbeat_age_s)}` : "previously connected";
+      return `offline · ${seen}`;
+    }
+    return node.trust_state === "pending" ? "pending approval" : "offline · never connected";
+  }
+
+  function worldProject(lat, lon) {
+    return {
+      x: (Number(lon) + 180) / 360 * WORLD_W,
+      y: (90 - Number(lat)) / 180 * WORLD_H,
+    };
+  }
+
+  function ensureWorldGeometry() {
+    if (state.world.geo) return Promise.resolve(state.world.geo);
+    if (state.world.geoPromise) return state.world.geoPromise;
+    state.world.geoPromise = fetch("/admin/world-geo.json", { cache: "force-cache" })
+      .then((res) => {
+        if (!res.ok) throw new Error("geometry " + res.status);
+        return res.json();
+      })
+      .then((geo) => {
+        state.world.geo = geo;
+        $("worldLand").setAttribute("d", geo.land || "");
+        const lines = [];
+        for (let lat = -80; lat <= 80; lat += 20) {
+          if (lat === 0) continue;
+          const y = (90 - lat) / 180 * WORLD_H;
+          lines.push(`M0 ${y.toFixed(1)}H${WORLD_W}`);
+        }
+        for (let lon = -160; lon <= 160; lon += 20) {
+          if (lon === 0) continue;
+          const x = (lon + 180) / 360 * WORLD_W;
+          lines.push(`M${x.toFixed(1)} 0V${WORLD_H}`);
+        }
+        lines.push(`M0 250H${WORLD_W}`, `M500 0V${WORLD_H}`);
+        $("worldGraticule").setAttribute("d", lines.join(""));
+        $("worldGraticule").setAttribute("class", "ocean-grid");
+        $("mapLoading").hidden = true;
+        return geo;
+      })
+      .catch((err) => {
+        $("mapLoading").hidden = false;
+        $("mapLoading").textContent = "World geometry unavailable";
+        throw err;
+      });
+    return state.world.geoPromise;
+  }
+
+  async function loadWorldMap() {
+    try {
+      const geoReady = ensureWorldGeometry().catch(() => null);
+      const data = await api("/api/v1/admin/world-map");
+      await geoReady;
+      state.world.nodes = data.nodes || [];
+      state.world.summary = data.summary || {};
+      if (data.note) $("worldNote").textContent = data.note;
+      $("worldUpdated").textContent = "updated " + fmtTime(data.generated_at || new Date().toISOString());
+      renderWorld();
+    } catch (err) {
+      if (String(err.message) === "unauthorized") return;
+      if (state.activeTab === "world") {
+        $("worldList").innerHTML = `<div class="world-empty">${esc(err.message)}</div>`;
+        $("mapLoading").hidden = false;
+        $("mapLoading").textContent = "Could not load worker map";
+      }
+    }
+  }
+
+  function filteredWorldNodes() {
+    const query = ($("worldSearch").value || "").trim().toLowerCase();
+    const wanted = $("worldState").value;
+    return (state.world.nodes || []).filter((node) => {
+      if (wanted === "online" && !node.online) return false;
+      if (wanted === "offline" && node.online) return false;
+      if (!query) return true;
+      const hay = [
+        node.worker_label,
+        worldLocationText(node),
+        worldStatusText(node),
+        node.os || "",
+        node.trust_state || "",
+      ].join(" ").toLowerCase();
+      return hay.includes(query);
+    });
+  }
+
+  function renderWorld() {
+    renderWorldStats();
+    renderWorldMap();
+    renderWorldList();
+  }
+
+  function renderWorldStats() {
+    const summary = state.world.summary || {};
+    const nodes = state.world.nodes || [];
+    $("worldOnline").textContent = summary.online != null ? summary.online : nodes.filter((n) => n.online).length;
+    $("worldOffline").textContent = summary.offline != null ? summary.offline : nodes.filter((n) => !n.online).length;
+    $("worldLocated").textContent = summary.located != null ? summary.located : nodes.filter((n) => n.geo).length;
+    $("worldUnlocatedCount").textContent = summary.unlocated != null ? summary.unlocated : nodes.filter((n) => !n.geo).length;
+  }
+
+  function worldOverlap(a, b, pad) {
+    return !(
+      a.x + a.w + pad <= b.x ||
+      b.x + b.w + pad <= a.x ||
+      a.y + a.h + pad <= b.y ||
+      b.y + b.h + pad <= a.y
+    );
+  }
+
+  function placeWorldLabel(ax, ay, w, h, occupied) {
+    const candidates = [];
+    const rows = [-9, -28, 10, 29, -47, -66, 48, -85, 67, -104, 86, -123, 105, 124];
+    for (const dy of rows) {
+      candidates.push([12, dy], [-w - 12, dy]);
+    }
+    candidates.push(
+      [-w / 2, -40], [-w / 2, 22], [-w / 2, -59], [-w / 2, 41],
+      [-w / 2, -78], [-w / 2, 60], [-w / 2, -97], [-w / 2, 79]
+    );
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+      const [dx, dy] = candidates[i];
+      const x = Math.max(4, Math.min(WORLD_W - w - 4, ax + dx));
+      const y = Math.max(4, Math.min(WORLD_H - h - 4, ay + dy));
+      const rect = { x, y, w, h };
+      let overlaps = 0;
+      for (const item of occupied) {
+        if (worldOverlap(rect, item, 3)) overlaps++;
+      }
+      const score = overlaps * 10000 + i * 17 + Math.abs(x - ax) + Math.abs(y - ay);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, y };
+      }
+    }
+    return best;
+  }
+
+  function clampWorldView() {
+    const view = state.world.view;
+    view.k = Math.max(1, Math.min(8, view.k));
+    view.x = Math.max(WORLD_W - WORLD_W * view.k, Math.min(0, view.x));
+    view.y = Math.max(WORLD_H - WORLD_H * view.k, Math.min(0, view.y));
+    if (view.k <= 1.0001) {
+      view.k = 1;
+      view.x = 0;
+      view.y = 0;
+    }
+  }
+
+  function applyWorldTransform() {
+    const view = state.world.view;
+    const viewport = $("worldViewport");
+    if (viewport) viewport.setAttribute("transform", `translate(${view.x.toFixed(2)} ${view.y.toFixed(2)}) scale(${view.k.toFixed(3)})`);
+  }
+
+  function worldEventPoint(clientX, clientY) {
+    const svg = $("worldSvg");
+    const rect = svg.getBoundingClientRect();
+    const scale = Math.min(rect.width / WORLD_W, rect.height / WORLD_H) || 1;
+    const offsetX = (rect.width - WORLD_W * scale) / 2;
+    const offsetY = (rect.height - WORLD_H * scale) / 2;
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      y: (clientY - rect.top - offsetY) / scale,
+    };
+  }
+
+  function zoomWorldAt(clientX, clientY, factor) {
+    const point = worldEventPoint(clientX, clientY);
+    const view = state.world.view;
+    const worldX = (point.x - view.x) / view.k;
+    const worldY = (point.y - view.y) / view.k;
+    const nextK = Math.max(1, Math.min(8, view.k * factor));
+    view.k = nextK;
+    view.x = point.x - worldX * nextK;
+    view.y = point.y - worldY * nextK;
+    clampWorldView();
+    applyWorldTransform();
+  }
+
+  function centerWorldOn(node, minK) {
+    if (!node || !node.geo) return;
+    const point = worldProject(node.geo.latitude, node.geo.longitude);
+    const view = state.world.view;
+    view.k = Math.max(view.k, minK || 2);
+    view.x = WORLD_W / 2 - point.x * view.k;
+    view.y = WORLD_H / 2 - point.y * view.k;
+    clampWorldView();
+    applyWorldTransform();
+  }
+
+  function renderWorldMap() {
+    const markers = $("worldMarkers");
+    if (!markers) return;
+    markers.innerHTML = "";
+    if (!state.world.geo) return;
+    const located = filteredWorldNodes().filter((node) => {
+      if (!node.geo) return false;
+      const lat = Number(node.geo.latitude);
+      const lon = Number(node.geo.longitude);
+      return Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    });
+    applyWorldTransform();
+    if (!located.length) {
+      $("mapLoading").hidden = false;
+      $("mapLoading").textContent = "No located workers match the filter";
+      return;
+    }
+    $("mapLoading").hidden = true;
+
+    const groups = new Map();
+    for (const node of located) {
+      const point = worldProject(node.geo.latitude, node.geo.longitude);
+      const key = `${point.x.toFixed(3)},${point.y.toFixed(3)}`;
+      if (!groups.has(key)) groups.set(key, { x: point.x, y: point.y, nodes: [] });
+      groups.get(key).nodes.push(node);
+    }
+
+    const pinLayer = worldSvgEl("g", {});
+    const labelLayer = worldSvgEl("g", {});
+    const occupied = [];
+    const orderedGroups = [...groups.values()].sort((a, b) => a.x - b.x || a.y - b.y);
+
+    for (const group of orderedGroups) {
+      const sorted = [...group.nodes].sort((a, b) => {
+        const rank = (node) => (worldKind(node) === "online" ? 2 : worldKind(node) === "pending" ? 1 : 0);
+        return rank(a) - rank(b);
+      });
+      if (sorted.length > 1) {
+        pinLayer.appendChild(worldSvgEl("circle", {
+          cx: group.x.toFixed(2),
+          cy: group.y.toFixed(2),
+          r: "8.8",
+          class: "map-cluster-ring",
+        }));
+      }
+      for (const node of sorted) {
+        const kind = worldKind(node);
+        const g = worldSvgEl("g", {
+          class: `map-pin-group kind-${kind}`,
+          "data-worker-label": node.worker_label,
+        });
+        if (kind === "online") {
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.5", class: "map-pin-pulse" }));
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.8", class: "map-pin map-pin-online" }));
+        } else if (kind === "pending") {
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.1", class: "map-pin-outline" }));
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.4", class: "map-pin map-pin-pending" }));
+        } else {
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.3", class: "map-pin-outline" }));
+          g.appendChild(worldSvgEl("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.4", class: "map-pin map-pin-offline" }));
+        }
+        pinLayer.appendChild(g);
+      }
+      for (const node of sorted) {
+        const kind = worldKind(node);
+        const text = node.worker_label;
+        const textWidth = Math.ceil(worldMeasure().measureText(text).width);
+        const w = textWidth + 28;
+        const h = 18;
+        const pos = placeWorldLabel(group.x, group.y, w, h, occupied);
+        occupied.push({ x: pos.x, y: pos.y, w, h });
+        const g = worldSvgEl("g", {
+          class: `map-label kind-${kind}`,
+          "data-worker-label": node.worker_label,
+        });
+        const endX = Math.max(pos.x, Math.min(group.x, pos.x + w));
+        const endY = Math.max(pos.y, Math.min(group.y, pos.y + h));
+        g.appendChild(worldSvgEl("line", {
+          x1: group.x.toFixed(2),
+          y1: group.y.toFixed(2),
+          x2: endX.toFixed(2),
+          y2: endY.toFixed(2),
+          class: "map-leader",
+        }));
+        g.appendChild(worldSvgEl("rect", {
+          x: pos.x.toFixed(2),
+          y: pos.y.toFixed(2),
+          width: w,
+          height: h,
+          rx: "4.5",
+        }));
+        g.appendChild(worldSvgEl("circle", {
+          cx: (pos.x + 8.5).toFixed(2),
+          cy: (pos.y + h / 2).toFixed(2),
+          r: "3.1",
+          class: `map-label-dot ${kind}`,
+        }));
+        const label = worldSvgEl("text", {
+          x: (pos.x + 16).toFixed(2),
+          y: (pos.y + 12.4).toFixed(2),
+        });
+        label.textContent = text;
+        g.appendChild(label);
+        labelLayer.appendChild(g);
+      }
+    }
+    markers.appendChild(labelLayer);
+    markers.appendChild(pinLayer);
+    applyWorldSelection();
+  }
+
+  function worldRowHtml(node) {
+    const kind = worldKind(node);
+    const selected = state.world.selected === node.worker_label ? " selected" : "";
+    return `<div class="world-row${selected}" data-worker-label="${esc(node.worker_label)}" data-located="${node.geo ? "1" : "0"}" tabindex="0" role="button">
+      <span class="world-row-dot ${kind}"></span>
+      <div class="world-row-main">
+        <div class="world-row-label">${esc(node.worker_label)}</div>
+        <div class="world-row-place">${esc(worldLocationText(node))}</div>
+        <div class="world-row-meta">${esc(worldStatusText(node))} · ${esc(node.models_count || 0)} model(s) · ${esc(node.os || "Unknown")}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderWorldList() {
+    const nodes = filteredWorldNodes();
+    const located = nodes.filter((node) => node.geo);
+    const unlocated = nodes.filter((node) => !node.geo);
+    $("worldList").innerHTML = located.length
+      ? located.map(worldRowHtml).join("")
+      : `<div class="world-empty">No located workers match.</div>`;
+    $("worldUnlocated").innerHTML = unlocated.length
+      ? `<h3>No map location (${unlocated.length})</h3>${unlocated.map(worldRowHtml).join("")}`
+      : "";
+  }
+
+  function findWorldNode(label) {
+    return (state.world.nodes || []).find((node) => node.worker_label === label) || null;
+  }
+
+  function applyWorldSelection() {
+    const selected = state.world.selected;
+    document.querySelectorAll("#worldMarkers [data-worker-label], #worldList [data-worker-label], #worldUnlocated [data-worker-label]").forEach((el) => {
+      el.classList.toggle("selected", Boolean(selected) && el.getAttribute("data-worker-label") === selected);
+    });
+  }
+
+  function hideWorldTooltip() {
+    const tip = $("mapTooltip");
+    if (tip) tip.hidden = true;
+  }
+
+  function positionWorldTooltip(clientX, clientY) {
+    const shell = $("worldMapShell").getBoundingClientRect();
+    const tip = $("mapTooltip");
+    const x = Math.max(8, Math.min(shell.width - tip.offsetWidth - 8, clientX - shell.left + 14));
+    const y = Math.max(8, Math.min(shell.height - tip.offsetHeight - 8, clientY - shell.top + 14));
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+  }
+
+  function showWorldTooltip(node, clientX, clientY) {
+    if (!node) return;
+    const tip = $("mapTooltip");
+    const lastSeen = node.last_heartbeat ? fmtDate(node.last_heartbeat) : "—";
+    tip.innerHTML = `
+      <div class="tt-label">${esc(node.worker_label)}</div>
+      <div class="tt-row"><span>status</span><b>${esc(worldStatusText(node))}</b></div>
+      <div class="tt-row"><span>location</span><b>${esc(worldLocationText(node))}</b></div>
+      <div class="tt-row"><span>last heartbeat</span><b>${esc(lastSeen)}</b></div>
+      <div class="tt-row"><span>models</span><b>${esc(node.models_count || 0)}</b></div>
+      <div class="tt-row"><span>system</span><b>${esc(node.os || "Unknown")}</b></div>`;
+    tip.hidden = false;
+    positionWorldTooltip(clientX, clientY);
+  }
+
+  function showWorldTooltipForNode(node) {
+    if (!node || !node.geo) return;
+    const point = worldProject(node.geo.latitude, node.geo.longitude);
+    const view = state.world.view;
+    const svg = $("worldSvg");
+    const rect = svg.getBoundingClientRect();
+    const scale = Math.min(rect.width / WORLD_W, rect.height / WORLD_H) || 1;
+    const offsetX = (rect.width - WORLD_W * scale) / 2;
+    const offsetY = (rect.height - WORLD_H * scale) / 2;
+    const screenX = rect.left + offsetX + (point.x * view.k + view.x) * scale;
+    const screenY = rect.top + offsetY + (point.y * view.k + view.y) * scale;
+    showWorldTooltip(node, screenX, screenY);
+  }
+
+  function selectWorldWorker(label, center) {
+    state.world.selected = label;
+    const node = findWorldNode(label);
+    applyWorldSelection();
+    if (node && node.geo) {
+      if (center) centerWorldOn(node, 2.1);
+      showWorldTooltipForNode(node);
+    } else {
+      hideWorldTooltip();
+      if (node) toast(`${node.worker_label} · ${worldStatusText(node)} · ${worldLocationText(node)}`);
+    }
+  }
+
   function renderEvents() {
     const filter = ($("eventFilter").value || "").toLowerCase();
     const type = $("eventType").value;
@@ -675,15 +1334,25 @@
         .join(" ").toLowerCase().includes(filter);
     });
     $("eventCount").textContent = String(rows.length);
-    $("eventRows").innerHTML = rows.length ? rows.slice(-400).reverse().map((ev) => `
+    $("eventRows").innerHTML = rows.length ? rows.slice(-400).reverse().map((ev) => {
+      const d = ev.detail || {};
+      const authProfile = d.auth === "user"
+        ? `<span class="pill ok">user</span> ${esc(d.label || "")}`
+        : d.auth ? `<span class="muted">${esc(d.auth)}</span>`
+        : (ev.event_type === "webchat_dispatch" ? `<span class="muted">anonymous</span>` : `<span class="muted">—</span>`);
+      const clientIp = d.client_ip || d.client || "—";
+      return `
       <tr>
         <td class="muted mono small">${esc(fmtTime(ev.timestamp))}</td>
         <td><span class="src">${esc(nodeName(ev.source))}</span><span class="arrow">→</span><span class="dst">${esc(nodeName(ev.target))}</span></td>
         <td><span class="mono">${esc(ev.event_type)}</span></td>
         <td class="mono small">${esc(ev.task_id || ev.job_id || "—")}</td>
         <td>${statePill(ev.state || "")}</td>
+        <td>${authProfile}</td>
+        <td class="mono small">${esc(clientIp)}</td>
         <td class="muted small">${esc(ev.message)}</td>
-      </tr>`).join("") : `<tr><td colspan="6" class="empty">No matching events.</td></tr>`;
+      </tr>`;
+    }).join("") : `<tr><td colspan="8" class="empty">No matching events.</td></tr>`;
   }
 
   function renderScheduler() {
@@ -894,6 +1563,9 @@
     if (tab === "downloads") loadInvites();
     if (tab === "diagnostics") loadDiagnostics();
     if (tab === "keys") loadKeys();
+    if (tab === "users") loadUsers();
+    if (tab === "world") loadWorldMap();
+    if (tab !== "world") hideWorldTooltip();
   }
 
   // Events
@@ -921,6 +1593,8 @@
   document.querySelectorAll("nav.tabs button").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
   ["workerFilter", "workerState"].forEach((id) => $(id).addEventListener("input", renderWorkers));
   $("refreshWorkers").addEventListener("click", () => refreshAll(false));
+  $("userFilter").addEventListener("input", renderUsers);
+  $("refreshUsers").addEventListener("click", loadUsers);
   ["eventFilter", "eventType"].forEach((id) => $(id).addEventListener("input", renderEvents));
   $("clearEvents").addEventListener("click", () => { state.events = []; state.lastEventId = 0; renderEvents(); });
 
@@ -986,13 +1660,116 @@
     } catch (err) { toast(err.message, "error"); }
   });
 
+  // World map interactions
+  ["worldSearch", "worldState"].forEach((id) => {
+    $(id).addEventListener("input", () => { renderWorldMap(); renderWorldList(); });
+  });
+  const selectWorldRow = (event) => {
+    const row = event.target.closest ? event.target.closest("[data-worker-label]") : null;
+    if (!row) return;
+    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
+    event.preventDefault();
+    const located = row.getAttribute("data-located") === "1";
+    selectWorldWorker(row.getAttribute("data-worker-label"), located);
+  };
+  $("worldList").addEventListener("click", selectWorldRow);
+  $("worldList").addEventListener("keydown", selectWorldRow);
+  $("worldUnlocated").addEventListener("click", selectWorldRow);
+  $("worldUnlocated").addEventListener("keydown", selectWorldRow);
+
+  $("worldMarkers").addEventListener("pointermove", (event) => {
+    if ($("worldSvg").classList.contains("dragging")) return;
+    const hit = event.target.closest ? event.target.closest("[data-worker-label]") : null;
+    if (!hit) {
+      if (!state.world.selected) hideWorldTooltip();
+      return;
+    }
+    const node = findWorldNode(hit.getAttribute("data-worker-label"));
+    if (node) showWorldTooltip(node, event.clientX, event.clientY);
+  });
+  $("worldMarkers").addEventListener("pointerleave", () => {
+    if (!state.world.selected) hideWorldTooltip();
+  });
+  $("worldMarkers").addEventListener("click", (event) => {
+    if (state.world.suppressClick) return;
+    const hit = event.target.closest ? event.target.closest("[data-worker-label]") : null;
+    if (!hit) return;
+    selectWorldWorker(hit.getAttribute("data-worker-label"), false);
+  });
+
+  const worldSvg = $("worldSvg");
+  worldSvg.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    zoomWorldAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.18 : 1 / 1.18);
+  }, { passive: false });
+  let worldDrag = null;
+  worldSvg.addEventListener("pointerdown", (event) => {
+    if (event.button != null && event.button !== 0) return;
+    worldDrag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      vx: state.world.view.x,
+      vy: state.world.view.y,
+      moved: false,
+    };
+    try { worldSvg.setPointerCapture(event.pointerId); } catch (_) {}
+  });
+  worldSvg.addEventListener("pointermove", (event) => {
+    if (!worldDrag || worldDrag.id !== event.pointerId) return;
+    const dx = event.clientX - worldDrag.startX;
+    const dy = event.clientY - worldDrag.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) {
+      worldDrag.moved = true;
+      worldSvg.classList.add("dragging");
+      hideWorldTooltip();
+    }
+    if (!worldDrag.moved) return;
+    const rect = worldSvg.getBoundingClientRect();
+    const scale = Math.min(rect.width / WORLD_W, rect.height / WORLD_H) || 1;
+    const view = state.world.view;
+    view.x = worldDrag.vx + dx / scale;
+    view.y = worldDrag.vy + dy / scale;
+    clampWorldView();
+    applyWorldTransform();
+  });
+  const endWorldDrag = (event) => {
+    if (!worldDrag || worldDrag.id !== event.pointerId) return;
+    const moved = worldDrag.moved;
+    worldDrag = null;
+    worldSvg.classList.remove("dragging");
+    if (moved) {
+      state.world.suppressClick = true;
+      setTimeout(() => { state.world.suppressClick = false; }, 80);
+    }
+  };
+  worldSvg.addEventListener("pointerup", endWorldDrag);
+  worldSvg.addEventListener("pointercancel", endWorldDrag);
+  $("mapZoomIn").addEventListener("click", () => {
+    const rect = worldSvg.getBoundingClientRect();
+    zoomWorldAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1.35);
+  });
+  $("mapZoomOut").addEventListener("click", () => {
+    const rect = worldSvg.getBoundingClientRect();
+    zoomWorldAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1 / 1.35);
+  });
+  $("mapReset").addEventListener("click", () => {
+    state.world.view = { k: 1, x: 0, y: 0 };
+    applyWorldTransform();
+  });
+
   // Boot
-  const urlToken = new URLSearchParams(location.search).get("token");
+  const params = new URLSearchParams(location.search);
+  const urlToken = params.get("token");
   const stored = urlToken || sessionStorage.getItem("racon_admin_token") || "";
   if (stored) {
     state.token = stored;
     sessionStorage.setItem("racon_admin_token", stored);
-    api("/api/v1/admin/overview").then(showApp).catch(() => showLogin("Token rejected. Enter the server API token."));
+    api("/api/v1/admin/overview").then(() => {
+      showApp();
+      const requestedTab = params.get("tab");
+      if (requestedTab && document.getElementById("tab-" + requestedTab)) switchTab(requestedTab);
+    }).catch(() => showLogin("Token rejected. Enter the server API token."));
   } else {
     showLogin("");
   }

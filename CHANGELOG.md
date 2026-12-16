@@ -1,9 +1,65 @@
-# Changelog - RACoN Desktop
+# Changelog — RACoN
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented here. Historical entries are retained
+below; current architecture/setup docs are in [`AGENTS.md`](AGENTS.md),
+[`ARCHITECTURE.md`](ARCHITECTURE.md), and [`docs/README.md`](docs/README.md).
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.6.0
+
+### Added
+
+- **Credential-free research snapshot docs**: [`AGENTS.md`](AGENTS.md) whole-system map for
+  agents, [`COLLABORATOR.md`](COLLABORATOR.md) collaboration/no-credentials guide, plus
+  current architecture, API, testing, security, operations, web chat, admin/DemicDB/world
+  map, scheduler, worker protocol and deployment documentation.
+- **DemicDB** (`/demicdb`, `/admin/demicdb`): admin-token-gated live PostgreSQL schema
+  explorer and row CRUD UI/API (`routes_demicdb.py`, `admin_ui/demicdb.html`) with overview,
+  schema map, table browser, structure view, filters/sort/pagination, insert/edit/delete;
+  catalog-validated identifiers, bound parameter values, catalog casts, `ctid` row identity,
+  views read-only.
+- **Admin worker world map** (`/admin` World map tab, `/api/v1/admin/world-map`): offline SVG
+  world geometry, cached public-IP city geolocation, 8-hex HMAC worker labels (no raw
+  IP/name/id), green online pins, black offline-seen pins, amber pending, pan/zoom/tooltips/
+  filtering/side list. Added `/admin/world-geo.json` and Cloudflare ingress `/demicdb`.
+- **Web profile API keys** (`/chat/profile`): PostgreSQL `api_keys.user_id` FK to
+  `web_chat_users`; one active key per user (transaction rotation + unique partial index),
+  one active device at a time (`X-RACoN-Device` → coordinator 409 `key_in_use`), copy-once
+  key display, revoke, live polling. `racon-cli login`/`logout` paste flow.
+- **CLI 1.6.0**: pi agent runtime (`@earendil-works/pi-agent-core` + `pi-ai`) with existing
+  TUI/tools/approvals/workspace guard; model catalog/download/SHA verification, serving
+  selection (`worker-config.json`), `setup`, startup service auto-install on global install
+  and platform installers, Windows/Linux/macOS/Termux service handling, Homebrew formula,
+  cross-platform packaging.
+- **`/task` DAG hardening**: plan/task lifecycle SSE events, keepalive frames, compact fast
+  task model selection, terminal result fallback, 600s default task timeout, coordinator
+  context cap via `RACON_SERVER_CONTEXT_SIZE` (32768), planner multimodal filter, idempotent
+  late task reports.
+- **Web chat productization**: Google OAuth 2.0 Authorization Code + PKCE alongside
+  email/password, account linking by verified email, guest chat carry-over, user management
+  CLI, semantic cache with local embedding + lexical fallback + guardrails, self-hosted
+  SearXNG web search with citations, persistent per-user memory, stop generation.
+- **Current deployment fixes**: public coordinator default `https://racon.metademic.org`
+  (`netdefaults`), client config `coordinator_url`, stable desktop engine port 1420,
+  worker GPU telemetry/catalog tier fixes, admin/DemicDB admin link, website CLI command
+  updates for 1.6.0 tarball/login/setup.
+
+### Security / docs
+
+- All credentials removed/excluded from repository and snapshot; docs explicitly state no
+  credentials are required for research/tests.
+- Current auth model documented: admin token (`AUTH_TOKEN`) for `/api/v1/admin/*` +
+  admin/DemicDB login; limited client token; inference `rk_…` keys inference-only with one
+  active key/user and one device lock; signed worker envelopes; optional Google OAuth.
+- Historical ADRs/audits/measurements marked with current-status banners.
+
+### Verified
+
+- Publish-tree Python suites: orchestration, network gateway, DAG streaming, world map,
+  DemicDB, netdefaults/client config, model matching/catalog, desktop shell, local worker,
+  hardware → 109 passed.
+- CLI tests (`apps/cli`): 39 passed.
+- Live PostgreSQL DemicDB CRUD round-trip, live `/task` DAG streaming+synthesis, API-key
+  device lock/rotation, CLI login/ask, public admin/DemicDB/chat routes.
 
 ## [Unreleased]
 

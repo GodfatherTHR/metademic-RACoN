@@ -14,12 +14,24 @@ def _env(name: str, default: str) -> str:
     return value or default
 
 
-# Installed clients join the public coordinator by default. A machine that runs the
-# coordinator itself (Docker container or `python -m backend.racon.api`) is detected at
-# startup and uses the loopback endpoint instead. Override either case with
-#   RACON_COORDINATOR_URL=http://<host>:8765
+def _local_opt_in() -> bool:
+    """True only when the operator explicitly wants a co-located coordinator.
+
+    Workers must never silently enroll into whatever happens to listen on
+    127.0.0.1:8765 (e.g. the desktop app's own local engine on the server host).
+    """
+    return os.environ.get("RACON_WORKER_LOCAL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Installed clients join the public coordinator by default. This is the stable
+# https domain fronted by the Cloudflare Tunnel, which routes the signed worker
+# paths (/enroll, /heartbeat, /tasks/*) to the coordinator. It survives
+# Tailscale hostname/IP changes and works for machines that are not on the
+# owner's tailnet at all.
+# Override with RACON_COORDINATOR_URL=http://<host>:8765 (tailnet/LAN) or set
+# RACON_WORKER_LOCAL=1 to use a coordinator running on this machine.
 PUBLIC_COORDINATOR_URL = _env(
-    "RACON_COORDINATOR_URL", "https://your-host.your-tailnet.ts.net"
+    "RACON_COORDINATOR_URL", "https://racon.metademic.org"
 )
 DEFAULT_COORDINATOR_URL = PUBLIC_COORDINATOR_URL
 DEFAULT_JOIN_CODE = _env("RACON_JOIN_CODE", "RCN-PUBLIC-JOIN")
@@ -37,13 +49,14 @@ def _local_coordinator_available(timeout: float = 0.5) -> bool:
 def default_coordinator_url() -> str:
     """Pick the coordinator this machine should join.
 
-    An explicit ``RACON_COORDINATOR_URL`` wins. A co-located coordinator is used when the
-    local endpoint answers, otherwise the public server baked into the app is used.
+    An explicit ``RACON_COORDINATOR_URL`` wins. A co-located coordinator is used
+    only when ``RACON_WORKER_LOCAL=1`` is set; otherwise the public server baked
+    into the app is used, so a stranger's install cannot self-enroll by accident.
     """
     explicit = os.environ.get("RACON_COORDINATOR_URL", "").strip()
     if explicit:
         return explicit.rstrip("/")
-    if _local_coordinator_available():
+    if _local_opt_in() and _local_coordinator_available():
         return "http://127.0.0.1:8765"
     return PUBLIC_COORDINATOR_URL.rstrip("/")
 

@@ -1,0 +1,1640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>DemicDB — RACoN Database Observatory</title>
+<style>
+  :root {
+    --bg: #050810;
+    --bg-2: #080e18;
+    --panel: rgba(12, 19, 31, .92);
+    --panel-2: #101a2a;
+    --panel-3: #0b1320;
+    --line: #1b2a3d;
+    --line-2: #273b54;
+    --text: #e6eef9;
+    --muted: #8ea3bb;
+    --faint: #60758e;
+    --cyan: #22d3ee;
+    --blue: #60a5fa;
+    --violet: #a78bfa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --pink: #f472b6;
+    --radius: 16px;
+    --radius-sm: 10px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 700px at 12% -10%, #102842 0%, transparent 55%),
+      radial-gradient(900px 600px at 95% 10%, #241b4d 0%, transparent 52%),
+      var(--bg);
+    color: var(--text);
+    font: 14px/1.45 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .hidden { display: none !important; }
+  [hidden] { display: none !important; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--cyan); }
+  code, .mono { font-family: var(--mono); }
+  ::selection { background: rgba(34, 211, 238, .25); }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 8px 13px; border-radius: 9px; border: 1px solid var(--line-2);
+    background: linear-gradient(180deg, #121d2e, #0c1522); color: var(--text);
+    font-size: 12.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+    transition: border-color .15s ease, transform .15s ease, background .15s ease, opacity .15s ease;
+  }
+  .btn:hover { border-color: #3b5778; transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .btn.primary { background: linear-gradient(180deg, #0e7490, #155e75); border-color: #22d3ee80; box-shadow: 0 8px 26px rgba(34, 211, 238, .16); }
+  .btn.primary:hover { border-color: var(--cyan); }
+  .btn.ghost { background: rgba(9, 15, 25, .55); }
+  .btn.danger { background: #3b1218; border-color: #7f1d1d; color: #fecaca; }
+  .btn.danger:hover { border-color: var(--red); }
+  .btn.small { padding: 6px 10px; font-size: 11.5px; border-radius: 8px; }
+  .btn.icon { padding: 5px 8px; font-size: 11px; gap: 5px; }
+  .btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Login */
+  .login-screen {
+    min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    position: relative; overflow: hidden;
+  }
+  .login-screen::before {
+    content: ""; position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(96, 165, 250, .055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(96, 165, 250, .055) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse at 50% 42%, black 10%, transparent 72%);
+    pointer-events: none;
+  }
+  .login-card {
+    position: relative; width: min(460px, 100%); padding: 32px;
+    border-radius: 22px; border: 1px solid #263a52;
+    background: linear-gradient(180deg, rgba(17, 27, 43, .96), rgba(9, 14, 24, .97));
+    box-shadow: 0 32px 100px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255,255,255,.02) inset;
+  }
+  .login-logo {
+    width: 46px; height: 46px; display: grid; place-items: center; margin-bottom: 18px;
+    border-radius: 14px; background: linear-gradient(135deg, #0e7490, #4f46e5);
+    box-shadow: 0 0 32px rgba(34, 211, 238, .3);
+  }
+  .login-logo svg { width: 24px; height: 24px; fill: none; stroke: #ecfeff; stroke-width: 1.7; }
+  .login-card h1 { margin: 0 0 6px; font-size: 27px; letter-spacing: -.5px; }
+  .login-card p { margin: 0 0 22px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+  .login-card label { display: block; color: var(--muted); font-size: 11.5px; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 7px; }
+  .login-card input {
+    width: 100%; padding: 12px 13px; margin-bottom: 13px; border-radius: 11px;
+    border: 1px solid var(--line-2); background: #050a12; color: var(--text);
+    outline: none; font-family: var(--mono); font-size: 13px;
+  }
+  .login-card input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34, 211, 238, .12); }
+  .login-card .btn { width: 100%; padding: 11px; font-size: 13.5px; }
+  .login-error { color: var(--red); font-size: 12px; min-height: 18px; margin-top: 10px; }
+  .login-note { margin-top: 16px; color: var(--faint); font-size: 11.5px; line-height: 1.55; }
+
+  /* App shell */
+  .topbar {
+    position: sticky; top: 0; z-index: 30; height: 64px;
+    display: flex; align-items: center; gap: 16px; padding: 0 20px;
+    border-bottom: 1px solid rgba(27, 42, 61, .9);
+    background: rgba(5, 9, 16, .82); backdrop-filter: blur(16px);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; flex: 0 0 auto; }
+  .brand-mark {
+    width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #0e7490, #4f46e5);
+    box-shadow: 0 0 22px rgba(34, 211, 238, .26);
+  }
+  .brand-mark svg { width: 19px; height: 19px; fill: none; stroke: #ecfeff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .brand b { display: block; font-size: 15.5px; letter-spacing: .2px; }
+  .brand span { display: block; font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+  .topbar-center { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+    border: 1px solid var(--line); border-radius: 999px; background: #0a111b;
+    color: var(--muted); font-size: 11px; white-space: nowrap;
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  .topbar-actions { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+  .live-btn.is-on { border-color: rgba(52, 211, 153, .45); color: var(--green); background: rgba(6, 46, 34, .55); }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .live-btn.is-on .live-dot { animation: livePulse 1.8s ease-in-out infinite; }
+  @keyframes livePulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+
+  .layout { display: grid; grid-template-columns: 278px minmax(0, 1fr); min-height: calc(100vh - 64px); }
+  .sidebar {
+    position: sticky; top: 64px; height: calc(100vh - 64px); display: flex; flex-direction: column;
+    border-right: 1px solid var(--line); background: rgba(7, 12, 21, .72);
+  }
+  .sidebar-top { padding: 14px 12px 8px; }
+  .sidebar-search { position: relative; }
+  .sidebar-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; stroke: var(--faint); fill: none; stroke-width: 1.9; pointer-events: none; }
+  .sidebar-search input {
+    width: 100%; padding: 9px 10px 9px 31px; border-radius: 10px; border: 1px solid var(--line);
+    background: #070c14; color: var(--text); font-size: 12px; outline: none;
+  }
+  .sidebar-search input:focus { border-color: var(--cyan); }
+  .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 14px 8px; color: var(--faint); font-size: 10px; letter-spacing: .8px; text-transform: uppercase; }
+  .sidebar-nav { padding: 0 8px 8px; }
+  .nav-item {
+    width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; margin-bottom: 3px;
+    border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--muted);
+    font-size: 12.5px; font-weight: 600; text-align: left;
+  }
+  .nav-item:hover { color: var(--text); background: rgba(96, 165, 250, .06); }
+  .nav-item.active { color: var(--text); background: linear-gradient(90deg, rgba(34, 211, 238, .13), rgba(34, 211, 238, .02)); border-color: rgba(34, 211, 238, .22); }
+  .nav-item svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .table-list { flex: 1 1 auto; overflow: auto; padding: 0 8px 12px; }
+  .table-list::-webkit-scrollbar { width: 7px; }
+  .table-list::-webkit-scrollbar-thumb { background: #223246; border-radius: 9px; }
+  .schema-label { padding: 11px 7px 5px; color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .7px; display: flex; justify-content: space-between; }
+  .table-item {
+    width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 8px; margin-bottom: 2px;
+    border-radius: 8px; border: 1px solid transparent; background: transparent; text-align: left; color: var(--muted);
+  }
+  .table-item:hover { background: rgba(96, 165, 250, .06); color: var(--text); }
+  .table-item.active { background: rgba(96, 165, 250, .11); border-color: rgba(96, 165, 250, .26); color: var(--text); }
+  .t-icon { width: 22px; height: 22px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 6px; background: #0c1725; border: 1px solid #1a2c42; color: var(--cyan); font-size: 11px; }
+  .t-icon.view { color: var(--violet); }
+  .t-main { flex: 1 1 auto; min-width: 0; }
+  .t-name { display: block; font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-meta { display: block; color: var(--faint); font-size: 10px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-count { flex: 0 0 auto; color: var(--faint); font-family: var(--mono); font-size: 9.5px; }
+  .sidebar-foot { padding: 12px 14px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+  .sidebar-foot b { color: var(--text); font-family: var(--mono); font-size: 11px; }
+
+  .workspace { min-width: 0; padding: 24px 26px 48px; }
+  .view { animation: fadeUp .2s ease; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+  /* Overview */
+  .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
+  .kicker { margin: 0; color: var(--cyan); font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.5px; text-transform: uppercase; }
+  .hero h1 { margin: 7px 0 4px; font-size: clamp(25px, 3vw, 34px); letter-spacing: -.8px; line-height: 1.1; }
+  .hero-sub { margin: 0; color: var(--muted); font-size: 13px; max-width: 680px; }
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .metric {
+    position: relative; overflow: hidden; padding: 16px 17px;
+    border-radius: var(--radius); border: 1px solid var(--line);
+    background: linear-gradient(160deg, rgba(17, 28, 44, .93), rgba(9, 14, 24, .96));
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .2);
+  }
+  .metric::after { content: ""; position: absolute; inset: auto 0 0 0; height: 2px; background: linear-gradient(90deg, transparent, var(--cyan), transparent); opacity: .45; }
+  .metric.violet::after { background: linear-gradient(90deg, transparent, var(--violet), transparent); }
+  .metric.green::after { background: linear-gradient(90deg, transparent, var(--green), transparent); }
+  .metric.amber::after { background: linear-gradient(90deg, transparent, var(--amber), transparent); }
+  .metric-label { color: var(--muted); font-size: 11px; letter-spacing: .5px; text-transform: uppercase; }
+  .metric-value { margin-top: 8px; font-size: 28px; font-weight: 800; letter-spacing: -.7px; line-height: 1; }
+  .metric-sub { margin-top: 7px; color: var(--faint); font-size: 10.5px; }
+  .overview-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .85fr); gap: 14px; align-items: start; }
+  .side-stack { display: grid; gap: 14px; }
+  .panel {
+    border-radius: var(--radius); border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(14, 23, 37, .92), rgba(8, 13, 22, .95));
+    box-shadow: 0 14px 38px rgba(0, 0, 0, .22); padding: 16px;
+  }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .panel-head h2 { margin: 0; font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+  .panel-head span { color: var(--faint); font-size: 10.5px; }
+  .schema-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+  .schema-card {
+    padding: 11px; border-radius: 11px; border: 1px solid #1a2b40; background: #0a121f;
+    cursor: pointer; transition: border-color .15s ease, transform .15s ease, background .15s ease;
+  }
+  .schema-card:hover { border-color: rgba(34, 211, 238, .5); background: #0d1827; transform: translateY(-2px); }
+  .sc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sc-name { font-family: var(--mono); font-weight: 700; font-size: 12px; color: #edf5ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc-kind { font-size: 9px; text-transform: uppercase; letter-spacing: .4px; color: var(--violet); border: 1px solid rgba(167, 139, 250, .3); border-radius: 999px; padding: 1px 6px; }
+  .sc-kind.table { color: var(--cyan); border-color: rgba(34, 211, 238, .3); }
+  .sc-schema { color: var(--faint); font-size: 10px; margin-top: 2px; }
+  .sc-stats { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; color: var(--muted); font-size: 10px; }
+  .sc-stats span { padding: 2px 6px; border-radius: 5px; background: #0e1928; border: 1px solid #17283d; }
+  .sc-cols { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 9px; }
+  .col-chip { font-family: var(--mono); font-size: 9.5px; color: #9db2c9; padding: 2px 5px; border-radius: 4px; background: #0d1827; border: 1px solid #172a40; }
+  .col-chip.pk { color: var(--amber); border-color: rgba(251, 191, 36, .28); }
+  .col-chip.more { color: var(--faint); }
+  .sc-foot { margin-top: 9px; color: var(--faint); font-size: 9.5px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-list { display: grid; gap: 9px; }
+  .bar-item { cursor: pointer; }
+  .bar-item:hover .bar-label { color: #fff; }
+  .bar-head { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-bottom: 4px; }
+  .bar-label { font-family: var(--mono); color: #c9dbef; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-val { color: var(--faint); flex: 0 0 auto; }
+  .bar-track { height: 5px; border-radius: 999px; background: #122031; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0891b2, var(--cyan)); }
+  .relation-list { display: grid; gap: 7px; max-height: 250px; overflow: auto; }
+  .relation-item { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; background: #0a1320; border: 1px solid #17283d; font-family: var(--mono); font-size: 10px; color: #b6cbe2; cursor: pointer; }
+  .relation-item:hover { border-color: rgba(96, 165, 250, .45); }
+  .relation-arrow { color: var(--violet); }
+  .vitals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .vital { padding: 8px 9px; border-radius: 9px; background: #0a1320; border: 1px solid #17283d; }
+  .vital span { display: block; color: var(--faint); font-size: 9.5px; text-transform: uppercase; letter-spacing: .4px; }
+  .vital b { display: block; margin-top: 3px; font-size: 12px; font-family: var(--mono); color: #d9e7f6; overflow-wrap: anywhere; }
+
+  /* Table view */
+  .table-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .table-title-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+  .table-title-line { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .table-title-line h1 { margin: 0; font-family: var(--mono); font-size: 22px; letter-spacing: -.4px; word-break: break-all; }
+  .table-sub { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; }
+  .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); background: #0b1522; color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+  .pill.cyan { color: var(--cyan); border-color: rgba(34, 211, 238, .35); background: rgba(8, 51, 68, .4); }
+  .pill.amber { color: var(--amber); border-color: rgba(251, 191, 36, .35); background: rgba(69, 46, 6, .35); }
+  .pill.violet { color: var(--violet); border-color: rgba(167, 139, 250, .35); background: rgba(46, 16, 101, .3); }
+  .table-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .table-tabs { display: flex; padding: 3px; border-radius: 10px; border: 1px solid var(--line); background: #070d16; }
+  .tab-btn { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-size: 11.5px; font-weight: 600; }
+  .tab-btn.active { background: #13253a; color: var(--text); }
+  .filter-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(10, 17, 28, .8); }
+  .filter-group { display: flex; align-items: flex-end; gap: 7px; flex-wrap: wrap; }
+  .filter-group .fg { display: grid; gap: 4px; }
+  .filter-group label { color: var(--faint); font-size: 9.5px; letter-spacing: .5px; text-transform: uppercase; }
+  .filter-group select, .filter-group input, .select-small {
+    padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line-2); background: #060b13; color: var(--text); font-size: 11.5px; outline: none;
+  }
+  .filter-group input { width: 170px; }
+  .filter-group select:focus, .filter-group input:focus, .select-small:focus { border-color: var(--cyan); }
+  .filter-group select:disabled, .filter-group input:disabled { opacity: .45; }
+  .filter-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .filter-summary { color: var(--faint); font-size: 10.5px; font-family: var(--mono); }
+  .grid-shell { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: rgba(8, 13, 22, .9); box-shadow: 0 16px 40px rgba(0,0,0,.22); }
+  .data-grid-scroll { overflow: auto; max-height: calc(100vh - 290px); min-height: 230px; }
+  .data-grid-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
+  .data-grid-scroll::-webkit-scrollbar-thumb { background: #26394f; border-radius: 9px; }
+  .data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+  .data-table th {
+    position: sticky; top: 0; z-index: 2; text-align: left; padding: 0;
+    background: #0c1624; border-bottom: 1px solid var(--line-2); white-space: nowrap;
+  }
+  .data-table th .th-btn {
+    width: 100%; display: flex; align-items: center; gap: 6px; padding: 9px 11px; border: 0; background: transparent;
+    color: #a9bfd7; font-family: var(--mono); font-size: 10.5px; font-weight: 700; text-align: left;
+  }
+  .data-table th .th-btn:hover { color: #fff; background: rgba(96,165,250,.07); }
+  .th-type { color: var(--faint); font-weight: 500; font-size: 9px; }
+  .th-sort { color: var(--cyan); font-size: 10px; margin-left: auto; }
+  .th-pk { color: var(--amber); font-size: 8.5px; border: 1px solid rgba(251,191,36,.3); border-radius: 4px; padding: 0 4px; }
+  .data-table td {
+    padding: 8px 11px; border-bottom: 1px solid #142131; max-width: 310px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+  }
+  .data-table tbody tr:hover td { background: rgba(96, 165, 250, .045); }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  .data-table .actions-col { position: sticky; right: 0; background: #0a121e; border-left: 1px solid #142131; width: 1%; padding: 6px 8px; }
+  .data-table tbody tr:hover .actions-col { background: #0d1927; }
+  .row-actions { display: flex; gap: 5px; }
+  .cell-null { color: #52677f; font-family: var(--mono); font-size: 10px; font-style: italic; }
+  .cell-num { color: #7dd3fc; font-family: var(--mono); font-size: 11px; }
+  .cell-bool { font-family: var(--mono); font-size: 10px; padding: 2px 6px; border-radius: 5px; }
+  .cell-bool.is-true { color: var(--green); background: rgba(6, 78, 59, .45); border: 1px solid rgba(52, 211, 153, .25); }
+  .cell-bool.is-false { color: #cbd5e1; background: #111c2b; border: 1px solid #223348; }
+  .cell-json { color: #c4b5fd; font-family: var(--mono); font-size: 10.5px; }
+  .cell-value { color: #d7e5f4; }
+  .grid-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--line); background: #0a111c; }
+  .footer-info { color: var(--muted); font-size: 11px; }
+  .footer-info b { color: var(--text); font-weight: 600; }
+  .pager { display: flex; align-items: center; gap: 5px; }
+  .pager button { min-width: 30px; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: #0b1420; color: var(--muted); font-size: 11px; }
+  .pager button:hover:not(:disabled) { border-color: #3b5778; color: var(--text); }
+  .pager button:disabled { opacity: .32; cursor: not-allowed; }
+  .pager-page { color: var(--faint); font-family: var(--mono); font-size: 10.5px; padding: 0 5px; }
+  .empty-state { padding: 52px 20px; text-align: center; color: var(--muted); }
+  .empty-state h3 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
+  .empty-state p { margin: 0; font-size: 12px; }
+  .structure-grid { display: grid; gap: 14px; }
+  .structure-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .structure-table th { text-align: left; padding: 8px 9px; color: var(--faint); font-size: 9.5px; text-transform: uppercase; letter-spacing: .5px; border-bottom: 1px solid var(--line); }
+  .structure-table td { padding: 8px 9px; border-bottom: 1px solid #142131; vertical-align: top; }
+  .struct-tag { display: inline-flex; margin: 1px 3px 1px 0; padding: 1px 5px; border-radius: 4px; background: #0e1b2b; border: 1px solid #1c3047; color: #a9bfd7; font-size: 9.5px; font-family: var(--mono); }
+  .struct-tag.pk { color: var(--amber); border-color: rgba(251,191,36,.3); }
+
+  /* Drawer */
+  .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(2, 5, 10, .66); backdrop-filter: blur(4px); }
+  .drawer {
+    position: absolute; inset: 0 0 0 auto; width: min(560px, 100%); height: 100%;
+    display: flex; flex-direction: column; border-left: 1px solid #2a4059;
+    background: linear-gradient(180deg, #0c1523, #070c15); box-shadow: -30px 0 80px rgba(0,0,0,.55);
+    animation: drawerIn .22s cubic-bezier(.2, .9, .25, 1);
+  }
+  @keyframes drawerIn { from { transform: translateX(28px); opacity: .6; } to { transform: none; opacity: 1; } }
+  .drawer-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .drawer-head h2 { margin: 0; font-size: 17px; }
+  .drawer-sub { margin-top: 4px; color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+  .drawer-close { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: #0b1420; color: var(--muted); font-size: 17px; line-height: 1; }
+  .drawer-close:hover { color: var(--text); border-color: #3b5778; }
+  .drawer-body { flex: 1 1 auto; overflow: auto; padding: 16px 20px 22px; }
+  .drawer-body::-webkit-scrollbar { width: 8px; }
+  .drawer-body::-webkit-scrollbar-thumb { background: #26394f; border-radius: 9px; }
+  .field-card { margin-bottom: 13px; padding: 11px; border-radius: 11px; border: 1px solid #192a3f; background: #09111d; }
+  .field-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 7px; }
+  .field-head label.f-name { font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: #e8f2ff; }
+  .field-type { color: var(--faint); font-family: var(--mono); font-size: 9.5px; }
+  .mini-badge { font-size: 8.5px; font-weight: 700; letter-spacing: .4px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line-2); color: var(--muted); }
+  .mini-badge.pk { color: var(--amber); border-color: rgba(251,191,36,.35); }
+  .mini-badge.req { color: var(--pink); border-color: rgba(244,114,182,.35); }
+  .null-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: 9.5px; cursor: pointer; user-select: none; }
+  .null-toggle input { accent-color: var(--cyan); width: 12px; height: 12px; }
+  .field-card input[type="text"], .field-card textarea, .field-card select {
+    width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line-2);
+    background: #050b13; color: var(--text); outline: none; font-size: 12px;
+  }
+  .field-card input[type="text"]:focus, .field-card textarea:focus, .field-card select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34,211,238,.09); }
+  .field-card textarea { min-height: 78px; resize: vertical; font-family: var(--mono); font-size: 11px; line-height: 1.5; }
+  .field-card input:disabled, .field-card textarea:disabled, .field-card select:disabled { opacity: .42; cursor: not-allowed; }
+  .field-hint { margin-top: 5px; color: var(--faint); font-size: 9.5px; font-family: var(--mono); overflow-wrap: anywhere; }
+  .drawer-error { margin-bottom: 12px; padding: 9px 11px; border-radius: 9px; border: 1px solid rgba(248,113,113,.35); background: rgba(69, 10, 10, .35); color: #fecaca; font-size: 11.5px; }
+  .drawer-foot { padding: 13px 20px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: #080e18; }
+  .drawer-foot-right { display: flex; gap: 8px; margin-left: auto; }
+
+  /* Confirm + toast */
+  .modal-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(2, 5, 10, .68); backdrop-filter: blur(4px); }
+  .confirm-modal { width: min(420px, 100%); padding: 22px; border-radius: 16px; border: 1px solid #2b4059; background: #0c1523; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+  .confirm-modal h3 { margin: 0 0 7px; font-size: 16px; }
+  .confirm-modal p { margin: 0 0 18px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 70; max-width: 380px;
+    padding: 11px 14px; border-radius: 10px; border: 1px solid #2a4059; border-left: 3px solid var(--cyan);
+    background: #0c1624; color: var(--text); font-size: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.55);
+    opacity: 0; transform: translateY(8px); transition: .2s ease; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.error { border-left-color: var(--red); }
+  .toast.ok { border-left-color: var(--green); }
+  .loading-line { padding: 18px; text-align: center; color: var(--faint); font-size: 11.5px; }
+
+  @media (max-width: 1050px) {
+    .metrics { grid-template-columns: 1fr 1fr; }
+    .overview-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 820px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar { position: static; height: auto; max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .table-list { max-height: 190px; }
+    .workspace { padding: 18px 14px 40px; }
+    .topbar { height: auto; min-height: 64px; padding: 10px 14px; flex-wrap: wrap; }
+    .topbar-center { order: 3; flex-basis: 100%; }
+    .data-grid-scroll { max-height: 60vh; }
+  }
+  @media (max-width: 560px) {
+    .metrics { grid-template-columns: 1fr; }
+    .table-header { flex-direction: column; }
+    .filter-bar { align-items: stretch; }
+    .filter-group { flex-direction: column; align-items: stretch; }
+    .filter-group input { width: 100%; }
+    .vitals-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div id="login" class="login-screen">
+  <div class="login-card">
+    <div class="login-logo">
+      <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/></svg>
+    </div>
+    <h1>DemicDB</h1>
+    <p>Live PostgreSQL replica and CRUD console for the entire RACoN database. Enter the same administrator token used by <code>/admin</code>.</p>
+    <label for="tokenInput">Administrator token</label>
+    <input id="tokenInput" type="password" placeholder="AUTH_TOKEN" autocomplete="off" spellcheck="false" />
+    <button class="btn primary" id="loginBtn" type="button">Connect to database</button>
+    <p id="loginError" class="login-error" role="alert"></p>
+    <p class="login-note">Every endpoint is served under <code>/api/v1/admin/demicdb</code> and requires the admin token. The token is kept in this browser tab only (sessionStorage).</p>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/></svg>
+      </div>
+      <div><b>DemicDB</b><span>PostgreSQL replica &amp; live CRUD</span></div>
+    </div>
+    <div class="topbar-center">
+      <span class="chip" id="dbChip">database <b>—</b></span>
+      <span class="chip" id="versionChip">version <b>—</b></span>
+      <span class="chip" id="sizeChip">size <b>—</b></span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn ghost" href="/admin">Admin</a>
+      <button class="btn ghost live-btn is-on" id="liveBtn" type="button"><span class="live-dot"></span> Live</button>
+      <button class="btn ghost" id="refreshBtn" type="button">Refresh</button>
+      <button class="btn ghost" id="lockBtn" type="button">Lock</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="sidebar-search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="tableSearch" type="search" placeholder="Search tables, views, columns…" autocomplete="off" />
+        </div>
+      </div>
+      <div class="sidebar-head"><span id="schemaGroupCount">Tables</span><span id="tableCount"></span></div>
+      <nav class="sidebar-nav">
+        <button class="nav-item active" id="overviewNav" type="button">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          Overview &amp; schema map
+        </button>
+      </nav>
+      <div id="tableList" class="table-list"></div>
+      <div class="sidebar-foot" id="sidebarFoot">Connecting…</div>
+    </aside>
+
+    <main class="workspace">
+      <section id="viewOverview" class="view">
+        <div class="hero">
+          <div>
+            <p class="kicker">Database observatory</p>
+            <h1>Whole database. Live.</h1>
+            <p class="hero-sub">Inspect every table, column and relationship — then create, edit and delete rows in real time.</p>
+          </div>
+          <div class="hero-actions"><button class="btn" id="overviewRefresh" type="button">Refresh snapshot</button></div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Tables</div>
+            <div class="metric-value" id="mTables">—</div>
+            <div class="metric-sub" id="mTablesSub">—</div>
+          </div>
+          <div class="metric violet">
+            <div class="metric-label">Total rows</div>
+            <div class="metric-value" id="mRows">—</div>
+            <div class="metric-sub" id="mRowsSub">—</div>
+          </div>
+          <div class="metric green">
+            <div class="metric-label">Database size</div>
+            <div class="metric-value" id="mSize">—</div>
+            <div class="metric-sub" id="mSizeSub">—</div>
+          </div>
+          <div class="metric amber">
+            <div class="metric-label">Connections</div>
+            <div class="metric-value" id="mConn">—</div>
+            <div class="metric-sub" id="mConnSub">—</div>
+          </div>
+        </div>
+
+        <div class="overview-grid">
+          <section class="panel">
+            <div class="panel-head"><h2>Schema map</h2><span id="schemaStats">—</span></div>
+            <div id="schemaMap" class="schema-map"></div>
+          </section>
+          <div class="side-stack">
+            <section class="panel">
+              <div class="panel-head"><h2>Largest tables</h2><span>by size</span></div>
+              <div id="largestTables" class="bar-list"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h2>Relationships</h2><span id="relationCount"></span></div>
+              <div id="relationsList" class="relation-list"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h2>Database vitals</h2><span id="vitalsUpdated"></span></div>
+              <div id="dbVitals" class="vitals-grid"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section id="viewTable" class="view hidden">
+        <div class="table-header">
+          <div class="table-title-wrap">
+            <button class="btn ghost small" id="backOverview" type="button">← Overview</button>
+            <div>
+              <div class="table-title-line">
+                <h1 id="tableTitle">—</h1>
+                <span class="pill cyan" id="tableKind">—</span>
+              </div>
+              <p class="table-sub" id="tableSub">—</p>
+            </div>
+          </div>
+          <div class="table-header-actions">
+            <div class="table-tabs">
+              <button class="tab-btn active" id="tabRows" type="button">Rows</button>
+              <button class="tab-btn" id="tabStructure" type="button">Structure</button>
+            </div>
+            <button class="btn primary" id="insertRowBtn" type="button">+ Insert row</button>
+          </div>
+        </div>
+
+        <div id="rowsPanel">
+          <div class="filter-bar">
+            <div class="filter-group">
+              <div class="fg"><label for="filterCol">Filter column</label><select id="filterCol"></select></div>
+              <div class="fg"><label for="filterOp">Operator</label><select id="filterOp">
+                <option value="contains">contains</option>
+                <option value="eq">=</option>
+                <option value="neq">≠</option>
+                <option value="gt">&gt;</option>
+                <option value="gte">≥</option>
+                <option value="lt">&lt;</option>
+                <option value="lte">≤</option>
+                <option value="starts">starts with</option>
+                <option value="ends">ends with</option>
+                <option value="is_null">is NULL</option>
+                <option value="not_null">is NOT NULL</option>
+              </select></div>
+              <div class="fg"><label for="filterVal">Value</label><input id="filterVal" type="text" placeholder="Filter value…" autocomplete="off" /></div>
+              <button class="btn small" id="applyFilter" type="button">Apply</button>
+              <button class="btn ghost small" id="clearFilter" type="button">Clear</button>
+            </div>
+            <div class="filter-right">
+              <span class="filter-summary" id="filterSummary"></span>
+              <select id="pageSize" class="select-small" aria-label="Rows per page">
+                <option value="25">25 / page</option>
+                <option value="50" selected>50 / page</option>
+                <option value="100">100 / page</option>
+                <option value="250">250 / page</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-shell">
+            <div id="dataGrid" class="data-grid-scroll"></div>
+            <div id="gridFooter" class="grid-footer"></div>
+          </div>
+        </div>
+        <div id="structurePanel" class="structure-grid hidden"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="drawerOverlay" class="overlay hidden">
+  <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawerTitle">Edit row</h2>
+        <div class="drawer-sub" id="drawerSub">—</div>
+      </div>
+      <button class="drawer-close" id="drawerClose" type="button" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <div id="drawerError" class="drawer-error hidden" role="alert"></div>
+      <div id="drawerFields"></div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn danger hidden" id="drawerDelete" type="button">Delete row</button>
+      <div class="drawer-foot-right">
+        <button class="btn ghost" id="drawerCancel" type="button">Cancel</button>
+        <button class="btn primary" id="drawerSave" type="button">Save row</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div id="confirmOverlay" class="modal-overlay hidden">
+  <div class="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle">Delete row?</h3>
+    <p id="confirmBody">This cannot be undone.</p>
+    <div class="confirm-actions">
+      <button class="btn ghost" id="confirmCancel" type="button">Cancel</button>
+      <button class="btn danger" id="confirmOk" type="button">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const API = "/api/v1/admin/demicdb";
+  const state = {
+    token: "",
+    live: true,
+    timer: null,
+    tick: 0,
+    view: "overview",
+    catalog: null,
+    overview: null,
+    table: null,
+    rowsData: null,
+    limit: 50,
+    offset: 0,
+    orderBy: null,
+    orderDir: "asc",
+    filter: { column: "", operator: "contains", value: "" },
+    tab: "rows",
+    editor: null,
+    confirmAction: null,
+    loadingRows: false,
+    filterSignature: "",
+  };
+
+  const svg = (paths, cls) => `<svg viewBox="0 0 24 24" class="${cls || ""}">${paths}</svg>`;
+  const ICON_EDIT = svg('<path d="M4 20h4l10-10-4-4L4 16v4Z"/><path d="m13.5 5.5 4 4"/>');
+  const ICON_DEL = svg('<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>');
+  const ICON_TABLE = svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>');
+  const ICON_VIEW = svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.5"/>');
+  const ICON_SEARCH = svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>');
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmtNum(value) {
+    if (value == null) return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    return n.toLocaleString();
+  }
+
+  function fmtBytes(value) {
+    if (value == null) return "—";
+    let n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(n >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
+  function fmtTime(value) {
+    if (!value) return "—";
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+  }
+
+  function fmtDuration(seconds) {
+    if (seconds == null) return "—";
+    const s = Number(seconds);
+    if (!Number.isFinite(s)) return "—";
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${Math.floor(s % 60)}s`;
+    return `${s.toFixed(1)}s`;
+  }
+
+  function toast(message, kind) {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = `toast show ${kind || ""}`;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => { el.className = `toast ${kind || ""}`; }, 3200);
+  }
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = Object.assign({}, opts.headers || {}, {
+      "X-RACON-TOKEN": state.token,
+      "Authorization": "Bearer " + state.token,
+    });
+    if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, Object.assign({}, opts, { headers, cache: "no-store" }));
+    const text = await response.text();
+    let data = null;
+    if (text) { try { data = JSON.parse(text); } catch (_) { data = text; } }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        const message = response.status === 403
+          ? "This token is not an administrator token."
+          : "Admin session expired. Enter the token again.";
+        lock(message);
+      }
+      const detail = (data && data.detail) || (data && data.error && data.error.message) || (typeof data === "string" ? data : response.statusText);
+      const error = new Error(String(detail || "Request failed").slice(0, 600));
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function showLogin(message) {
+    stopPolling();
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    $("loginError").textContent = message || "";
+    setTimeout(() => $("tokenInput").focus(), 30);
+  }
+
+  function lock(message) {
+    state.token = "";
+    state.catalog = null;
+    state.overview = null;
+    state.table = null;
+    state.rowsData = null;
+    closeDrawer();
+    closeConfirm();
+    sessionStorage.removeItem("racon_admin_token");
+    showLogin(message || "");
+  }
+
+  function stopPolling() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = null;
+  }
+
+  function startPolling() {
+    stopPolling();
+    state.timer = setInterval(tickLive, 4000);
+  }
+
+  async function tickLive() {
+    if (!state.live || !state.token || document.hidden) return;
+    try {
+      if (state.view === "overview") {
+        await loadOverviewData(true);
+      } else if (state.view === "table" && state.table) {
+        await loadRows(true);
+        state.tick += 1;
+        if (state.tick % 3 === 0) await loadCatalog(true);
+      }
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) return;
+    }
+  }
+
+  async function connect(token) {
+    state.token = token;
+    try {
+      const [overview, catalog] = await Promise.all([
+        api(`${API}/overview`),
+        api(`${API}/catalog`),
+      ]);
+      state.overview = overview;
+      state.catalog = catalog;
+      sessionStorage.setItem("racon_admin_token", token);
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      renderChrome();
+      renderSidebar();
+      const hash = decodeURIComponent(location.hash.slice(1));
+      if (hash && hash.includes(".")) {
+        const index = hash.indexOf(".");
+        await openTable(hash.slice(0, index), hash.slice(index + 1), { updateHash: false });
+      } else {
+        showOverview(false);
+      }
+      startPolling();
+    } catch (err) {
+      state.token = "";
+      sessionStorage.removeItem("racon_admin_token");
+      showLogin(err.message || "Could not connect.");
+    }
+  }
+
+  function renderChrome() {
+    const db = (state.overview && state.overview.database) || {};
+    const stats = (state.catalog && state.catalog.stats) || {};
+    $("dbChip").innerHTML = `database <b>${esc(db.name || "—")}</b>`;
+    $("versionChip").innerHTML = `version <b>${esc(String(db.version || "—").split(" on ")[0])}</b>`;
+    $("sizeChip").innerHTML = `size <b>${esc(db.size_pretty || fmtBytes(stats.size_total_bytes))}</b>`;
+    $("sidebarFoot").innerHTML = `<b>${esc(db.name || "—")}</b> · ${esc(String(db.version || "").split(" on ")[0] || "—")}<br>${esc(db.backend || "")} · ${esc(db.size_pretty || "—")} · ${esc(fmtNum(stats.rows_total))} rows`;
+  }
+
+  function allTables() {
+    return (state.catalog && state.catalog.tables) || [];
+  }
+
+  function findTable(schema, name) {
+    return allTables().find((table) => table.schema === schema && table.name === name) || null;
+  }
+
+  function searchQuery() {
+    return ($("tableSearch").value || "").trim().toLowerCase();
+  }
+
+  function tableMatches(table, query) {
+    if (!query) return true;
+    const hay = [
+      table.name,
+      table.schema,
+      table.kind,
+      ...(table.columns || []).map((column) => column.name),
+    ].join(" ").toLowerCase();
+    return hay.includes(query);
+  }
+
+  function renderSidebar() {
+    const tables = allTables();
+    const query = searchQuery();
+    const shown = tables.filter((table) => tableMatches(table, query));
+    $("tableCount").textContent = `${shown.length} / ${tables.length}`;
+    $("schemaGroupCount").textContent = `${tables.length} relations`;
+    const groups = new Map();
+    for (const table of shown) {
+      if (!groups.has(table.schema)) groups.set(table.schema, []);
+      groups.get(table.schema).push(table);
+    }
+    if (!shown.length) {
+      $("tableList").innerHTML = `<div class="loading-line">No tables match “${esc(query)}”.</div>`;
+    } else {
+      const html = [];
+      for (const [schema, items] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        html.push(`<div class="schema-label"><span>${esc(schema)}</span><span>${items.length}</span></div>`);
+        for (const table of items) {
+          const active = state.view === "table" && state.table && state.table.schema === table.schema && state.table.name === table.name;
+          html.push(`<button class="table-item${active ? " active" : ""}" type="button" data-schema="${esc(table.schema)}" data-table="${esc(table.name)}">
+            <span class="t-icon ${table.read_only ? "view" : ""}">${table.read_only ? "V" : "T"}</span>
+            <span class="t-main">
+              <span class="t-name">${esc(table.name)}</span>
+              <span class="t-meta">${esc(fmtNum(table.row_count))} rows · ${esc(fmtBytes(table.size_bytes))}</span>
+            </span>
+            <span class="t-count">${table.columns.length}c</span>
+          </button>`);
+        }
+      }
+      $("tableList").innerHTML = html.join("");
+    }
+    $("overviewNav").classList.toggle("active", state.view === "overview");
+  }
+
+  function showOverview(refresh) {
+    state.view = "overview";
+    state.table = null;
+    state.rowsData = null;
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    $("viewTable").classList.add("hidden");
+    $("viewOverview").classList.remove("hidden");
+    renderSidebar();
+    if (refresh !== false) loadOverviewData(false);
+    else renderOverview();
+  }
+
+  async function loadOverviewData(silent) {
+    try {
+      const [overview, catalog] = await Promise.all([
+        api(`${API}/overview`),
+        api(`${API}/catalog`),
+      ]);
+      state.overview = overview;
+      state.catalog = catalog;
+      renderChrome();
+      renderSidebar();
+      if (state.view === "overview") renderOverview();
+      if (state.table && state.rowsData) {
+        const meta = findTable(state.table.schema, state.table.name);
+        if (meta) {
+          state.rowsData.row_count = meta.row_count;
+          state.rowsData.size_bytes = meta.size_bytes;
+          renderTableHeader();
+          if (state.tab === "structure") renderStructure();
+        }
+      }
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403 && !silent) toast(err.message, "error");
+    }
+  }
+
+  async function loadCatalog(silent) {
+    try {
+      const catalog = await api(`${API}/catalog`);
+      state.catalog = catalog;
+      if (state.overview && catalog.database) state.overview.database = catalog.database;
+      renderSidebar();
+      renderChrome();
+      if (state.view === "overview") renderOverview();
+      if (state.table && state.rowsData) {
+        const meta = findTable(state.table.schema, state.table.name);
+        if (meta) {
+          state.rowsData.row_count = meta.row_count;
+          state.rowsData.size_bytes = meta.size_bytes;
+          renderTableHeader();
+          if (state.tab === "structure") renderStructure();
+        }
+      }
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403 && !silent) toast(err.message, "error");
+    }
+  }
+
+  function renderOverview() {
+    const db = (state.overview && state.overview.database) || {};
+    const catalog = state.catalog || {};
+    const stats = catalog.stats || {};
+    const tables = (catalog.tables || []);
+    $("mTables").textContent = fmtNum(stats.tables != null ? stats.tables : tables.filter((t) => !t.read_only).length);
+    $("mTablesSub").textContent = `${fmtNum(stats.views || 0)} views · ${fmtNum(stats.relations || 0)} relationships`;
+    $("mRows").textContent = fmtNum(stats.rows_total);
+    $("mRowsSub").textContent = `${fmtNum(tables.reduce((sum, t) => sum + t.columns.length, 0))} columns across ${fmtNum(tables.length)} relations`;
+    $("mSize").textContent = db.size_pretty || fmtBytes(stats.size_total_bytes);
+    $("mSizeSub").textContent = `${db.backend || "database"} · ${String(db.version || "").split(" on ")[0] || "—"}`;
+    $("mConn").textContent = db.connections != null ? `${db.connections} / ${db.max_connections || "—"}` : "—";
+    $("mConnSub").textContent = `${db.active_connections != null ? db.active_connections : 0} active · cache hit ${db.cache_hit_pct != null ? db.cache_hit_pct + "%" : "—"}`;
+
+    const query = searchQuery();
+    const mapped = tables.filter((table) => tableMatches(table, query));
+    $("schemaStats").textContent = `${mapped.length} of ${tables.length} relations`;
+    $("schemaMap").innerHTML = mapped.length ? mapped.map((table) => {
+      const pk = new Set(table.primary_key || []);
+      const shownCols = table.columns.slice(0, 5).map((column) =>
+        `<span class="col-chip${pk.has(column.name) ? " pk" : ""}">${esc(column.name)}</span>`
+      ).join("");
+      const more = table.columns.length > 5 ? `<span class="col-chip more">+${table.columns.length - 5}</span>` : "";
+      const pkText = (table.primary_key || []).length ? `PK ${table.primary_key.join(", ")}` : "no primary key";
+      const fkText = (table.foreign_keys || []).length ? ` · ${table.foreign_keys.length} FK` : "";
+      return `<div class="schema-card" data-schema="${esc(table.schema)}" data-table="${esc(table.name)}" tabindex="0" role="button">
+        <div class="sc-head">
+          <span class="sc-name">${esc(table.name)}</span>
+          <span class="sc-kind ${table.read_only ? "" : "table"}">${esc(table.kind)}</span>
+        </div>
+        <div class="sc-schema">${esc(table.schema)}</div>
+        <div class="sc-stats">
+          <span>${esc(fmtNum(table.row_count))} rows</span>
+          <span>${esc(fmtBytes(table.size_bytes))}</span>
+          <span>${esc(table.columns.length)} cols</span>
+        </div>
+        <div class="sc-cols">${shownCols}${more}</div>
+        <div class="sc-foot">${esc(pkText + fkText)}</div>
+      </div>`;
+    }).join("") : `<div class="loading-line">No relations match the search.</div>`;
+
+    const largest = [...tables]
+      .filter((table) => !table.read_only)
+      .sort((a, b) => (Number(b.size_bytes || 0) - Number(a.size_bytes || 0)) || (Number(b.row_count || 0) - Number(a.row_count || 0)))
+      .slice(0, 8);
+    const maxSize = Math.max(1, ...largest.map((table) => Number(table.size_bytes || table.row_count || 0)));
+    $("largestTables").innerHTML = largest.length ? largest.map((table) => {
+      const value = Number(table.size_bytes || table.row_count || 0);
+      const pct = Math.max(3, Math.min(100, (value / maxSize) * 100));
+      return `<div class="bar-item" data-schema="${esc(table.schema)}" data-table="${esc(table.name)}">
+        <div class="bar-head"><span class="bar-label">${esc(table.name)}</span><span class="bar-val">${esc(fmtBytes(table.size_bytes))} · ${esc(fmtNum(table.row_count))} rows</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+      </div>`;
+    }).join("") : `<div class="loading-line">No tables yet.</div>`;
+
+    const relations = [];
+    for (const table of tables) {
+      for (const fk of table.foreign_keys || []) {
+        const cols = (fk.columns || []).join(", ");
+        const refCols = (fk.referred_columns || []).join(", ");
+        relations.push(`<div class="relation-item" data-schema="${esc(table.schema)}" data-table="${esc(table.name)}">
+          <span>${esc(table.name)}.${esc(cols)}</span><span class="relation-arrow">→</span><span>${esc(fk.referred_table)}.${esc(refCols)}</span>
+        </div>`);
+      }
+    }
+    $("relationCount").textContent = `${relations.length}`;
+    $("relationsList").innerHTML = relations.length ? relations.slice(0, 60).join("") : `<div class="loading-line">No foreign keys.</div>`;
+
+    const vitals = [
+      ["Cache hit", db.cache_hit_pct != null ? `${db.cache_hit_pct}%` : "—"],
+      ["Commits", fmtNum(db.commits)],
+      ["Rollbacks", fmtNum(db.rollbacks)],
+      ["Deadlocks", fmtNum(db.deadlocks)],
+      ["Rows inserted", fmtNum(db.rows_inserted)],
+      ["Rows updated", fmtNum(db.rows_updated)],
+      ["Rows deleted", fmtNum(db.rows_deleted)],
+      ["Uptime", fmtDuration(db.uptime_seconds)],
+      ["Temp files", fmtNum(db.temp_files)],
+      ["Started", fmtTime(db.started_at)],
+    ];
+    $("dbVitals").innerHTML = vitals.map(([label, value]) =>
+      `<div class="vital"><span>${esc(label)}</span><b>${esc(value)}</b></div>`
+    ).join("");
+    $("vitalsUpdated").textContent = db.server_time ? "updated " + new Date(db.server_time).toLocaleTimeString() : "";
+  }
+
+  async function openTable(schema, name, options) {
+    const opts = options || {};
+    state.view = "table";
+    state.table = { schema, name };
+    state.offset = 0;
+    state.orderBy = null;
+    state.orderDir = "asc";
+    state.filter = { column: "", operator: "contains", value: "" };
+    state.filterSignature = "";
+    state.tab = "rows";
+    state.rowsData = null;
+    if (opts.updateHash !== false) {
+      history.replaceState(null, "", "#" + encodeURIComponent(`${schema}.${name}`));
+    }
+    $("viewOverview").classList.add("hidden");
+    $("viewTable").classList.remove("hidden");
+    $("tableTitle").textContent = name;
+    $("tableKind").textContent = "loading";
+    $("tableKind").className = "pill cyan";
+    $("tableSub").textContent = `${schema}.${name} · loading…`;
+    $("dataGrid").innerHTML = `<div class="loading-line">Loading rows…</div>`;
+    $("gridFooter").innerHTML = "";
+    $("filterSummary").textContent = "";
+    $("filterCol").innerHTML = "";
+    $("filterVal").value = "";
+    $("filterOp").value = "contains";
+    $("structurePanel").innerHTML = "";
+    setTableTab("rows", false);
+    renderSidebar();
+    await loadRows(false);
+  }
+
+  function setTableTab(tab, render) {
+    state.tab = tab;
+    $("tabRows").classList.toggle("active", tab === "rows");
+    $("tabStructure").classList.toggle("active", tab === "structure");
+    $("rowsPanel").classList.toggle("hidden", tab !== "rows");
+    $("structurePanel").classList.toggle("hidden", tab !== "structure");
+    if (tab === "structure" && render !== false && state.rowsData) renderStructure();
+  }
+
+  async function loadRows(silent) {
+    if (!state.table || state.loadingRows) return;
+    state.loadingRows = true;
+    const params = new URLSearchParams({
+      limit: String(state.limit),
+      offset: String(state.offset),
+      order_dir: state.orderDir,
+    });
+    if (state.orderBy) params.set("order_by", state.orderBy);
+    if (state.filter.column) {
+      params.set("filter_col", state.filter.column);
+      params.set("filter_op", state.filter.operator);
+      if (!["is_null", "not_null"].includes(state.filter.operator)) params.set("filter_value", state.filter.value);
+    }
+    try {
+      const data = await api(
+        `${API}/tables/${encodeURIComponent(state.table.schema)}/${encodeURIComponent(state.table.name)}/rows?${params.toString()}`
+      );
+      state.rowsData = data;
+      state.orderBy = data.order_by;
+      state.orderDir = data.order_dir;
+      state.offset = data.offset;
+      state.limit = data.limit;
+      renderTableHeader();
+      renderFilterBar();
+      if (state.tab === "rows") renderGrid();
+      else renderStructure();
+      renderFooter();
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403) {
+        if (!silent) toast(err.message, "error");
+        $("dataGrid").innerHTML = `<div class="empty-state"><h3>Could not load rows</h3><p>${esc(err.message)}</p></div>`;
+        $("gridFooter").innerHTML = "";
+      }
+    } finally {
+      state.loadingRows = false;
+    }
+  }
+
+  function renderTableHeader() {
+    const data = state.rowsData;
+    if (!data) return;
+    $("tableTitle").textContent = data.table;
+    $("tableKind").textContent = data.read_only ? data.kind : data.kind;
+    $("tableKind").className = `pill ${data.read_only ? "violet" : "cyan"}`;
+    $("tableSub").textContent = `${data.schema}.${data.table} · ${fmtNum(data.row_count)} rows · ${fmtBytes(data.size_bytes)} · ${data.columns.length} columns${data.read_only ? " · read-only" : ""}`;
+    $("insertRowBtn").classList.toggle("hidden", Boolean(data.read_only));
+  }
+
+  function renderFilterBar() {
+    const data = state.rowsData;
+    if (!data) return;
+    const signature = data.columns.map((c) => `${c.name}:${c.type_sql}`).join("|");
+    if (signature !== state.filterSignature) {
+      state.filterSignature = signature;
+      $("filterCol").innerHTML = `<option value="">No filter</option>` +
+        data.columns.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("");
+      $("filterCol").value = state.filter.column;
+    }
+    if (document.activeElement !== $("filterCol")) $("filterCol").value = state.filter.column || "";
+    if (document.activeElement !== $("filterOp")) $("filterOp").value = state.filter.operator || "contains";
+    if (document.activeElement !== $("filterVal")) $("filterVal").value = state.filter.value || "";
+    updateFilterInputState();
+    const active = state.filter.column;
+    $("filterSummary").textContent = active
+      ? `filter active · ${data.total.toLocaleString()} matching rows`
+      : "";
+  }
+
+  function updateFilterInputState() {
+    const op = $("filterOp").value;
+    const noValue = op === "is_null" || op === "not_null";
+    $("filterVal").disabled = noValue;
+    if (noValue) $("filterVal").value = "";
+  }
+
+  function sortHeader(col) {
+    if (!state.rowsData) return;
+    if (state.orderBy === col.name) {
+      state.orderDir = state.orderDir === "asc" ? "desc" : "asc";
+    } else {
+      state.orderBy = col.name;
+      state.orderDir = "asc";
+    }
+    state.offset = 0;
+    loadRows(false);
+  }
+
+  function renderCell(value, column) {
+    if (value === null || value === undefined) return `<span class="cell-null">NULL</span>`;
+    if (typeof value === "boolean") {
+      return `<span class="cell-bool ${value ? "is-true" : "is-false"}">${value ? "true" : "false"}</span>`;
+    }
+    if (typeof value === "number") {
+      return `<span class="cell-num">${esc(String(value))}</span>`;
+    }
+    let text;
+    let isJson = false;
+    if (typeof value === "object") {
+      text = JSON.stringify(value);
+      isJson = true;
+    } else {
+      text = String(value);
+      const udt = String((column && (column.udt_name || column.type_sql)) || "").toLowerCase();
+      isJson = udt === "json" || udt === "jsonb";
+    }
+    const display = text.length > 190 ? text.slice(0, 190) + "…" : text;
+    const title = text.length > 900 ? text.slice(0, 900) + "…" : text;
+    return `<span class="cell-value${isJson ? " cell-json" : ""}" title="${esc(title)}">${esc(display)}</span>`;
+  }
+
+  function renderGrid() {
+    const data = state.rowsData;
+    if (!data) return;
+    if (!data.rows.length) {
+      $("dataGrid").innerHTML = `<div class="empty-state"><h3>${data.total ? "No rows on this page" : "No rows"}</h3><p>${data.read_only ? "This view has no rows for the current filter." : "Insert a row or clear the filter to see more."}</p></div>`;
+      return;
+    }
+    const columns = data.columns;
+    const header = columns.map((column) => {
+      const sorted = state.orderBy === column.name;
+      const arrow = sorted ? (state.orderDir === "asc" ? "↑" : "↓") : "";
+      return `<th>
+        <button class="th-btn" type="button" data-sort-col="${esc(column.name)}" title="Sort by ${esc(column.name)}">
+          ${column.primary_key ? `<span class="th-pk">PK</span>` : ""}
+          <span>${esc(column.name)}</span>
+          <span class="th-type">${esc(column.type_sql)}</span>
+          <span class="th-sort">${arrow}</span>
+        </button>
+      </th>`;
+    }).join("");
+    const showActions = !data.read_only && data.has_rowid;
+    const body = data.rows.map((row, index) => {
+      const cells = columns.map((column) => `<td>${renderCell(row.values[column.name], column)}</td>`).join("");
+      const actions = showActions ? `<td class="actions-col"><div class="row-actions">
+          <button class="btn icon" type="button" data-action="edit" data-row-index="${index}" title="Edit row">${ICON_EDIT}</button>
+          <button class="btn icon danger" type="button" data-action="delete" data-row-index="${index}" title="Delete row">${ICON_DEL}</button>
+        </div></td>` : (showActions === false ? `<td class="actions-col"></td>` : "");
+      return `<tr>${cells}${showActions ? actions : ""}</tr>`;
+    }).join("");
+    $("dataGrid").innerHTML = `<table class="data-table">
+      <thead><tr>${header}${showActions ? `<th class="actions-col"><span class="th-type">actions</span></th>` : ""}</tr></thead>
+      <tbody>${body}</tbody>
+    </table>`;
+  }
+
+  function renderFooter() {
+    const data = state.rowsData;
+    if (!data) return;
+    const total = Number(data.total || 0);
+    const limit = Number(data.limit || 50);
+    const offset = Number(data.offset || 0);
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.floor(offset / limit) + 1;
+    const start = total ? offset + 1 : 0;
+    const end = Math.min(offset + limit, total);
+    $("gridFooter").innerHTML = `
+      <span class="footer-info">Showing <b>${fmtNum(start)}–${fmtNum(end)}</b> of <b>${fmtNum(total)}</b>${data.filter && data.filter.column ? " matching rows" : " rows"}</span>
+      <div class="pager">
+        <button type="button" data-page="first" ${page <= 1 ? "disabled" : ""}>«</button>
+        <button type="button" data-page="prev" ${page <= 1 ? "disabled" : ""}>‹</button>
+        <span class="pager-page">Page ${page} / ${pages}</span>
+        <button type="button" data-page="next" ${page >= pages ? "disabled" : ""}>›</button>
+        <button type="button" data-page="last" ${page >= pages ? "disabled" : ""}>»</button>
+      </div>`;
+  }
+
+  function renderStructure() {
+    const data = state.rowsData;
+    if (!data) return;
+    const columnsRows = data.columns.map((column) => `
+      <tr>
+        <td><code>${esc(column.name)}</code>${column.primary_key ? ` <span class="struct-tag pk">PK</span>` : ""}</td>
+        <td><code>${esc(column.type_sql)}</code></td>
+        <td>${column.nullable ? "NULL" : "NOT NULL"}</td>
+        <td class="mono">${esc(column.default || "—")}</td>
+        <td>${column.generated ? "generated" : (column.identity ? `identity ${esc(column.identity)}` : (column.editable ? "editable" : "read-only"))}</td>
+      </tr>`).join("");
+    const fks = (data.foreign_keys || []).length
+      ? data.foreign_keys.map((fk) => `<div class="relation-item" data-schema="${esc(fk.referred_schema || data.schema)}" data-table="${esc(fk.referred_table || "")}">
+          <span>(${esc((fk.columns || []).join(", "))})</span><span class="relation-arrow">→</span><span>${esc(fk.referred_table)}(${esc((fk.referred_columns || []).join(", "))})</span>
+        </div>`).join("")
+      : `<div class="loading-line">No foreign keys on this relation.</div>`;
+    const indexes = (data.indexes || []).length
+      ? `<table class="structure-table"><thead><tr><th>Name</th><th>Columns</th><th>Unique</th></tr></thead><tbody>
+          ${data.indexes.map((index) => `<tr><td><code>${esc(index.name || "—")}</code></td><td>${esc((index.columns || []).join(", "))}</td><td>${index.unique ? "yes" : "no"}</td></tr>`).join("")}
+        </tbody></table>`
+      : `<div class="loading-line">No indexes reported.</div>`;
+    $("structurePanel").innerHTML = `
+      <section class="panel">
+        <div class="panel-head"><h2>Relation info</h2><span>${esc(data.schema)}.${esc(data.table)}</span></div>
+        <div class="vitals-grid">
+          <div class="vital"><span>Kind</span><b>${esc(data.kind)}</b></div>
+          <div class="vital"><span>Rows</span><b>${esc(fmtNum(data.row_count))}</b></div>
+          <div class="vital"><span>Size</span><b>${esc(fmtBytes(data.size_bytes))}</b></div>
+          <div class="vital"><span>Primary key</span><b>${esc((data.primary_key || []).join(", ") || "none")}</b></div>
+        </div>
+        ${data.comment ? `<p class="table-sub" style="margin-top:10px">${esc(data.comment)}</p>` : ""}
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Columns</h2><span>${data.columns.length}</span></div>
+        <div style="overflow:auto"><table class="structure-table"><thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>Default</th><th>Mode</th></tr></thead><tbody>${columnsRows}</tbody></table></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Foreign keys</h2><span>${(data.foreign_keys || []).length}</span></div>
+        <div class="relation-list">${fks}</div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Indexes</h2><span>${(data.indexes || []).length}</span></div>
+        <div style="overflow:auto">${indexes}</div>
+      </section>`;
+  }
+
+  function fieldKind(column) {
+    const type = String(column.type_sql || column.type || "").toLowerCase();
+    if (type.includes("bool")) return "boolean";
+    if (type.includes("json")) return "json";
+    if (type.includes("timestamp") || type.includes("date") || type.includes("time")) return "datetime";
+    if (type.includes("text")) return "long";
+    return "text";
+  }
+
+  function openDrawer(mode, row) {
+    const data = state.rowsData;
+    if (!data) return;
+    if (data.read_only) { toast("Views are read-only", "error"); return; }
+    state.editor = { mode, row: row || null, columns: data.columns };
+    $("drawerTitle").textContent = mode === "insert" ? "Insert row" : "Edit row";
+    $("drawerSub").textContent = `${data.schema}.${data.table}${row ? " · " + (row.rowid != null ? row.rowid : "") : ""}`;
+    $("drawerError").classList.add("hidden");
+    $("drawerError").textContent = "";
+    $("drawerDelete").classList.toggle("hidden", !(mode === "edit" && row && row.rowid != null));
+    $("drawerSave").disabled = false;
+    $("drawerSave").textContent = mode === "insert" ? "Insert row" : "Save row";
+    const fields = [];
+    data.columns.forEach((column, index) => {
+      if (!column.editable) {
+        if (mode === "insert") return;
+        const value = row.values[column.name];
+        fields.push(`<div class="field-card" data-col-index="${index}">
+          <div class="field-head"><label class="f-name">${esc(column.name)}</label><span class="field-type">${esc(column.type_sql)}</span>
+            <span class="mini-badge">read-only</span></div>
+          <input type="text" disabled value="${esc(value == null ? "" : (typeof value === "object" ? JSON.stringify(value) : String(value)))}" />
+        </div>`);
+        return;
+      }
+      const kind = fieldKind(column);
+      const value = mode === "edit" && row ? row.values[column.name] : undefined;
+      const isNull = mode === "edit" && row ? value === null : false;
+      const placeholder = column.default ? `default: ${column.default}` : (column.nullable ? "NULL" : "required");
+      const valueText = value == null ? "" : (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value));
+      let control;
+      if (kind === "boolean") {
+        const options = [];
+        if (mode === "insert") options.push(`<option value="__omit__">Use default / NULL</option>`);
+        options.push(`<option value="true"${mode === "edit" && value === true ? " selected" : ""}>true</option>`);
+        options.push(`<option value="false"${mode === "edit" && value === false ? " selected" : ""}>false</option>`);
+        control = `<select data-field="${esc(column.name)}"${isNull ? " disabled" : ""}>${options.join("")}</select>`;
+      } else if (kind === "long" || kind === "json") {
+        control = `<textarea data-field="${esc(column.name)}" placeholder="${esc(placeholder)}"${isNull ? " disabled" : ""}>${esc(valueText)}</textarea>`;
+      } else {
+        control = `<input type="text" data-field="${esc(column.name)}" value="${esc(valueText)}" placeholder="${esc(placeholder)}" autocomplete="off"${isNull ? " disabled" : ""} />`;
+      }
+      const flags = [
+        column.primary_key ? `<span class="mini-badge pk">PK</span>` : "",
+        !column.nullable ? `<span class="mini-badge req">NOT NULL</span>` : "",
+        kind === "json" ? `<span class="mini-badge">JSON</span>` : "",
+      ].filter(Boolean).join("");
+      const nullToggle = column.nullable
+        ? `<label class="null-toggle"><input type="checkbox" data-null="${esc(column.name)}"${isNull ? " checked" : ""} /> NULL</label>`
+        : "";
+      fields.push(`<div class="field-card" data-col-index="${index}">
+        <div class="field-head">
+          <label class="f-name">${esc(column.name)}</label>
+          <span class="field-type">${esc(column.type_sql)}</span>
+          ${flags}
+          ${nullToggle}
+        </div>
+        ${control}
+        ${column.default ? `<div class="field-hint">default: ${esc(column.default)}</div>` : ""}
+      </div>`);
+    });
+    $("drawerFields").innerHTML = fields.join("");
+    $("drawerOverlay").classList.remove("hidden");
+    const first = $("drawerFields").querySelector("input[data-field], textarea[data-field], select[data-field]");
+    if (first) setTimeout(() => first.focus(), 40);
+  }
+
+  function closeDrawer() {
+    state.editor = null;
+    $("drawerOverlay").classList.add("hidden");
+  }
+
+  function collectEditorValues() {
+    const editor = state.editor;
+    if (!editor) return {};
+    const values = {};
+    const insert = editor.mode === "insert";
+    for (const card of $("drawerFields").querySelectorAll("[data-col-index]")) {
+      const index = Number(card.getAttribute("data-col-index"));
+      const column = editor.columns[index];
+      if (!column || !column.editable) continue;
+      const nullBox = card.querySelector('[data-null]');
+      const input = card.querySelector("[data-field]");
+      if (!input) continue;
+      const isNull = Boolean(nullBox && nullBox.checked);
+      if (isNull) {
+        values[column.name] = null;
+        continue;
+      }
+      const kind = fieldKind(column);
+      if (kind === "boolean") {
+        if (input.value === "__omit__") {
+          if (!column.nullable && !column.has_default) throw new Error(`${column.name} is required`);
+          continue;
+        }
+        values[column.name] = input.value === "true";
+        continue;
+      }
+      const raw = input.value;
+      if (insert && raw === "") {
+        if (column.has_default || column.nullable) continue;
+        throw new Error(`${column.name} is required`);
+      }
+      if (kind === "json") {
+        if (raw.trim() === "" && !insert) {
+          if (column.nullable) { values[column.name] = null; continue; }
+          throw new Error(`${column.name} requires valid JSON`);
+        }
+        try {
+          JSON.parse(raw);
+        } catch (_) {
+          throw new Error(`${column.name} must be valid JSON`);
+        }
+      }
+      values[column.name] = raw;
+    }
+    return values;
+  }
+
+  async function saveDrawer() {
+    const editor = state.editor;
+    if (!editor || !state.table) return;
+    const errorBox = $("drawerError");
+    errorBox.classList.add("hidden");
+    let values;
+    try {
+      values = collectEditorValues();
+    } catch (err) {
+      errorBox.textContent = err.message;
+      errorBox.classList.remove("hidden");
+      return;
+    }
+    $("drawerSave").disabled = true;
+    try {
+      const base = `${API}/tables/${encodeURIComponent(state.table.schema)}/${encodeURIComponent(state.table.name)}/rows`;
+      if (editor.mode === "insert") {
+        await api(base, { method: "POST", body: JSON.stringify({ values }) });
+        toast("Row inserted", "ok");
+      } else {
+        await api(base, { method: "PATCH", body: JSON.stringify({ rowid: editor.row.rowid, values }) });
+        toast("Row updated", "ok");
+      }
+      closeDrawer();
+      await loadRows(true);
+      await loadCatalog(true);
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove("hidden");
+      }
+    } finally {
+      $("drawerSave").disabled = false;
+    }
+  }
+
+  function openConfirm(title, body, okLabel, action) {
+    state.confirmAction = action;
+    $("confirmTitle").textContent = title;
+    $("confirmBody").textContent = body;
+    $("confirmOk").textContent = okLabel || "Confirm";
+    $("confirmOk").disabled = false;
+    $("confirmOverlay").classList.remove("hidden");
+  }
+
+  function closeConfirm() {
+    state.confirmAction = null;
+    $("confirmOverlay").classList.add("hidden");
+  }
+
+  async function runConfirm() {
+    const action = state.confirmAction;
+    if (!action) return;
+    $("confirmOk").disabled = true;
+    try {
+      await action();
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403) toast(err.message, "error");
+    } finally {
+      closeConfirm();
+    }
+  }
+
+  function deleteRow(row, closeAfter) {
+    if (!state.table || !state.rowsData || !row) return;
+    const label = `${state.rowsData.schema}.${state.rowsData.table}`;
+    openConfirm(
+      "Delete row?",
+      `Delete this row from ${label}? This action is permanent.`,
+      "Delete",
+      async () => {
+        await api(`${API}/tables/${encodeURIComponent(state.table.schema)}/${encodeURIComponent(state.table.name)}/rows`, {
+          method: "DELETE",
+          body: JSON.stringify({ rowid: row.rowid }),
+        });
+        toast("Row deleted", "ok");
+        if (closeAfter) closeDrawer();
+        if (state.offset > 0 && state.rowsData.rows.length === 1) {
+          state.offset = Math.max(0, state.offset - state.limit);
+        }
+        await loadRows(true);
+        await loadCatalog(true);
+      }
+    );
+  }
+
+  // Event wiring
+  $("loginBtn").addEventListener("click", () => {
+    const token = $("tokenInput").value.trim();
+    if (!token) { $("loginError").textContent = "Enter the administrator token."; return; }
+    $("loginError").textContent = "";
+    connect(token);
+  });
+  $("tokenInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") $("loginBtn").click();
+  });
+  $("lockBtn").addEventListener("click", () => lock(""));
+  $("liveBtn").addEventListener("click", () => {
+    state.live = !state.live;
+    $("liveBtn").classList.toggle("is-on", state.live);
+    $("liveBtn").innerHTML = `<span class="live-dot"></span> ${state.live ? "Live" : "Paused"}`;
+    toast(state.live ? "Live updates enabled" : "Live updates paused");
+    if (state.live) tickLive();
+  });
+  $("refreshBtn").addEventListener("click", async () => {
+    if (state.view === "overview") await loadOverviewData(false);
+    else if (state.view === "table") await Promise.all([loadRows(false), loadCatalog(true)]);
+  });
+  $("overviewRefresh").addEventListener("click", () => loadOverviewData(false));
+  $("overviewNav").addEventListener("click", () => showOverview(true));
+  $("backOverview").addEventListener("click", () => showOverview(true));
+  $("tableSearch").addEventListener("input", () => {
+    renderSidebar();
+    if (state.view === "overview") renderOverview();
+  });
+  $("tableList").addEventListener("click", (event) => {
+    const item = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (item) openTable(item.getAttribute("data-schema"), item.getAttribute("data-table"));
+  });
+  $("schemaMap").addEventListener("click", (event) => {
+    const card = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (card) openTable(card.getAttribute("data-schema"), card.getAttribute("data-table"));
+  });
+  $("schemaMap").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const card = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (card) { event.preventDefault(); openTable(card.getAttribute("data-schema"), card.getAttribute("data-table")); }
+  });
+  $("largestTables").addEventListener("click", (event) => {
+    const item = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (item) openTable(item.getAttribute("data-schema"), item.getAttribute("data-table"));
+  });
+  $("relationsList").addEventListener("click", (event) => {
+    const item = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (item) openTable(item.getAttribute("data-schema"), item.getAttribute("data-table"));
+  });
+  $("structurePanel").addEventListener("click", (event) => {
+    const item = event.target.closest ? event.target.closest("[data-schema][data-table]") : null;
+    if (item) openTable(item.getAttribute("data-schema"), item.getAttribute("data-table"));
+  });
+  $("tabRows").addEventListener("click", () => setTableTab("rows"));
+  $("tabStructure").addEventListener("click", () => setTableTab("structure"));
+  $("insertRowBtn").addEventListener("click", () => openDrawer("insert", null));
+  $("filterOp").addEventListener("change", updateFilterInputState);
+  $("applyFilter").addEventListener("click", () => {
+    const column = $("filterCol").value;
+    const operator = $("filterOp").value;
+    const value = $("filterVal").value;
+    if (!column) {
+      state.filter = { column: "", operator: "contains", value: "" };
+    } else {
+      state.filter = { column, operator, value };
+    }
+    state.offset = 0;
+    loadRows(false);
+  });
+  $("clearFilter").addEventListener("click", () => {
+    state.filter = { column: "", operator: "contains", value: "" };
+    $("filterCol").value = "";
+    $("filterOp").value = "contains";
+    $("filterVal").value = "";
+    updateFilterInputState();
+    state.offset = 0;
+    loadRows(false);
+  });
+  $("pageSize").addEventListener("change", () => {
+    state.limit = Number($("pageSize").value || 50);
+    state.offset = 0;
+    loadRows(false);
+  });
+  $("dataGrid").addEventListener("click", (event) => {
+    const sortBtn = event.target.closest ? event.target.closest("[data-sort-col]") : null;
+    if (sortBtn) {
+      const column = state.rowsData && state.rowsData.columns.find((c) => c.name === sortBtn.getAttribute("data-sort-col"));
+      if (column) sortHeader(column);
+      return;
+    }
+    const action = event.target.closest ? event.target.closest("[data-action]") : null;
+    if (!action) return;
+    const index = Number(action.getAttribute("data-row-index"));
+    const row = state.rowsData && state.rowsData.rows[index];
+    if (!row) return;
+    if (action.getAttribute("data-action") === "edit") openDrawer("edit", row);
+    else if (action.getAttribute("data-action") === "delete") deleteRow(row, false);
+  });
+  $("gridFooter").addEventListener("click", (event) => {
+    const button = event.target.closest ? event.target.closest("[data-page]") : null;
+    if (!button || button.disabled || !state.rowsData) return;
+    const total = Number(state.rowsData.total || 0);
+    const pages = Math.max(1, Math.ceil(total / state.limit));
+    const page = Math.floor(state.offset / state.limit) + 1;
+    let next = page;
+    const which = button.getAttribute("data-page");
+    if (which === "first") next = 1;
+    else if (which === "prev") next = Math.max(1, page - 1);
+    else if (which === "next") next = Math.min(pages, page + 1);
+    else if (which === "last") next = pages;
+    state.offset = (next - 1) * state.limit;
+    loadRows(false);
+  });
+  $("drawerFields").addEventListener("change", (event) => {
+    const box = event.target;
+    if (box.matches && box.matches("[data-null]")) {
+      const card = box.closest("[data-col-index]");
+      const input = card && card.querySelector("[data-field]");
+      if (input) input.disabled = box.checked;
+    }
+  });
+  $("drawerClose").addEventListener("click", closeDrawer);
+  $("drawerCancel").addEventListener("click", closeDrawer);
+  $("drawerOverlay").addEventListener("click", (event) => { if (event.target === $("drawerOverlay")) closeDrawer(); });
+  $("drawerSave").addEventListener("click", saveDrawer);
+  $("drawerDelete").addEventListener("click", () => {
+    if (state.editor && state.editor.row) deleteRow(state.editor.row, true);
+  });
+  $("confirmCancel").addEventListener("click", closeConfirm);
+  $("confirmOk").addEventListener("click", runConfirm);
+  $("confirmOverlay").addEventListener("click", (event) => { if (event.target === $("confirmOverlay")) closeConfirm(); });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("confirmOverlay").classList.contains("hidden")) closeConfirm();
+    else if (!$("drawerOverlay").classList.contains("hidden")) closeDrawer();
+  });
+
+  // Boot
+  const params = new URLSearchParams(location.search);
+  const urlToken = params.get("token");
+  if (urlToken) {
+    sessionStorage.setItem("racon_admin_token", urlToken);
+    params.delete("token");
+    const query = params.toString();
+    history.replaceState(null, "", location.pathname + (query ? "?" + query : "") + location.hash);
+  }
+  const stored = urlToken || sessionStorage.getItem("racon_admin_token") || "";
+  if (stored) {
+    $("tokenInput").value = stored;
+    connect(stored);
+  } else {
+    showLogin("");
+  }
+})();
+</script>
+</body>
+</html>

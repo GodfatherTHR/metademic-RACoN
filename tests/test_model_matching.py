@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from racon.models.catalog import CatalogEntry, ModelFile, build_catalog
-from racon.models.matching import entry_fit, suggest_models, tier_for_hardware
+from racon.models.matching import entry_fit, recommended_tier, suggest_models, tier_for_hardware
 
 
 def test_tier_boundaries_use_measured_vram_only():
@@ -39,12 +39,34 @@ def test_entry_fit_reports_missing_measurements_instead_of_guessing():
     assert fits["gpu_accelerated"] is True
 
 
+def test_recommended_tier_uses_ram_for_cpu_workers():
+    # tier_for_hardware stays VRAM-only (scheduler placement), while
+    # recommended_tier tells a CPU worker owner which catalog tier fits.
+    assert tier_for_hardware(32768, None) == "cpu"
+    assert recommended_tier(32768, None) == "medium_gpu"
+    assert recommended_tier(16384, None) == "low_gpu"
+    assert recommended_tier(4096, None) == "cpu"
+    # A GPU machine with little RAM must not be offered RAM-hungry tiers.
+    assert recommended_tier(4096, 16384) == "low_gpu"
+    assert recommended_tier(4096, 6000) == "low_gpu"
+    assert recommended_tier(32768, 12288) == "medium_gpu"
+    assert recommended_tier(65536, 32768) == "high_gpu"
+
+
 def test_suggestions_prefer_the_tier_for_the_measured_hardware():
     entries = build_catalog()
 
+    # 32 GB RAM, no measured GPU: RAM-aware suggestions may offer up to the
+    # medium tier (CPU offload still runs), never high_gpu monsters first.
     cpu = suggest_models(entries, 32768, None, limit=4)
     assert cpu
-    assert all(item["hardware_tier"] == "cpu" for item in cpu)
+    assert all(item["hardware_tier"] in ("cpu", "low_gpu", "medium_gpu") for item in cpu)
+    assert cpu[0]["hardware_tier"] in ("medium_gpu", "low_gpu", "cpu")
+
+    # Small RAM, no GPU: strictly cpu tier.
+    tiny = suggest_models(entries, 4096, None, limit=4)
+    assert tiny
+    assert all(item["hardware_tier"] == "cpu" for item in tiny)
 
     medium = suggest_models(entries, 32768, 12288, limit=2)
     assert medium[0]["id"] == "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M"

@@ -27,15 +27,20 @@ def test_write_and_load_client_config(monkeypatch, tmp_path):
     target = tmp_path / "client.json"
     monkeypatch.setenv("RACON_CLIENT_CONFIG", str(target))
 
-    write_client_config("https://racon.example/", "rk_client_test", path=target)
+    write_client_config(
+        "https://racon.example/", "rk_client_test", path=target,
+        coordinator_url="https://racon.example/",
+    )
     config = load_client_config()
 
     assert config.api_base == "https://racon.example"
     assert config.auth_token == "rk_client_test"
+    assert config.coordinator_url == "https://racon.example"
     assert config.source == str(target)
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "api_base": "https://racon.example",
         "auth_token": "rk_client_test",
+        "coordinator_url": "https://racon.example",
     }
 
 
@@ -67,6 +72,27 @@ def test_pyinstaller_bundle_config_is_found(monkeypatch, tmp_path):
 
     assert config.api_base == "https://bundle.example"
     assert config.auth_token == "rk_bundle"
+
+
+def test_coordinator_url_is_parsed_from_client_json(monkeypatch, tmp_path):
+    _isolate(monkeypatch, tmp_path)
+    target = tmp_path / "client.json"
+    monkeypatch.setenv("RACON_CLIENT_CONFIG", str(target))
+    target.write_text(
+        json.dumps(
+            {
+                "api_base": "https://racon.example",
+                "auth_token": "tok",
+                "coordinator_url": "https://coord.example/",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_client_config()
+
+    assert config.coordinator_url == "https://coord.example"
+    assert config.to_dict()["coordinator_url"] == "https://coord.example"
 
 
 def test_missing_config_is_reported_as_unconfigured(monkeypatch, tmp_path):

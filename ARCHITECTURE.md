@@ -1,371 +1,275 @@
 # RACoN Architecture
 
-**Status:** reflects the code in this tree as of 2026-11-04.
-This document supersedes `docs/ARCHITECTURE.md`, which describes the pre-cluster layout.
+**Status:** Current as of 2026-12-16 (application 1.5.3, CLI 1.6.0).
+**New to the codebase?** Read [`AGENTS.md`](AGENTS.md) first; it is the compact system map
+for research agents. This document goes deeper into ownership, flows, storage and failure
+behavior. Historical design records live in [`docs/adr/`](docs/adr/) and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
-## 1. What RACoN is
+## 1. System Purpose
 
-A distributed AI inference network. Independent Windows and Linux computers (providers)
-host models; consumers call an OpenAI-compatible API and are routed to a machine that can
-serve the request. The consumer never addresses a worker directly.
+RACoN is a local-first, self-hosted distributed AI inference network with three cooperating
+products in one repository:
 
-Two execution stages exist, in this order of priority:
+1. **Public web chat + gateway** — browser chat and OpenAI-compatible `/v1` API backed by a
+   coordinator that routes to worker nodes or a local runtime.
+2. **Distributed worker plane** — cross-platform workers (primarily `racon-cli worker`,
+   plus legacy desktop/provider agent) that enroll with Ed25519 identity, heartbeat
+   hardware/model telemetry, claim signed tasks, stream progress and return signed results.
+3. **Operator + desktop surfaces** — admin console with world map, DemicDB live PostgreSQL
+   explorer/CRUD, `racon-cli` terminal coding agent, desktop app/runtime manager.
 
-1. **Distributed hosting (default).** Each provider hosts a complete model. Routing picks a
-   provider. This is the production path.
-2. **Collective inference (optional, advanced).** `racon/cluster/**` splits layers across
-   machines over llama.cpp RPC. It is empirically round-trip bound (~1.3 MiB/s effective
-   link, see `docs/RPC_LINK_MEASUREMENTS.md`) and is never required for normal operation.
-   `backend/racon/distributed/` can host this head inside the unified coordinator, sharing
-   the task plane's node registry and heartbeat liveness. The bridge is opt-in.
+Optional research accelerators: Together-AI agentic scheduler, Laya advisory scheduling,
+cluster layer-RPC, Supabase read-only registry, SearXNG web search, Google OAuth.
 
 ---
 
-## 2. Component map
+## 2. Deployed Topology
 
 ```
-┌────────────────────────────── Desktop (Windows / Linux) ──────────────────────────────┐
-│  React SPA (apps/desktop)                                                             │
-│      ↕ HTTP + SSE (loopback, per-install token)                                       │
-│  Local engine — racon/desktop.py hosts backend.racon.api in a thread, pywebview window │
-│      ├── racon/services/engine_service.py   inference orchestration + metering         │
-│      ├── racon/runtime/{llamacpp,ollama}    InferenceRuntime adapters                  │
-│      ├── racon/models/{catalog,manager}     install / verify / estimate                │
-│      └── racon/storage                      SQLite + versioned migrations              │
-│  PySide6 shell — `--lab` window, `--autostart` tray, `--headless` agent                │
-└───────────────────────────────────────┬───────────────────────────────────────────────┘
-                                        │ control channel (HTTPS, per-node token)
-                                        ▼
-┌──────────────────────────── Control plane — backend/racon ────────────────────────────┐
-│  FastAPI, stateless, independently deployable (Docker / uvicorn)                      │
-│  Agent routes · model registry · API-key gateway · routing scheduler · accounting     │
-└───────────────────────────────────────┬───────────────────────────────────────────────┘
-                                        ▼
-┌──────────────────────────── Supabase Postgres (shared) ───────────────────────────────┐
-│  Schema owned by racon-console-web. RACoN never runs DDL.                             │
-│  nodes · worker_* · models · model_versions · inference_* · scheduler_* · credit_*    │
-└───────────────────────────────────────────────────────────────────────────────────────┘
-
-Data plane (inference traffic) goes consumer → worker endpoint directly, not through the
-control plane. Stage 2 adds llama.cpp RPC between workers on a private link.
+                          HTTPS racon.metademic.org
+                                     │
+                         cloudflared (outbound tunnel)
+      ┌───────────────────────────────┼───────────────────────────────┐
+      │                               │                               │
+  /admin, /demicdb               /api/*, /v1/*,                  website paths
+  /admin/*, /admin/world-geo     worker ingress                 /, /join, /serve,
+      │                          /chat/completions, /models       downloads, /chat
+      ▼                               ▼                               ▼
+┌─────────────────────────────────────────────┐          ┌────────────────────┐
+│ racn-coordinator (FastAPI, port 8765)       │          │ racon-site nginx   │
+│  • auth middleware (admin/client/rk keys)   │          │  /chat proxy ──┐   │
+│  • OpenAI gateway + intent router           │          └────────────────┘   │
+│  • orchestration jobs + agentic scheduler   │                               ▼
+│  • deterministic scheduler APIs             │                    racon-chat.service
+│  • worker ingress (/enroll,/heartbeat,/tasks│                    (host FastAPI :8080)
+│  • admin API + /admin + /demicdb            │                       │
+│  • model routes + engine routes             │◄──────────────────────┘
+└───────┬───────────────────┬─────────────────┘       /api/v1/network/*
+        │                   │
+        ▼                   ▼
+  racn-postgres        racn-llama / racn-model-registry
+  (PostgreSQL 16)      (model proxy / registry volumes)
 ```
+
+- Coordinator and PostgreSQL run in Docker Compose; the website (`racon-site`) is added by
+  `docker-compose.linux.yml`. `racn-webapp` is a legacy web shell service.
+- Web chat is a separate host systemd service (`chat/racon-chat.service`) bound to
+  `172.17.0.1:8080`, proxied by website nginx under `/chat`.
+- SearXNG is self-hosted (`127.0.0.1:8888`) for web chat search.
+- Worker nodes connect outbound to the public coordinator over signed HTTPS envelopes.
 
 ---
 
-## 3. Module ownership
+## 3. Component Ownership
 
-| Concern | Canonical module | Notes |
+| Concern | Canonical location | Notes |
 |---|---|---|
-| Settings | `racon/settings.py` | env → `.env` → defaults. No credential defaults in code. |
-| Hardware | `racon/hardware.py` | Real probing; NVIDIA NVML, AMD rocm-smi, Intel intel_gpu_top. Unreadable values stay `None`. |
-| Runtime adapters | `racon/runtime/` | `base.py` contract; `llamacpp.py`, `ollama.py`, `mistralrs.py`, `cluster.py`; `registry.py` factory. |
-| Models | `racon/models/` | Catalog, HTTPS-only verified download, memory estimate from GGUF geometry. |
-| Engine | `racon/services/engine_service.py` | The only place that binds runtime + storage; records successes *and* failures. |
-| Local storage | `racon/storage/` | `database.py` + `migrations.py` (`PRAGMA user_version`). |
-| Wire protocol | `protocols/` | Pydantic v2 with size bounds + Ed25519 canonical signing. |
-| Provider agent | `racon/agent/worker.py` | Enroll, heartbeat, allow-listed task execution. |
-| Coordination | `racon/coordinator/` | Worker API (`/enroll`, `/heartbeat`, `/tasks/claim`, `/tasks/report`), admin API, reservation ledger (`leases.py`). |
-| Stage-2 cluster | `racon/cluster/` | Layer planning, supervisor, llama.cpp RPC, gateway. Opt-in. |
-| Unified bridge | `backend/racon/distributed/` | Runs the cluster head inside the coordinator and registers its model as the `cluster` runtime. |
-| Observability | `backend/racon/observability/` | Prometheus registry, scrape-time gauges, `/metrics` and `/api/v1/admin/metrics`. |
-| Control plane | `backend/racon/` | FastAPI server. May import `racon.*`; never the reverse. |
-| Desktop UI | `apps/desktop/` | React 18 + Vite. |
-| Desktop shell | `racon/desktop.py` | Single port, token bootstrap, pywebview with graceful fallbacks. |
-
-**Rule:** a second implementation of an owned concern is a bug. `backend/racon/{hardware,
-config,runtime,scheduler}` are legacy duplicates scheduled for collapse into shims.
-
----
-
-## 4. Inference contract
-
-```python
-class InferenceRuntime(ABC):
-    async def available(self) -> bool
-    async def list_models(self) -> list[ModelInfo]
-    async def load(self, model: str) -> None
-    async def unload(self, model: str | None = None) -> None
-    async def chat(self, messages, options) -> ChatResult
-    def chat_stream(self, messages, options) -> AsyncIterator[ChatChunk]
-    async def cancel(self) -> bool
-    async def health(self) -> RuntimeHealth
-```
-
-Adding a runtime means implementing this ABC and registering it in `registry.py`. Schedulers
-and HTTP routes never import a concrete adapter.
-
-**Honesty invariant:** `ChatUsage.reported` is `False` when the backend supplied no token
-counts. Metering must treat such records as unmeasured; no component may estimate tokens,
-latency, throughput, GPU load, or worker counts.
+| Coordinator FastAPI app + middleware | `backend/racon/api/app.py` | Auth scopes, CORS, route registration, admin/DemicDB page serving |
+| API route modules | `backend/racon/api/routes_*.py` | admin, demicdb, keys, jobs, models, nodes, scheduler, engine, worker, webchat, metrics, logs, settings, cloud, benchmarks, distributed |
+| OpenAI network gateway | `backend/racon/network/gateway.py` | Agentic/single/DAG dispatch, SSE streaming, target selection |
+| Intent + model routing | `backend/racon/network/intent.py`, `orchestration/model_router.py` | Deterministic classifiers and capability filtering/scoring |
+| API keys + rate limits + GeoIP + broker | `backend/racon/network/{api_keys,ratelimit,geoip,broker,catalog}.py` | SHA-256 key hashes, per-key rate limits, device lock, cached geolocation, pub/sub deltas |
+| Orchestration DAG | `backend/racon/orchestration/` | `schemas`, `planner`, `dag`, `selector`, `capacity`, `executor`, `timeouts`, `local_worker`, `synthesizer`, `service` |
+| Agentic layer | `backend/racon/agentic/` | Together client, decision gate, planning tools, task runner, selection, merge, decision cache |
+| Deterministic scheduler | `backend/racon/scheduler/` | Multi-objective rules, Laya shadow/assisted advisors, persistence |
+| Worker protocol/state | `racon/coordinator/` | `registry`, `tasks`, `invites`, `leases`, `ingress`, legacy standalone `server` |
+| Wire protocol/crypto | `protocols/` | Pydantic v2 envelopes, canonical JSON, Ed25519 signing/verification |
+| Storage | `backend/racon/storage/`, `chat/db.py`, `racon/storage/` | PostgreSQL models/engine; chat PostgreSQL models; desktop SQLite |
+| Web chat service | `chat/` | `app.py`, `engine.py`, `apikeys.py`, `google_auth.py`, `memory.py`, `semantic_cache.py`, `web_search.py`, `security.py`, `static/` |
+| Admin + world map | `backend/racon/admin_ui/index.html`, `api/routes_admin.py`, `network/geoip.py`, `admin_ui/world-geo.json` | Self-contained UI; IP geolocation; HMAC labels; SVG geometry |
+| DemicDB | `backend/racon/admin_ui/demicdb.html`, `api/routes_demicdb.py` | Admin-only catalog + live row CRUD for PostgreSQL |
+| CLI | `apps/cli/` | pi agent runtime, TUI, tools, client, models, worker, service, tests |
+| Desktop app | `apps/desktop/`, `racon/desktop.py`, `racon/ui/` | React/Vite UI, pywebview/Tauri shell, local engine |
+| Runtime adapters | `racon/runtime/`, `racon/services/engine_service.py` | llama.cpp, Ollama, mistral.rs, RPC cluster, tool-call parser |
+| Model catalog/manager | `racon/models/` | Verified catalog, HTTPS download, SHA-256, GGUF estimates, HF resolution |
+| Website / tunnel | `website/`, `website/cloudflared/config.yml` | Static pages, nginx proxy, downloads, join/serve browser node, Cloudflare ingress |
+| Deployment | `docker-compose*.yml`, `docker/`, `deploy/linux/`, `packaging/` | Compose services, Dockerfiles, Linux scripts/systemd, CLI packaging |
 
 ---
 
-## 5. API surfaces
+## 4. Request Flows
 
-| Surface | Auth | Purpose |
-|---|---|---|
-| `POST /v1/chat/completions`, `GET /v1/models` | per-install token | Local engine, OpenAI-compatible, SSE streaming |
-| `/api/v1/engine/*` | per-install token | Status, load/unload, models, estimate, history, usage |
-| `/api/v1/status`, `/nodes`, `/models`, `/scheduler`, `/jobs`, `/benchmarks`, `/logs`, `/settings` | per-install token | Desktop management API |
-| `/admin/*` (coordinator) | loopback only | Operator actions; must 404 on the public listener |
-| `/enroll`, `/heartbeat`, `/tasks/*` (coordinator) | Ed25519 signed envelopes + session token | Provider agent |
-| `/v1/*` (cluster gateway) | `rk_` API keys, SHA-256 at rest, rate limits | Public consumer gateway |
+### 4.1 OpenAI-compatible gateway (`/v1/chat/completions`)
 
-Error shape is uniform:
+1. `token_auth_middleware` normalizes aliases (`/chat/completions` → `/v1/chat/completions`),
+   resolves token:
+   - exact admin/client tokens (`AUTH_TOKEN`, `RACON_CLIENT_TOKEN`) via scopes;
+   - `rk_` inference keys: verified hash, scope `inference`, rate limit, device lock.
+2. `gateway.handle_chat()` optionally sends `racon`/`racon-agent` through the agentic layer
+   when enabled and available; otherwise `choose_intent()` selects:
+   - `single` for explicit model, tool-call turns, or low task scores;
+   - `task` for `racon-task` or task-shaped prompts (deep complexity, research/report/
+     compare/build signals, long/structured prompts).
+3. Single path `_handle_single()`:
+   - selects target model from explicit request or model router (local/worker models);
+   - ranks workers for the chosen model (load/warm awareness), verifies online streaming
+     capability, local runtime fallback when allowed;
+   - streams SSE `chat.completion.chunk` deltas; runtime errors return explicit error frames
+     or JSON errors, never fabricated completions.
+4. Task path `_handle_task()`:
+   - chooses fast capable task model (compact worker models preferred unless explicit);
+   - builds `PlanRequest` with local planner model and live worker capacity;
+   - submits to `OrchestrationService` and streams SSE with racon task events (see §4.3).
+5. Response includes `racon` sidecar metadata (intent, model, usage, task jobs) and
+   `data: [DONE]`.
 
-```json
-{"error": {"code": "runtime_unavailable", "message": "...", "details": {}}}
-```
+### 4.2 Web chat
+
+`chat/engine.py` routes prompts to a free coordinator worker through
+`GET /api/v1/network/availability` + `POST /api/v1/network/node-chat`, with per-node FIFO
+queues and slot awareness; if no free node or early failure, falls back to server Ollama.
+`chat/app.py` handles accounts/sessions/guest allowance/Google OAuth/profile keys/memory/
+conversations/messages SSE. Before inference it consults semantic cache and optional
+SearXNG search, injects per-user memory, then persists messages/sources. See
+[`docs/WEB_CHAT.md`](docs/WEB_CHAT.md) and [`chat/README.md`](chat/README.md).
+
+### 4.3 Orchestration DAG execution
+
+1. **Plan**: `Planner` calls local/configured model to produce JSON `PlanSpec`; bounded
+   timeout/retries/repair/fallback to a single task. `validate_plan` repairs/removes cycles
+   and rejects unknown/duplicate/self dependencies (when unresolvable).
+2. **Persist**: `orchestration_jobs`, `orchestration_tasks`, `orchestration_events`.
+3. **Resolve workers/capacity**: `_resolve_workers` collects local and distributed
+   telemetry; `capacity_context` feeds the planner; task model pinned unless explicit.
+4. **Execute**: `_execute_plan` runs waves of ready tasks up to `max_parallel_tasks`;
+   `_execute_task` reserves a worker slot via lease ledger (`racon/coordinator/leases.py`),
+   dispatches via `LocalDispatcher` / `CoordinatorDispatcher`, streams deltas into broker
+   channel, retries on failure with worker exclusion, marks dependents failed when a
+   dependency fails, writes task events.
+5. **Event stream**: `service` publishes `plan`, `task_started`, `task_done`, `task_delta`
+   and synthesis deltas; gateway converts to SSE frames with keepalives every 10s while
+   waiting; terminal result fallback emits content if no synthesis deltas were produced.
+6. **Synthesize**: `Synthesizer` merges completed outputs and reports missing/failed tasks;
+   single task output can be reused without duplicate generation (product service enables).
+7. **Cancel/recovery**: cancellation marks job/tasks cancelled, signs cancel messages for
+   workers, releases leases; startup marks interrupted non-terminal jobs failed. Late task
+   reports for terminal tasks are acknowledged idempotently.
+
+### 4.4 Worker protocol
+
+1. Enrollment: signed `EnrollmentRequest` with invite code or built-in join code; node
+   public key verified by `NodeRegistry`; trust state pending/approved/revoked; optional
+   auto-approve; gateway key may be issued.
+2. Heartbeat: signed telemetry (`cpu`, RAM, GPU, active tasks, loaded models, slots,
+   supervisor restarts, model swaps); lease renewal; coordinator may attach cancellation
+   commands.
+3. Task: admin/orchestration creates signed `TaskEnvelope` bound to node; worker claims
+   atomically once; progress deltas POSTed with session token (`/tasks/progress`); final
+   result signed by worker (`/tasks/report`) and verified against assigned node key;
+   result/status persisted; lease released; broker publishes completion.
+4. Security: expiry enforcement, payload size limits (`limits.py`), invite consumption,
+   revocation rejection, signed cancellations, assigned-node binding.
+
+### 4.5 CLI execution
+
+`racon-cli` resolves credentials (`cli-auth.json` → `client.json` → `gateway.json` → env),
+attaches stable `X-RACoN-Device` header, and runs either:
+- interactive/one-shot agent via pi runtime (`agent.mjs`) with workspace-scoped tools,
+  approval prompts and streaming transcript; or
+- `models` commands (catalog, pull with SHA-256, serving selection persisted in
+  `worker-config.json`, local import/remove); or
+- `worker` loop implementing enrollment/heartbeat/claim/stream/report with local Ollama/
+  llama.cpp engine resolution; or
+- `service` install/start/stop/restart/status/uninstall for per-user startup daemon; or
+- `setup` which selects/downloads a model and installs+starts the worker service.
 
 ---
 
-## 6. Data ownership
+## 5. Data Storage
 
-| Store | Owns | Never holds |
-|---|---|---|
-| Local SQLite | settings, installed-model metadata, inference history, engine events, worker config | consumer credentials, billing state |
-| Supabase | provider identity, node registration, model registry, API keys, usage, credits, scheduler decisions, audit log | model weights |
-| Control-plane memory | live heartbeats, in-flight routing state (rebuildable) | anything authoritative |
+PostgreSQL 16 database `racon` currently holds 22 user tables:
 
-Secrets: `SUPABASE_SECRET_KEY` and `SUPABASE_ACCESS_TOKEN` exist only in the control plane's
-environment. Providers authenticate with a per-node token issued at enrollment. The desktop
-binary contains no usable credential.
+- **Coordinator**: `nodes`, `node_capabilities`, `worker_sessions`, `api_keys`, `models`,
+  `inference_tasks`, `task_transitions`, `scheduler_decisions`, `benchmark_runs`,
+  `settings`, `audit_events`, `routing_events`, `orchestration_jobs`,
+  `orchestration_tasks`, `orchestration_events`.
+- **Web chat**: `web_chat_users`, `web_chat_sessions`, `web_chat_conversations`,
+  `web_chat_messages`, `web_chat_semantic_cache`, `web_chat_web_cache`,
+  `web_chat_user_memory`.
+
+Notable constraints: `api_keys.user_id` FK to `web_chat_users(id)` with cascade; partial
+unique index `uq_api_keys_user_active` for one active key per user; orchestrator task PK
+`(job_id, task_id)`; web chat messages carry JSON `sources`.
+
+Desktop/local `racon` uses SQLite with migrations for offline/local engine settings,
+installed model metadata and inference history. Supabase adapter is optional/read-only.
 
 ---
 
-## 7. Failure behaviour
+## 6. Auth & Trust Boundaries
 
-| Condition | Behaviour |
+- **Admin token (`AUTH_TOKEN`)**: full operator scope; `/api/v1/admin/*` including DemicDB
+  and world-map data; admin/DemicDB login; secrets only server-side.
+- **Client token (`RACON_CLIENT_TOKEN`)**: limited scope; `/api/v1` allowed but admin routes
+  403; never admin token or vendor secrets.
+- **Inference API keys (`rk_…`)**: inference scope only, SHA-256 hashed, rate limited,
+  accepted only on `/v1/*`; one active key per web user; device lock (`X-RACoN-Device`)
+  rejects concurrent second device with `409 key_in_use` for the active request/stream.
+- **Web sessions**: random session token stored as SHA-256 digest in cookie;
+  PBKDF2-HMAC-SHA256 password hashes; Google OAuth PKCE, no access tokens persisted.
+- **Workers**: Ed25519 node identity, signed heartbeats/tasks/results, invite/join code,
+  approval/revocation.
+- **Public ingress**: Cloudflare Tunnel routes only configured paths; admin/DemicDB require
+  token through API; worker ingress remains authenticated by signatures/invites.
+- **No credentials in repo/zip**: tests use deterministic local test token and temp DB;
+  `.env.example`/`chat.env.example` contain placeholders only.
+
+---
+
+## 7. Failure Behavior & Invariants
+
+| Condition | Behavior |
 |---|---|
-| No runtime installed | `503 runtime_unavailable` with an install hint; UI shows an actionable banner |
-| Model missing | `404 model_not_found` |
-| Model not loaded | `409 model_not_loaded` |
-| Runtime crashes mid-generation | Exit code translated (`SIGILL`, access violation); no orphan process |
-| Control plane unreachable | Local inference keeps working; provider features show a disconnected state |
-| Cancelled request | `inference_cancelled`; SSE closes with an error frame and `[DONE]` |
-| Worker disappears | Supervisor drops it after two consecutive failures; task re-queued (M2) |
+| No runtime/model for request | Structured 503/404 JSON error or explicit task failure; no fake output |
+| Planner unavailable/invalid JSON | Bounded fallback single-task plan with reason recorded |
+| DAG cycle/bad dependency | Repaired where safe; otherwise rejected before dispatch |
+| No feasible worker / all slots busy | Task waits within timeout then fails explicitly; leases prevent double-booking |
+| Worker stream/result failure | Retry with exclusion, terminal failure after retries; dependency blocks report partial/failed |
+| Client disconnect/cancel | Signed cancellation/lease release; job/tasks cancelled; no overwrite by late results |
+| Web chat node failure before first token | Fallback to server model; if both fail, explicit error |
+| Cache/embedding model unavailable | Exact cache still works / dependency-free lexical fallback; chat continues |
+| DemicDB invalid type/identifier | Clean 400/404; values parameterized; identities validated against catalog |
+| Public IP geolocation failure | Node stays visible as unlocated; no invented coordinates |
 
-No retry loop is unbounded. No request is silently dropped: every attempt is recorded in
-`inference_history` with `status` and `error_code`.
-
----
-
-## 8. Scaling notes
-
-SQLite is correct for a single desktop and a single control-plane instance. Before running
-more than one control-plane replica, move rate limiting and idempotency to a shared store —
-the schema already has `api_idempotency_keys` and `rate_limit_policies` for this.
-Collective inference remains opt-in and must never be described as pooled RAM/VRAM.
+Key invariants: no fabricated metrics/completions; explicit models honored; tool loops stay
+on one worker; plans bounded; one active key per user; one device per active request;
+admin boundary enforced by middleware; no raw IP/name/id exposed in world-map payload.
 
 ---
 
-## 9. Agentic orchestration layer (target architecture)
+## 8. Optional/Advanced Subsystems
 
-This section defines the component that turns one user request into many worker tasks. It
-is server-side: the desktop client never performs trusted global scheduling.
-
-```
-Friend AI ──► POST /api/v1/jobs
-                    │
-                    ▼
-            ┌──────────────────────────────────────────────┐
-            │ backend/racon/orchestration                  │
-            │  1 Planner        request → PlanSpec         │
-            │  2 DAG validator  cycle/dependency checks    │
-            │  3 WorkerSelector live telemetry → placement │
-            │  4 Dispatcher     coordinator | local engine │
-            │  5 Validator      identity/schema/limits     │
-            │  6 Synthesizer    merge + honest gaps        │
-            └───────────────┬──────────────────────────────┘
-                            │ durable state
-                            ▼
-             SQLite: orchestration_jobs · orchestration_tasks
-                     orchestration_events
-                            │
-              ┌─────────────┴──────────────┐
-              ▼                            ▼
-   Coordinator task plane          Local engine (fallback)
-   (remote workers, Ed25519)       (same machine, explicit mode)
-```
-
-### 9.1 Contract between stages
-
-| Stage | Input | Output | Failure behaviour |
-|---|---|---|---|
-| Planner | prompt, context, limits | `PlanSpec` (validated tasks + synthesis instructions) | Runtime unavailable or invalid JSON → single-task plan, recorded as `planner_mode="fallback_single"` |
-| DAG validator | `PlanSpec` | topological order | Cycle/unknown dependency/limit violation → job fails before any dispatch |
-| Selector | task requirements + live nodes | worker id or `None` | No feasible worker → task retried, then failed; never silently executed elsewhere unless auto-local is enabled |
-| Dispatcher | task, dependency outputs | `TaskExecution` | Transport/runtime error → retry with reassignment |
-| Validator | raw result | accepted result or rejection reason | Oversized/empty/schema-invalid output → task failed |
-| Synthesizer | original request + all task outcomes | final text + inventory | Runtime failure → structured results returned, final text `None`, job `partial` |
-
-### 9.2 Durable state machine
-
-Job: `queued → planning → running → synthesizing → completed | partial | failed | cancelled`.
-
-Task: `pending → ready → assigned → running → completed | failed | cancelled`.
-
-Every transition writes an `orchestration_events` row. On process start, any job left in a
-non-terminal state is marked `failed` with `error="interrupted by process restart"`. RACoN
-never claims to resume a task whose worker-side execution cannot be proven.
-
-### 9.3 Execution-mode honesty
-
-`auto` prefers the coordinator when at least one approved worker with a compatible runtime
-is reachable, otherwise uses the local engine. The mode actually used is persisted as
-`execution_mode` and shown in the UI. The two are never conflated.
-
-### 9.4 Module ownership additions
-
-| Concern | Canonical module |
-|---|---|
-| Plan schema + limits | `backend/racon/orchestration/schemas.py` |
-| DAG validation | `backend/racon/orchestration/dag.py` |
-| Planning agent | `backend/racon/orchestration/planner.py` |
-| Worker scoring | `backend/racon/orchestration/selector.py` |
-| Dispatch (distributed/local) | `backend/racon/orchestration/executor.py` |
-| Synthesis | `backend/racon/orchestration/synthesizer.py` |
-| Job lifecycle | `backend/racon/orchestration/service.py` |
-| Durable records | `backend/racon/storage/models.py` (`Job`, `JobTask`, `JobEvent`) |
-
-`racon/scheduler/**` remains the placement scorer used for cluster previews. The
-orchestration selector is a distinct, job-aware scorer; it consumes live node telemetry
-and task requirements, and it must not be replaced by a second copy of the cluster scorer.
+- **Agentic Together scheduler** (`backend/racon/agentic/`): enabled only when
+  `TOGETHER_ENABLED=true` and key configured; heuristic + small-model decision gate;
+  planning with tools; distributed task runner; merge; decision cache; local-first option;
+  falls back to deterministic gateway when unavailable.
+- **Laya advisory** (`racon/scheduler/laya_adapter.py`, `backend/racon/scheduler/`):
+  optional neural typed-decision adviser; deterministic fallback always active; live Laya
+  tests are opt-in (`live_laya` marker).
+- **Cluster layer-RPC** (`racon/cluster/`, `backend/racon/distributed/bridge.py`):
+  opt-in (`RACON_CLUSTER_ENABLED=false`); splits model layers over llama.cpp RPC; measured
+  round-trip bound and not required for normal distributed hosting.
+- **Browser node** (`website/serve/`): ONNX/transformers WASM worker on phone/browser;
+  large vendor wasm bundle excluded from git and present in deployed site/release.
+- **ResearchMesh** (`researchmesh/`): separate sibling research compute-sharing service
+  (Docker task execution, credits, artifacts, own SQLite/API); reuses RACoN hardware/protocol
+  helpers and remains independent.
 
 ---
 
-## 10. Unified server, PostgreSQL and the operator console (2026-11-07)
+## 9. Evolution / Historical Notes
 
-The deployable unit is now **one FastAPI process** (the Docker container) that serves every
-server-side surface:
+Current architecture supersedes the older pre-cluster design in historical
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and individual ADRs in
+[`docs/adr/`](docs/adr/). Key durable decisions remain: hub-and-spoke coordinator with
+outbound workers, dual admin/worker surfaces, invite/approval enrollment, signed task
+envelopes, deterministic validation before LLM proposals, no fabricated telemetry, and
+credentials outside the repository.
 
-| Surface | Module |
-|---|---|
-| Desktop management API (`/api/v1/*`) | `backend/racon/api/routes_*.py` |
-| OpenAI-compatible API (`/v1/*`) | `backend/racon/api/routes_engine.py` |
-| Worker ingress (`/discover`, `/enroll`, `/heartbeat`, `/tasks/*`) | `backend/racon/api/routes_worker.py` |
-| Operator API (`/api/v1/admin/*`) | `backend/racon/api/routes_admin.py` |
-| Operator dashboard (`/admin`) | `backend/racon/admin_ui/index.html` |
-
-Shared coordinator identity, node registry, invite store and task manager live in
-`backend/racon/api/coordinator_state.py`. The private key is stored under `RACON_DATA_DIR`
-(`/data` in the container), so restarts keep the same coordinator identity. Previously those
-routes existed only in the standalone `racon.coordinator.server` process, which is why a
-worker could not enroll against the Docker container.
-
-### 10.1 Storage
-
-`backend/racon/storage/db.py` selects the database from `DATABASE_URL` (or
-`RACON_DATABASE_URL`). PostgreSQL is the server default and SQLite remains the local
-desktop/test store. Both paths share the same SQLAlchemy models. `routing_events` is an
-append-only audit table recording each worker/coordinator interaction and each scheduler
-assignment, so the operator console can answer "which node sent what to which node".
-
-### 10.2 Placement without a second listener
-
-`backend/racon/orchestration/executor.py::InProcessDispatcher` creates signed task envelopes
-directly in the in-process coordinator and polls their state. The worker still claims and
-reports over HTTP. This replaces the old assumption that an admin API listens on
-`127.0.0.1:8766`, which is not true in the container.
-
-### 10.3 Worker execution
-
-`racon/agent/worker.py` tries a local Ollama daemon first and then falls back to this
-worker's RACoN engine (llama.cpp or Ollama). A worker with only a GGUF installed can
-therefore execute distributed completion tasks. Failures remain explicit; no placeholder
-text is generated.
-
-### 10.4 Smart model router
-
-`backend/racon/orchestration/model_router.py` is a deterministic, auditable router inspired
-by Mesh-LLM's classifier. It never calls a model to route:
-
-1. classify the request from its text and structure (code, reasoning, chat, tool_call,
-   creative, info, image; quick/moderate/deep; tools and media flags);
-2. infer each model's capabilities from its name and catalog metadata;
-3. apply hard filters (tool use, reasoning, code, vision) and a size tier;
-4. score the remaining candidates (capability fit, already loaded, complexity fit, RAM fit)
-   and return the best with a full candidate list.
-
-`model="auto"` is accepted by `POST /v1/chat/completions` and `POST /api/v1/jobs`;
-`POST /api/v1/scheduler/route` previews the same decision. An explicit model is always
-honoured. The decision is returned as `racon.router` and stored in the job plan.
-
-### 10.5 Model-aware workers and diagnostics
-
-`EnrollmentRequest` carries optional `models` and `features` lists. They are included in the
-signed canonical payload only when non-empty, preserving 1.1 agent compatibility. The
-selector receives the inventory as `WorkerTelemetry.models`, and the in-process dispatcher
-marks a worker `unavailable` when its heartbeat is older than 30 seconds. A background
-maintenance task also transitions stale registry entries to `OFFLINE` and writes a
-`node_offline` routing event.
-
-`GET /api/v1/admin/diagnostics` is the RACoN `doctor`: database connectivity, coordinator
-identity, active runtime, Ollama, llama.cpp, model inventory and free disk, worker liveness,
-routing-log freshness, Tailscale and token strength. The admin console renders the checks
-and a smart-router preview under **Diagnostics**.
-
-## 11. RACoN Network Gateway (2026-11-08)
-
-The public product surface is one OpenAI-compatible endpoint authenticated by a RACoN
-inference key (`rk_…`). It is implemented in `backend/racon/network/` on top of the existing
-coordinator, worker protocol and orchestrator.
-
-```
-Client (any OpenAI harness)
-  │  Authorization: Bearer rk_…
-  ▼
-auth middleware ──► /v1/chat/completions
-  │
-  ├─ model: racon-single / explicit / tools
-  │     └─ target selection → InProcessDispatcher.open_stream → worker /tasks/progress
-  │           └─ OpenAI chat.completion.chunk relay
-  │
-  └─ model: racon-task / auto-classified task
-        └─ Planner DAG → task streams on workers → Synthesizer merge
-              └─ task_delta frames + synthesis content
-```
-
-### 11.1 Modules
-
-| Concern | Module |
-|---|---|
-| Key storage, hashing, scopes, rate limits | `backend/racon/network/api_keys.py`, `ratelimit.py` |
-| Query/task classifier and aliases | `backend/racon/network/intent.py` |
-| Worker/local model catalog | `backend/racon/network/catalog.py` |
-| Delta fan-out with replay | `backend/racon/network/broker.py` |
-| Target selection, single/task streams | `backend/racon/network/gateway.py` |
-| Key admin API / UI | `routes_keys.py`, `admin_ui/index.html` |
-
-### 11.2 Worker streaming
-
-Workers are behind NAT and only connect outbound, so the coordinator cannot open a stream to
-them. A `chat_completion` task tells a worker to stream its local runtime and push deltas to
-`POST /tasks/progress`. The coordinator authenticates the session, rejects duplicate or
-out-of-order sequence numbers, stores a bounded ring buffer, and publishes to the in-process
-broker. The terminal `/tasks/report` result remains Ed25519-signed and is the source of truth.
-A worker advertises `streaming_chat`; workers without it are excluded from streamed routing
-so an old binary cannot silently swallow a task.
-
-### 11.3 Selection
-
-- Approved workers with a heartbeat ≤ 30 s and `streaming_chat`.
-- Explicit model must be served by a worker (or the local fallback); otherwise 404.
-- `racon` uses the deterministic model router over worker models; quick prompts prefer small
-  models with a quality floor, deep prompts prefer larger ones.
-- Workers already running a task receive a score penalty so a plan spreads across nodes.
-- Before the first token, the gateway retries another worker; after the first token it reports
-  the failure and closes the stream (OpenAI streaming semantics).
-
-### 11.4 Task mode
-
-The planner runs on the coordinator's local runtime (which may be Ollama or llama.cpp); task
-workers may serve a different model. `PlanRequest.planner_model` / `synthesis_model` keep those
-roles separate. Each task streams deltas through the job broker; the synthesizer merges the
-completed outputs and streams the final answer. Failed tasks are named in `racon.missing` and
-the job is `partial`. A single-task plan skips the second model pass where possible.
-
-Security boundaries: inference keys cannot reach `/api/v1/admin/*` or settings; the admin
-token is never compiled into a client; the coordinator remains the only public entry point.
+For operations, testing, API details and agent-specific maps, see:
+[`AGENTS.md`](AGENTS.md), [`docs/API_SPECIFICATION.md`](docs/API_SPECIFICATION.md),
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md), [`docs/TESTING.md`](docs/TESTING.md),
+[`docs/SECURITY.md`](docs/SECURITY.md).

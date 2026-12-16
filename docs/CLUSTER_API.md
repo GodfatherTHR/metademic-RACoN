@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # RACoN Multi-PC Cluster and Public API
 
 This runs one model (Gemma-3-1B GGUF) split across several Windows PCs with llama.cpp RPC. The PCs talk over

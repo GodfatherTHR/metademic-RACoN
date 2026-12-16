@@ -1,8 +1,10 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # RACoN — Production Build Plan: From Local Prototype to Internet-Reachable Desktop Product
 
-**Target Milestone:** RACoN Production Desktop with Tailscale Funnel Coordinator  
-**Baseline:** RACoN Lab v0.1.0  
-**Specification:** `e:\downloads\RACoN_Detailed_Architecture.md` + Production Master Prompt  
+**Target Milestone:** RACoN Production Desktop with Tailscale Funnel Coordinator
+**Baseline:** RACoN Lab v0.1.0
+**Specification:** `e:\downloads\RACoN_Detailed_Architecture.md` + Production Master Prompt
 
 ---
 

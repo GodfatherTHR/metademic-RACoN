@@ -1,4 +1,9 @@
-# RACoN terminal CLI
+# RACoN terminal CLI (Current — 1.6.0)
+
+**Updated:** 2026-12-16
+**Research collaborators:** start with [`../AGENTS.md`](../AGENTS.md) and
+[`../COLLABORATOR.md`](../COLLABORATOR.md). No credentials are included or needed for
+code/tests research; local CLI tests use fixtures, not live tokens.
 
 `racon-cli` is the RACoN terminal coding agent, OpenAI-compatible inference client, and
 distributed worker. Requires **Node.js 22.19 or newer**; no Python installation is needed.

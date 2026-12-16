@@ -1,109 +1,46 @@
-# Runtime configuration: llama.cpp vs Ollama
+# Runtime Configuration: llama.cpp vs Ollama (Current)
 
-RACoN can serve models through either a bundled llama.cpp server or a separate Ollama
-daemon. This document records the current deployment choice and the failure that was fixed.
+**Updated:** 2026-12-16 — app 1.5.3
 
-## Symptom
+## Selection order (`racon/services/engine_service.py`)
 
-API calls returned HTTP 503:
+1. Explicit requested model:
+   - `ollama:<tag>` → Ollama tag (or installed GGUF with matching catalog identity if
+     available);
+   - tags containing `:` try matching installed GGUF catalog identity first, else Ollama;
+   - `.gguf` or installed model id → llama.cpp;
+   - installed model finder → llama.cpp; otherwise configured runtime.
+2. Default runtime: `RACON_RUNTIME` (`llama_cpp` default). Compose coordinator pins
+   `RACON_RUNTIME=llama_cpp` (image ships llama-server) unless `RACON_SERVER_RUNTIME=ollama`.
+3. Fallback: optional `RACON_FALLBACK_RUNTIME=mistralrs` when llama.cpp/Ollama unavailable.
+4. Adapter caps requested context at model trained GGUF context; KV cache q8_0 configured.
 
-```json
-{"error":{"message":"Cannot reach Ollama at http://host.docker.internal:11434. Start it with 'ollama serve'.","code":"runtime_unavailable"}}
-```
+## Common environment variables
 
-Even requests for GGUF files that were installed in `/models` failed, and `model: "auto"`
-failed as well.
+| Variable | Default/purpose |
+|---|---|
+| `RACON_RUNTIME` / `RACON_SERVER_RUNTIME` | runtime selection (`llama_cpp`/`ollama`) |
+| `OLLAMA_URL` / `RACON_CHAT_OLLAMA_URL` | Ollama endpoint (default `http://127.0.0.1:11434`) |
+| `RACON_LLAMA_DIR` | directory containing llama-server build/libs |
+| `RACON_MODEL_DIR` | managed GGUF directory |
+| `RACON_CONTEXT_SIZE` | desktop/local context ceiling (adapter caps to model max) |
+| `RACON_SERVER_CONTEXT_SIZE` | coordinator container ceiling; compose default 32768 |
+| `RACON_KV_CACHE_TYPE` | KV cache type (`q8_0` default) |
+| `RACON_REASONING` | `off` (default) / `on` / `auto` reasoning output |
+| `RACON_AUTO_GPU_LAYERS` | full GPU offload when model fits measured VRAM |
+| `RACON_WORKER_PRELOAD`, `RACON_WORKER_PRELOAD_MODEL`, `RACON_WORKER_WATCH_SECONDS` | worker runtime warm-start/supervision |
+| `RACON_FALLBACK_RUNTIME`, `RACON_MISTRALRS_*` | optional in-process fallback |
+| `RACON_CLUSTER_ENABLED`, `RACON_CLUSTER_*` | optional layer-RPC cluster (default off) |
 
-## Causes
+## CLI model/serving configuration
 
-1. The desktop `.env` contained `RACON_RUNTIME=ollama`.
-2. `docker-compose.yml` used `RACON_RUNTIME=${RACON_RUNTIME:-llama_cpp}`. Docker Compose
-   gives the process environment and `.env` higher priority than the `:-` default, so the
-   coordinator container inherited `ollama`.
-3. Ollama is not installed on this Windows host, so
-   `http://host.docker.internal:11434` is unreachable.
-4. The running image was several hours old and predated per-model runtime selection:
-   `EngineService.chat()` used the single configured runtime for every model, so even an
-   installed GGUF was sent to Ollama.
+`racon-cli` manages local serving:
+- `models catalog`, `models pull <id>` (HTTPS SHA-256 verified GGUF or Ollama pull),
+  `models serving`, `models serve <id>`, `models list-local/import/remove`;
+- selection persisted in `worker-config.json` (`serving_models`); empty = all discovered;
+- `RACON_WORKER_MODELS=a,b` overrides advertised models for one run;
+- `setup` downloads/selects a model and installs startup worker service.
 
-## What changed
-
-- `docker-compose.yml` now pins the container runtime:
-
-  ```yaml
-  - RACON_RUNTIME=${RACON_SERVER_RUNTIME:-llama_cpp}
-  ```
-
-  The desktop `.env` can no longer force Ollama into the container. An operator who
-  deliberately wants Ollama in the container sets `RACON_SERVER_RUNTIME=ollama`.
-
-- `.env` now uses `RACON_RUNTIME=llama_cpp`. This is the correct default for a host without
-  Ollama; the desktop app and the container both ship llama.cpp.
-
-- `EngineService.resolve_runtime()` returns `(runtime, model_id)` and maps known Ollama tags
-  to an installed GGUF with the same catalog identity:
-
-  | Requested | Served by | Model id |
-  |---|---|---|
-  | `Qwen2.5-0.5B-Instruct-Q4_K_M` | llama.cpp | same |
-  | `qwen2.5:0.5b` | llama.cpp | `Qwen2.5-0.5B-Instruct-Q4_K_M` |
-  | `ollama:qwen2.5:0.5b` | llama.cpp | `Qwen2.5-0.5B-Instruct-Q4_K_M` |
-  | `smollm2:360m` | llama.cpp | `SmolLM2-360M-Instruct-Q4_K_M` |
-  | `gemma-3-1b-racon` (not installed) | llama.cpp | 409 `model_storage_error` |
-  | unknown Ollama tag with no GGUF equivalent | Ollama | original tag |
-
-- The `racn-coordinator` image was rebuilt from the current source so it contains this
-  logic.
-
-## Verified results
-
-Against `http://127.0.0.1:8765/v1/chat/completions` after the rebuild:
-
-```
-Qwen2.5-0.5B-Instruct-Q4_K_M   OK runtime=llama_cpp content='Hello.'
-SmolLM2-360M-Instruct-Q4_K_M   OK runtime=llama_cpp content="'Hugs!'"
-gemma-3-1b-racon               HTTP 409 not installed (no Ollama call)
-qwen2.5:0.5b                   OK runtime=llama_cpp content='Hello.'
-ollama:qwen2.5:0.5b            OK runtime=llama_cpp content='Hello.'
-auto                           OK runtime=llama_cpp content='Hello.'
-```
-
-`GET /api/v1/engine/status` now reports `runtime.runtime = llama_cpp`,
-`health.available = true`, and `available_runtimes = ["llama_cpp"]`.
-
-## Commands
-
-```powershell
-# Apply configuration changes and rebuild the server image
-docker compose build racn-coordinator
-docker compose up -d --force-recreate racn-coordinator
-
-# Confirm the container runtime
-docker exec racn-coordinator env | Select-String RACON_RUNTIME
-
-# Confirm the engine
-curl.exe -s http://127.0.0.1:8765/api/v1/engine/status `
-  -H "X-RACON-TOKEN: <AUTH_TOKEN>"
-```
-
-## Using Ollama instead
-
-1. Install Ollama on the host and make sure `http://127.0.0.1:11434/api/tags` answers.
-2. Set `RACON_SERVER_RUNTIME=ollama` in `.env` (or the shell before
-   `docker compose up -d`).
-3. Keep `RACON_OLLAMA_URL=http://host.docker.internal:11434`; the compose file already
-   supplies it and `extra_hosts` maps `host.docker.internal` to the host gateway.
-4. Recreate the coordinator container.
-
-Files whose tags have an installed GGUF equivalent will still prefer the local GGUF, which
-avoids downloading and loading the same model twice.
-
-## Model availability
-
-`GET /v1/models` lists catalog entries with `installed: false` as well. Those are not
-servable until downloaded:
-
-- Download through the Model Hub, or
-- `POST /api/v1/models/pull` with `{"model_name": "gemma-3-1b-racon"}`.
-
-Until then, use an installed GGUF id or `model: "auto"`.
+Desktop/local mode: `python -m racon.desktop`, engine on `127.0.0.1:1420` (stable preferred
+port, random fallback), loopback token, SQLite local storage. See [`CLI.md`](CLI.md) for
+CLI-specific environment variables and connection resolution.

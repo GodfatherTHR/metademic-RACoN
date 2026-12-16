@@ -1,4 +1,10 @@
-# RACoN web chat
+# RACoN web chat (Current)
+
+**Updated:** 2026-12-16 — app 1.5.3 / chat assets `v=1.17`
+For research agents: [`../AGENTS.md`](../AGENTS.md), [`../COLLABORATOR.md`](../COLLABORATOR.md),
+and [`../docs/WEB_CHAT.md`](../docs/WEB_CHAT.md). No credentials are included in the repo;
+local research can use placeholder `chat.env` values and email/password login (Google OAuth
+is optional).
 
 The public chat at `https://racon.metademic.org/chat`. It is a separate service from the
 coordinator so that a public, unauthenticated surface never shares a process with the

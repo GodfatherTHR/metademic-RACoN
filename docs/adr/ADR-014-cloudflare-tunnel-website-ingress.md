@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../../AGENTS.md`](../../AGENTS.md), [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md), and [`../../docs/README.md`](../../docs/README.md).
+
 # ADR-014: Cloudflare Tunnel for the Public Website and API
 
 ## Status

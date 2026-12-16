@@ -1,128 +1,134 @@
-# RACoN Platform — Operations & Coordinator Runbook
+# RACoN Operations & Runbook (Current)
 
-**Version:** 1.0  
-**Target:** Operator & Coordinator Host  
-**Updated:** 2026-10-21  
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
 
----
+All commands assume the repo/deployment at `/opt/racon` on Linux. **No production
+credentials are stored in the repo**; server config lives in gitignored env files.
 
-## 1. Coordinator Setup & Prerequisites
+## 1. Service map
 
-### 1.1 Operating Environment
-- **Host OS:** Windows 11 (or Windows Server 2022+ / Linux for headless server).
-- **Python:** Python 3.12 (in `.venv`).
-- **Tailscale:** Version 1.38.3 or higher.
+| Component | Runtime | Notes |
+|---|---|---|
+| `racn-postgres` | Docker | PostgreSQL 16, db `racon`, 22 user tables; host port not published |
+| `racn-coordinator` | Docker :8765 | Unified FastAPI: worker ingress, gateway, jobs, admin, DemicDB, admin UI |
+| `racn-model-registry` | Docker :8001 | GGUF storage/catalog view |
+| `racn-llama` | Docker :8080 | Optional llama.cpp backend/proxy |
+| `racn-webapp` | Docker :3000 | Legacy web shell; optional |
+| `racon-site` | Docker :80 (Linux overlay) | Website nginx, downloads mount, `/chat` proxy, `/health` proxy |
+| `racon-chat.service` | Host systemd, `172.17.0.1:8080` | Standalone web chat FastAPI |
+| `cloudflared.service` | Host systemd | Public tunnel for `racon.metademic.org` |
+| SearXNG | Docker/local :8888 | Optional web search for chat |
+| `racon-stack.service` / watchdog | Host systemd (Linux kit) | Compose boot + 2-minute recovery |
 
-### 1.2 Tailscale Funnel Configuration
-1. **Sign in to Tailscale on Coordinator Host:**
-   ```powershell
-   tailscale login
-   ```
-2. **Enable Funnel in Tailnet ACL Policy:**
-   In the Tailscale Admin Console (Access Controls / ACLs), verify or add:
-   ```json
-   "nodeAttrs": [
-     {"target": ["tag:coordinator"], "app": {"tailscale.com/cap/funnel": [{}]}}
-   ]
-   ```
-3. **Enable HTTPS Certificates:**
-   In the Tailscale Admin Console, under **DNS > MagicDNS**, enable HTTPS Certificates.
+Compose commands:
 
-### 1.3 Windows Power Management (Preventing Sleep)
-Coordinator hosts must not sleep or hibernate while serving traffic.
-```powershell
-# Disable standby sleep while plugged into AC power:
-powercfg /change standby-timeout-ac 0
-
-# Disable disk spindown on AC:
-powercfg /change disk-timeout-ac 0
-```
-RACoN's `CoordinatorPowerGuard` monitors this setting and emits a warning if standby timeout is non-zero.
-
----
-
-## 2. Launching the Coordinator
-
-The coordinator operates dual listeners:
-- **Worker Ingress API:** `http://127.0.0.1:8765` (published via Tailscale Funnel).
-- **Admin Control API:** `http://127.0.0.1:8766` (loopback only, never published).
-
-### Starting via Python
-```powershell
-# Run the coordinator server
-.\.venv\Scripts\python.exe -m racon.coordinator.server
+```bash
+cd /opt/racon
+docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.linux.yml ps
+docker compose -f docker-compose.yml -f docker-compose.linux.yml logs -f racn-coordinator
 ```
 
-### Enabling Public Funnel Ingress
-From the Operator Admin panel or PowerShell:
-```powershell
-# Enable Funnel mapping port 443 to local worker port 8765:
-tailscale funnel 443 on 127.0.0.1:8765
+## 2. Current public routes
 
-# Check Funnel status:
-tailscale funnel status
+Cloudflare ingress (`website/cloudflared/config.yml`):
+- `/v1/*`, `/health`, `/api/*`, `/admin`, `/demicdb`, `/chat/completions`, `/models`,
+  worker ingress paths → coordinator `127.0.0.1:8765`
+- everything else → website `127.0.0.1:80` (nginx proxies `/chat` to chat service).
+
+Admin/DemicDB APIs are admin-token gated; inference keys are `/v1` only.
+
+## 3. Health checks
+
+```bash
+curl -fsS http://127.0.0.1:8765/health
+curl -fsS http://127.0.0.1/health
+curl -fsS http://127.0.0.1:8080/chat/api/health
+curl -fsS https://racon.metademic.org/health
+curl -fsS https://racon.metademic.org/chat/api/health
+systemctl status racon-chat.service cloudflared.service
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 ```
 
----
+Token scope checks (use local env value, never paste in docs):
+- admin token → `GET /api/v1/admin/overview` 200;
+- client token → admin endpoint 403, status 200;
+- no token → 401; `rk_` key → `/v1/models` 200, admin 403.
 
-## 3. Worker Onboarding & Approval Workflow
+## 4. Logs
 
-1. **Generate an Invite Code:**
-   In the Admin UI or via loopback curl:
-   ```powershell
-   Invoke-RestMethod -Uri "http://127.0.0.1:8766/admin/invites" -Method Post -Body '{"max_uses": 1, "expiry_hours": 24.0}' -ContentType "application/json"
-   ```
-   *Output:* `{"invite_code": "RCN-A1B2C3D4E5F6", "max_uses": 1, "expiry_hours": 24}`
-2. **Share Code Securely:** Provide the single-use invite code to the contributor.
-3. **Review & Approve Node:**
-   When the contributor enrolls, their node enters `PENDING_APPROVAL`:
-   ```powershell
-   # List pending nodes:
-   Invoke-RestMethod -Uri "http://127.0.0.1:8766/admin/nodes" -Method Get
-
-   # Approve node:
-   Invoke-RestMethod -Uri "http://127.0.0.1:8766/admin/nodes/<node_id>/approve" -Method Post
-   ```
-
----
-
-## 4. Emergency Kill Switch & Incident Response
-
-### One-Click Public Access Shutdown
-To immediately drop all incoming internet traffic at the Tailscale relay:
-```powershell
-# Disable Funnel:
-tailscale funnel 443 off
-```
-Or click **"Stop Public Access"** in the operator dashboard.
-
-### Immediate Worker Revocation
-If a worker exhibits misbehavior or reports invalid metrics:
-```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8766/admin/nodes/<node_id>/revoke" -Method Post
-```
-This drops the worker's session token and causes subsequent requests to be rejected.
-
----
-
-## 5. Database Backup, Compaction & Restore
-
-The coordinator stores all metadata, audit trails, and benchmark logs in SQLite WAL mode.
-
-### Safe Live Backup (Without Stopping Server)
-SQLite's WAL mode allows atomic backups while active writes occur:
-```powershell
-# Perform safe online backup:
-sqlite3 "$env:LOCALAPPDATA\RACoN\RACoN Lab\racon_lab.db" ".backup '$env:LOCALAPPDATA\RACoN\racon_backup_$(Get-Date -Format yyyyMMdd).db'"
+```bash
+docker logs --tail 100 racn-coordinator
+docker logs --tail 100 racn-postgres
+docker logs --tail 100 racon-site
+journalctl -u racon-chat.service -n 100 --no-pager
+journalctl -u cloudflared -n 100 --no-pager
+tail -f /home/<user>/.local/share/RACoN/worker-service.log   # CLI worker
 ```
 
-### WAL Checkpoint & Compaction
-```powershell
-sqlite3 "$env:LOCALAPPDATA\RACoN\RACoN Lab\racon_lab.db" "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;"
+## 5. Database backup / restore
+
+Backups contain key hashes, chat data, routing history — treat as secrets.
+
+```bash
+# Logical dump via compose container
+docker exec racn-postgres pg_dump -U racon -d racon -Fc > /secure/racon-$(date +%Y%m%d).dump
+# Kit helper
+sudo /opt/racon/deploy/linux/backup.sh               # config + dump + manifest
+sudo /opt/racon/deploy/linux/backup.sh --with-models
 ```
 
-### Database Restore Procedure
-1. Stop the coordinator process.
-2. Replace `racon_lab.db` with the verified backup file.
-3. Remove any leftover `racon_lab.db-wal` and `racon_lab.db-shm` files.
-4. Restart the coordinator. Nodes will re-authenticate cleanly on their next heartbeat.
+Restore (empty/recreated DB; stop writers first):
+
+```bash
+docker exec -i racn-postgres pg_restore -U racon -d racon --clean --if-exists < backup.dump
+```
+
+Schema DDL only: `db/schema-postgres.sql`. Never commit data dumps.
+
+## 6. Model / worker operations
+
+- Add/select model via CLI: `racon-cli models catalog`, `models pull <id>`,
+  `models serving`, `models serve <id>`; `racon-cli setup` picks/downloads + installs startup
+  service.
+- Worker service: `racon-cli service status|start|stop|restart|uninstall`; logs in data dir.
+- Approve/revoke nodes in `/admin` Workers tab or admin API
+  `POST /api/v1/admin/workers/{node_id}/approve|revoke`.
+- Invites: `/admin` Downloads/invites or `POST /api/v1/admin/invites`.
+- Coordinator context size: compose uses `RACON_SERVER_CONTEXT_SIZE` (default 32768) so it
+  does not inherit a desktop `.env` 262144 value that can crash llama-server on small hosts.
+- Runtime: coordinator pins `RACON_RUNTIME=llama_cpp` unless `RACON_SERVER_RUNTIME=ollama`.
+
+## 7. Web chat operations
+
+- Service: `sudo systemctl restart racon-chat.service`; config `chat/chat.env` mode 600.
+- Users: `cd /opt/racon/chat && .venv/bin/python manage_users.py list|show|revoke|delete`.
+- Google OAuth optional; if configured, callback URI must match
+  `https://racon.metademic.org/chat/api/auth/google/callback`.
+- Chat DB tables are `web_chat_*`; profile keys are coordinator `api_keys` with `user_id`.
+- SearXNG optional at `127.0.0.1:8888`; chat fails open without it.
+
+## 8. Admin / DemicDB operations
+
+- `/admin` and `/demicdb` use same `AUTH_TOKEN`; token stored only in browser tab
+  sessionStorage; lock clears it.
+- DemicDB can CRUD any non-system PostgreSQL table. Prefer row editor for small fixes;
+  respect FKs/application invariants; use backups before bulk edits.
+- World map geolocation caches results in-process; disable with `RACON_GEOIP_DISABLED=1`;
+  raw IPs/names are never returned by `/api/v1/admin/world-map`.
+
+## 9. Incident/response
+
+- Revoke compromised inference key in `/chat/profile` (owner) or `/admin` API keys/revoke;
+  creating a new profile key revokes previous active key.
+- Revoke rogue worker in admin; rotate join code/auto-approval policy as needed.
+- Rotate `AUTH_TOKEN`/`RACON_CLIENT_TOKEN`/`POSTGRES_PASSWORD`/OAuth/tunnel credentials if
+  suspected leaked; restart affected services.
+- Disable Cloudflare ingress quickly by stopping `cloudflared.service` (or edit config).
+- Never paste tokens into chat/docs/screenshots; rotate after exposure.
+
+## 10. Linux kit scripts (`deploy/linux/`)
+
+`status.sh`, `verify.sh`, `update.sh`, `backup.sh`, `uninstall.sh`, `watchdog.sh`.
+`uninstall.sh` keeps data by default; `--purge` deletes `/opt/racon` and volumes—use only on
+explicit request. See [`LINUX_SERVER.md`](LINUX_SERVER.md).

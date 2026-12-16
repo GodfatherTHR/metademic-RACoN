@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # Latency: measurements and budgets
 
 This document records what was measured on a real host, what was changed, and how to

@@ -32,6 +32,37 @@ def tier_for_hardware(
     return "cpu"
 
 
+def recommended_tier(
+    ram_available_mb: Optional[float],
+    vram_total_mb: Optional[float],
+) -> str:
+    """Worker-facing tier: VRAM decides GPU tiers, RAM decides CPU suitability.
+
+    ``tier_for_hardware`` stays VRAM-only (scheduler placement semantics).
+    For telling a worker owner which catalog tier to install, a big-RAM CPU
+    machine should be offered low/medium models by RAM size even without a
+    measured GPU, while a small-RAM GPU machine must not be offered models
+    its RAM cannot hold.
+    """
+    gpu_tier = tier_for_hardware(ram_available_mb, vram_total_mb)
+    gpu_rank = _TIER_RANK[gpu_tier]
+    ram = float(ram_available_mb or 0.0)
+    if gpu_tier == "cpu":
+        if ram >= 24576.0:
+            return "medium_gpu"
+        if ram >= 8192.0:
+            return "low_gpu"
+        return "cpu"
+    # GPU present: never recommend a tier needing more RAM than measured.
+    if gpu_tier == "high_gpu" and ram and ram < 16384.0:
+        return "medium_gpu"
+    if gpu_tier == "medium_gpu" and ram and ram < 8192.0:
+        return "low_gpu"
+    if gpu_tier == "low_gpu" and ram and ram < 4096.0:
+        return "cpu"
+    return gpu_tier
+
+
 def entry_fit(
     entry: CatalogEntry,
     ram_available_mb: Optional[float],
@@ -111,7 +142,7 @@ def suggest_models(
     headroom: float = 0.9,
 ) -> list[dict[str, Any]]:
     """Return the best downloadable models for one worker, best first."""
-    hardware_tier = tier_for_hardware(ram_available_mb, vram_total_mb)
+    hardware_tier = recommended_tier(ram_available_mb, vram_total_mb)
     candidates: list[dict[str, Any]] = []
 
     for entry in entries:

@@ -378,7 +378,7 @@ def run_coordinator(
     admin_app = create_admin_api(registry=registry, invites=invites, tasks=tasks, ingress=ingress)
 
     # 6. Display banner
-    public_url = ingress_status.public_url or "https://your-host.your-tailnet.ts.net"
+    public_url = ingress_status.public_url or "https://racon.metademic.org"
     print("\n" + "=" * 76)
     print("  🚀 RACoN Coordinator — Cluster Management Service")
     print("=" * 76)

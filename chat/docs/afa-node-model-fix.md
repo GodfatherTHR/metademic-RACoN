@@ -1,3 +1,7 @@
+> **Current status (2026-12-16):** Historical troubleshooting note for a specific worker
+> model mismatch. For current CLI worker/model setup see [`../../docs/CLI.md`](../../docs/CLI.md),
+> [`../../AGENTS.md`](../../AGENTS.md), and [`../../docs/ZERO_CONFIG.md`](../../docs/ZERO_CONFIG.md).
+
 # Fix the model on node-afa51a3001a0 (your PC)
 
 ## Why it's empty

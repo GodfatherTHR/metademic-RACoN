@@ -1,26 +1,34 @@
-# Linux deployment scripts
+# Linux Deployment Scripts (Current)
 
-These scripts run the RACoN stack on Ubuntu or Debian. The supported entry point is the
-USB kit installer, which copies this folder to `/opt/racon/deploy/linux`:
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+
+Scripts/units for deploying the RACoN stack on Ubuntu/Debian. Always use the base Compose
+file with the Linux overlay:
 
 ```bash
-sudo bash install.sh
+docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d
 ```
 
-After installation:
+The supported install flow copies/deploys to `/opt/racon` (source, compose files, env,
+downloads, models, scripts) and installs systemd units for stack boot + watchdog. Server
+environment files (`.env`, `chat/chat.env`) are mode 600 and **not** in git/snapshots.
 
 | Command | Purpose |
 |---|---|
-| `sudo /opt/racon/deploy/linux/status.sh` | Container state, health and URLs |
-| `sudo /opt/racon/deploy/linux/verify.sh` | Real HTTP and auth checks |
-| `sudo /opt/racon/deploy/linux/update.sh` | Rebuild images and restart the stack |
-| `sudo /opt/racon/deploy/linux/backup.sh` | PostgreSQL dump and configuration backup |
-| `sudo /opt/racon/deploy/linux/uninstall.sh` | Stop the stack, keep data by default |
-| `sudo /opt/racon/deploy/linux/backup.sh --with-models` | Backup plus the model volume |
+| `sudo bash install.sh` | Idempotent deploy/install (fresh secrets if needed, preserve existing data by default) |
+| `status.sh` | Container state, health, URLs |
+| `verify.sh` | HTTP + auth-scope checks |
+| `update.sh` | Rebuild/pull images, restart stack |
+| `backup.sh [--with-models]` | PostgreSQL dump + config backup with manifest (treat as secret) |
+| `uninstall.sh [--purge]` | Stop stack; keeps data unless `--purge` explicitly requested |
+| `watchdog.sh` | Reconcile/restart unhealthy containers/HTTP checks |
 
-The systemd units are installed by `install.sh`:
+Systemd units: `racon-stack.service` (compose up at boot), `racon-watchdog.timer` /
+`.service` (two-minute checks), plus host `racon-chat.service` and `cloudflared.service`.
+Scale/context config lives in `/opt/racon/.env` + `chat/chat.env`; current public routes
+(including `/admin`, `/demicdb`, `/api/*`, `/v1/*`, worker ingress, `/chat`) are described in
+[`../../docs/WEBSITE_CLOUDFLARE.md`](../../docs/WEBSITE_CLOUDFLARE.md).
 
-- `racon-stack.service` runs `docker compose up -d` at boot.
-- `racon-watchdog.timer` checks containers and health every two minutes.
-
-Full guide: `docs/LINUX_SERVER.md`.
+Full guides: [`../../docs/LINUX_SERVER.md`](../../docs/LINUX_SERVER.md),
+[`../../docs/SERVER_DEPLOYMENT.md`](../../docs/SERVER_DEPLOYMENT.md),
+[`../../docs/OPERATIONS.md`](../../docs/OPERATIONS.md).

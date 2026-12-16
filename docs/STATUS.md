@@ -1,49 +1,57 @@
-# RACoN Platform Status & Gate Progress
+# RACoN Platform Status (Current)
 
-**Project:** RACoN (Resource-Aware Collaborative Network)  
-**Specification:** `e:\downloads\RACoN_Detailed_Architecture.md` & Production Master Plan  
-**Last Updated:** 2026-10-21  
+**Updated:** 2026-12-16
+**Application version:** 1.5.3
+**CLI version:** 1.6.0
+**Current architecture:** see [`../AGENTS.md`](../AGENTS.md) and [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
 
----
+> Historical Phase/gate reports (`PHASE1_AUDIT.md`, `PRODUCTION_READINESS_AUDIT.md`,
+> `MVP*.md`, `DEVELOPMENT_ROADMAP.md`) describe earlier milestones and are retained as
+> reference only. This page reflects the present system.
 
-## 1. Overall Project Status
+## Implemented and deployed
 
-| Phase | Gate Name | Status | Evidence Document |
-|---|---|---|---|
-| **Phase 0** | **Gate 0: Baseline Locked** | **PASSED** | [`docs/evidence/phase0_baseline/pytest_output.txt`](file:///f:/RACoN/docs/evidence/phase0_baseline/pytest_output.txt) |
-| **Phase 1** | **Gate 1: Local Correctness** | **PASSED** | [`docs/evidence/phase0_baseline/live_laya_output.txt`](file:///f:/RACoN/docs/evidence/phase0_baseline/live_laya_output.txt) |
-| **Phase 2** | **Gate 2: Windows Packaging** | **PASSED** | [`dist/RACoN_Lab/RACoN_Lab.exe`](file:///f:/RACoN/dist/RACoN_Lab/RACoN_Lab.exe), [`installer/racon_desktop_setup.iss`](file:///f:/RACoN/installer/racon_desktop_setup.iss) |
-| **Phase 3** | **Gate 3: Coordinator & Agent on Loopback** | **PASSED** | [`docs/evidence/phase3_loopback/test_results.txt`](file:///f:/RACoN/docs/evidence/phase3_loopback/test_results.txt) |
-| **Phase 4** | **Gate 4: Private LAN & Hardening** | **PASSED** | [`docs/evidence/phase4_hardening/abuse_test_results.txt`](file:///f:/RACoN/docs/evidence/phase4_hardening/abuse_test_results.txt) |
-| **Phase 5** | **Tailscale Funnel Ingress & Benchmarks** | **PASSED** | [`docs/measurements/TAILSCALE_FUNNEL_BENCHMARKS.md`](file:///f:/RACoN/docs/measurements/TAILSCALE_FUNNEL_BENCHMARKS.md) |
-| **Phase 6** | **Remote Single-Worker Execution** | **PASSED** | [`docs/evidence/phase6_remote_tasks/remote_worker_results.txt`](file:///f:/RACoN/docs/evidence/phase6_remote_tasks/remote_worker_results.txt) |
-| **Phase 7** | **Gate 5: Distributed Pipeline Boundary** | **PASSED** | [`docs/evidence/phase7_pipeline/pipeline_runtime_evaluation.txt`](file:///f:/RACoN/docs/evidence/phase7_pipeline/pipeline_runtime_evaluation.txt) |
-| **Phase 8** | **Gates 6 & 7: Open-Enrollment Readiness** | **PASSED** | [`docs/PRODUCTION_READINESS_AUDIT.md`](file:///f:/RACoN/docs/PRODUCTION_READINESS_AUDIT.md) |
+| Area | Current state |
+|---|---|
+| Unified coordinator | FastAPI app in `backend/racon/api/app.py`: auth scopes, OpenAI gateway, jobs, admin/DemicDB, worker ingress, model/engine/status/logs/settings routes |
+| Database | PostgreSQL 16 `racon`, 22 user tables (coordinator/orchestration + `web_chat_*`), SQLite fallback for local/tests |
+| Web chat | Separate `racon-chat.service` + static UI: email/password, optional Google OAuth PKCE, guest allowance, SSE, semantic cache + local embeddings/fallback, SearXNG search/citations, per-user memory, profile API keys, stop generation |
+| API keys | `rk_…` SHA-256 hashed, inference-scoped, per-key rate limits; profile page + admin UI; one active key per user; one active device at a time (`X-RACoN-Device`, 409 `key_in_use`) |
+| OpenAI gateway | `/v1/models`, `/v1/chat/completions`; intent router (`racon`, `racon-single[:model]`, `racon-task[:model]`, `racon-agent`, explicit); deterministic model router; streaming/keepalive/task events |
+| Orchestration DAG | bounded plans, validation/repair/fallback, parallel waves, capacity/warm-aware selector, lease ledger, retries, cancellation, late-result idempotency, interrupted-job recovery, 600s default task timeout |
+| Agentic scheduler | Optional Together-AI layer: heuristic/small-model decision, tool planning, worker execution, merge, cache, local-first; disabled unless configured |
+| Deterministic scheduler | Multi-objective hard-constraint scheduler + Laya shadow/assisted advisories with deterministic fallback; persisted decisions |
+| Workers | Ed25519 protocol; `racon-cli worker` model serving selection + startup service; legacy desktop/provider agent; approval/revocation |
+| CLI | `racon-cli` 1.6.0: pi agent runtime/TUI, tools/approvals/workspace guard, login/logout, model catalog/pull/serve/setup, service install/start/stop/restart/uninstall; npm/Homebrew/installer tarball |
+| Admin | `/admin` with Overview, Workers, World map, API keys, Live routing, Users, Scheduler, Downloads/invites, Diagnostics |
+| World map | `/api/v1/admin/world-map`: cached public-IP city geolocation, HMAC 8-hex worker labels, no raw IP/name/id; offline SVG geometry; green online/black offline-seen/amber pending pins |
+| DemicDB | `/demicdb` admin login: PostgreSQL overview/vitals, schema map, table browser/sort/filter/pagination, structure, insert/edit/delete, live polling; admin-only catalog-validated CRUD API |
+| Website/ingress | Website `/`, `/join`, `/serve`, downloads; Cloudflare ingress for `/admin`, `/demicdb`, `/api`, `/v1`, worker paths, `/chat` proxy |
 
----
+## Verified in this snapshot
 
-## 2. Architecture Decision Records (ADRs)
+- Publish-tree Python suites: `test_orchestration.py`, `test_network_gateway.py`,
+  `test_task_dag_streaming.py`, `test_world_map.py`, `test_demicdb.py`,
+  `test_netdefaults.py`, `test_client_config.py`, `test_model_matching.py`,
+  `test_model_catalog.py`, `test_desktop_shell.py`, `test_local_worker.py`,
+  `test_hardware.py` → **109 passed**.
+- CLI tests: `npm --prefix apps/cli test` → **39 passed**.
+- Live PostgreSQL DemicDB CRUD round-trip (insert/update/delete, cleanup) verified.
+- Live multi-task `/task` DAG streaming events + synthesis verified.
+- API-key device lock (`409 key_in_use`), key rotation/revocation, CLI login/ask verified.
+- Public `/admin`, `/demicdb`, `/api.html`, `/chat/profile`, downloads routes verified.
+- Additional module tests: orchestrator/capacity, gateway, scheduler, protocol, model
+  catalog, desktop shell, hardware, client config, netdefaults.
 
-All architectural decisions are formally documented in `docs/adr/`:
+## Caveats / known gaps
 
-* [ADR-001: Native PySide6 Desktop Application](file:///f:/RACoN/docs/ARCHITECTURE.md)
-* [ADR-002: Deterministic Safety Invariant with Laya Advisory](file:///f:/RACoN/docs/ARCHITECTURE.md)
-* [ADR-003: Thread-Safe SQLite WAL Concurrency](file:///f:/RACoN/docs/ARCHITECTURE.md)
-* [ADR-004: Lazy Laya Initialization](file:///f:/RACoN/docs/ARCHITECTURE.md)
-* [ADR-005: Hub-and-Spoke Topology via Coordinator Funnel Ingress](file:///f:/RACoN/docs/adr/ADR-005-hub-and-spoke-topology.md)
-* [ADR-006: Dual Listeners on Coordinator (Public Worker API vs. Loopback Admin API)](file:///f:/RACoN/docs/adr/ADR-006-dual-listeners-worker-and-admin.md)
-* [ADR-007: Funnel Scope Limited to Control-Plane Traffic and Small Payloads](file:///f:/RACoN/docs/adr/ADR-007-funnel-control-plane-only.md)
-* [ADR-008: Public Ingress Port Abstraction (`PublicIngress`)](file:///f:/RACoN/docs/adr/ADR-008-public-ingress-port-abstraction.md)
-* [ADR-009: Invite-Only Enrollment with Mandatory Operator Approval](file:///f:/RACoN/docs/adr/ADR-009-invite-only-manual-approval.md)
-* [ADR-010: Decoupled Worker Agent Process with Authenticated Loopback IPC](file:///f:/RACoN/docs/adr/ADR-010-separate-worker-agent-process.md)
-* [ADR-011: Configurable Coordinator Endpoint Resolution](file:///f:/RACoN/docs/adr/ADR-011-configurable-coordinator-endpoint.md)
-* [ADR-012: Distributed Pipeline Inference Boundary & Private LAN Restriction](file:///f:/RACoN/docs/adr/ADR-012-distributed-pipeline-boundary.md)
-* [ADR-013: Windows Per-User Installer Packaging via Inno Setup](file:///f:/RACoN/docs/adr/ADR-013-inno-setup-installer.md)
-
----
-
-## 3. Verified Automated Test Counts
-
-- **Full CI Unit, Protocol & Hardening Suite:** **96 tests passing** (100% green).
-- **Opt-in Live Laya Neural Suite:** **3 tests passing** (100% green).
-- **Standalone Windows Executable:** Verified launching and creating user data under `%LOCALAPPDATA%\RACoN\RACoN Lab\racon_lab.db`.
+- `tests/test_coordinator_and_agent.py` expects no reachable local Ollama/llama runtime; on
+  a dev host with Ollama running it may start a real local generation (stop Ollama or skip).
+- `racn-webapp` legacy web shell service may be stopped/restarting when unused; public site
+  and coordinator/admin/DemicDB/chat are independent.
+- Browser-node ONNX vendor bundle (`website/serve/vendor/`, ~71 MB) is gitignored as large
+  binary; deployed site includes it. Small `serve.js`/`worker.js` are tracked.
+- Cluster layer-RPC remains opt-in (`RACON_CLUSTER_ENABLED=false`) and is not required.
+- Together agentic mode and Google OAuth require operator-supplied optional credentials;
+  core research/tests do not need them.
+- Historical docs may contain old paths/versions; current docs supersede them.

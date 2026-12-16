@@ -1,7 +1,9 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # RACoN Desktop — MVP Acceptance Criteria & Gate Matrix
 
-**Baseline:** RACoN Lab v0.1.0  
-**Specification:** `e:\downloads\RACoN_Detailed_Architecture.md`  
+**Baseline:** RACoN Lab v0.1.0
+**Specification:** `e:\downloads\RACoN_Detailed_Architecture.md`
 
 ---
 

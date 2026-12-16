@@ -1,140 +1,78 @@
-# Worker Protocol
+# Worker Protocol (Current)
 
-**Status:** implemented in `protocols/`, `racon/coordinator/`, `racon/agent/worker.py`
-**Protocol version:** 1.0.0
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+**Code:** `protocols/`, `racon/coordinator/`, `backend/racon/api/routes_worker.py`,
+`apps/cli/worker.mjs`, `racon/agent/worker.py`
 
----
+## 1. Identity and enrollment
 
-## 1. Identity and trust
+- Each worker has an Ed25519 keypair and node ID (`node-<hash>` or CLI identity); keys and
+  worker state live under per-user RACoN data dir.
+- `GET /discover`: public capability probe (protocol version, auto-join/auto-approve,
+  gateway URL, coordinator public key).
+- `POST /enroll` with signed `EnrollmentRequest`: node id/public key, invite code or built-in
+  join code, role, hardware capabilities, models/features lists, protocol version, timestamp.
+- `NodeRegistry` verifies signature/invite/join code; result trust state pending/approved/
+  revoked (auto-approve controlled by `RACON_AUTO_APPROVE_WORKERS`). Approved nodes may
+  receive gateway key; worker sessions created.
+- Coordinator mirrors nodes/capabilities into PostgreSQL so admin data survives restart.
+- Operators approve/revoke in `/admin` or `POST /api/v1/admin/workers/{node_id}/approve|revoke`;
+  revoked nodes rejected on subsequent claims/heartbeats.
 
-Each worker generates an Ed25519 keypair (`racon/agent/crypto_store.py`). Its `node_id` is
-`node-<sha256(public_key_hex)[:12]>` unless overridden. The coordinator assigns a trust
-state: `pending`, `approved`, `restricted`, `revoked`, `offline`.
+## 2. Heartbeat
 
-All signed payloads use canonical JSON (`sort_keys=True`, compact separators, UTF-8) and
-Ed25519 signatures encoded as 128 hex characters (`protocols/crypto.py`). The signature
-field is excluded from its own payload.
+`POST /heartbeat` signed `HeartbeatMessage` + session token: CPU/RAM/GPU telemetry, active
+tasks, models inventory, loaded models, slots, supervisor restarts/model swaps; coordinator
+returns `HeartbeatAck` with lease renewals/commands (e.g., `cancel:<task_id>`), rotates/
+validates session, updates liveness (online window 30s). Persisted node heartbeat/routing
+events support admin inventory and diagnostics.
 
-## 2. Enrollment
+## 3. Task lifecycle
 
-`POST /enroll` with `EnrollmentRequest`:
+1. Coordinator creates signed `TaskEnvelope` bound to node (type/model/parameters/expiry/
+   idempotency key/coordinator signature). Task types include chat/text completion,
+   embeddings, benchmark probe, distributed inference; chat_completion carries streaming
+   flag.
+2. Worker `POST /tasks/claim` ({node_id, session_token}) atomically claims one assigned
+   task → running; task claim returns signed envelope + optional signed cancellation
+   messages. A task is never delivered twice.
+3. Worker executes allow-listed workload (no arbitrary code/unpickling): local Ollama daemon
+   or worker RACoN engine/llama.cpp/mistral.rs; for chat completion it streams deltas via
+   `POST /tasks/progress` ({node_id, task_id, session_token, seq, delta, finish_reason}).
+   Coordinator validates session/assigned node/sequence order, stores bounded ring buffer,
+   publishes to broker for gateway SSE.
+4. Worker sends terminal signed `TaskResultEnvelope` via `POST /tasks/report` (status,
+   result_data, execution_time_ms, error, worker_signature). Coordinator verifies signature
+   with assigned node public key, assignment binding, task state/expiry; records result,
+   releases lease/slot, publishes terminal event.
+5. Cancellation: coordinator marks task cancelled, queues signed cancel message for worker
+   heartbeat/claim; worker aborts generation; late reports for terminal/cancelled tasks are
+   acknowledged idempotently and leases released.
+6. Progress/report payloads size-limited (`limits.py`: heartbeat/result caps); malformed/
+   tampered/duplicate/replayed envelopes rejected.
 
-```json
-{
-  "node_id": "node-...",
-  "public_key_hex": "<64 hex>",
-  "invite_code": "...",
-  "role": "contributor",
-  "capabilities": {
-    "cpu_name": "...", "cpu_cores": 8,
-    "ram_total_mb": 32768, "ram_available_mb": 16384,
-    "gpu_name": "...", "gpu_vram_mb": 8192,
-    "runtimes": ["ollama", "local"],
-    "os_name": "Windows 11", "is_simulated": false,
-    "rpc_endpoint": "100.x.x.x:50052", "assigned_shards": []
-  },
-  "protocol_version": "1.0.0",
-  "timestamp": 1730000000.0,
-  "signature": "<128 hex>"
-}
-```
+## 4. Worker implementations
 
-Response: `status`, `trust_state`, `session_token` (15-minute expiry), `token_expiry`,
-`coordinator_public_key`, optional `gateway_key`.
+- **CLI worker (`apps/cli/worker.mjs`)**: primary cross-platform worker; enrolls/heartbeats/
+  claims/streams/reports; engine selection (Ollama/llama.cpp/local GGUF); advertises
+  `serving_models` from worker-config (`racon-cli models serve`), model inventory cache;
+  started by per-user startup service (Windows Startup VBS, systemd user unit, macOS launch
+  agent, Termux wake-lock). Sends stable `X-RACoN-Device` on client calls; CLI-generated
+  device id persisted per install.
+- **Legacy desktop/provider agent (`racon/agent/worker.py`)**: retained for desktop app
+  worker mode; local Ollama/engine execution; no fabricated output when no runtime.
 
-The coordinator verifies the request signature and the invite code before registering the
-node. A rejected enrollment never creates a node record.
+## 5. Coordinator URL resolution
 
-## 3. Heartbeat
+`racon/netdefaults.py`: explicit `RACON_COORDINATOR_URL` wins; otherwise public
+`https://racon.metademic.org`; loopback `http://127.0.0.1:8765` only when
+`RACON_WORKER_LOCAL=1` (and reachable). Join code default `RCN-PUBLIC-JOIN` configurable.
+`client.json`/`client_config.py` can carry `coordinator_url`/`api_base`/token for installers.
 
-`POST /heartbeat` every ~5 s with a signed `HeartbeatMessage`:
+## 6. Tests
 
-```json
-{
-  "node_id": "node-...",
-  "timestamp": 1730000000.0,
-  "nonce": "<16-64 chars>",
-  "cpu_util_pct": 23.4,
-  "ram_available_mb": 15200.0,
-  "active_tasks": ["task-..."],
-  "signature": "<128 hex>"
-}
-```
-
-`active_tasks` carries the task currently executing on the worker and is empty otherwise.
-Heartbeats run on a dedicated thread so a long generation cannot make the worker look
-offline.
-
-Acknowledgement commands: `re_enroll` (coordinator lost the node), `terminate` (revoked),
-`auth_failure`. The agent re-enrolls automatically when a join code is configured.
-
-## 4. Task claim
-
-`POST /tasks/claim` with `{node_id, session_token}`.
-
-Claiming is atomic and exactly-once from the coordinator's perspective:
-
-1. find a task for this node in state `assigned`
-2. if `expiry` has passed, mark it `failed` (`Task expired before a worker claimed it.`)
-   and continue
-3. otherwise transition to `running`, record `started_at`, and return the full signed
-   envelope
-
-A second claim while the task is `running` returns `has_task: false`. There is no lease
-renewal yet; a worker that dies mid-task leaves the task `running` until an operator
-intervenes.
-
-## 5. Coordinator signature verification
-
-The returned envelope contains `data_class`, `expiry`, `idempotency_key`, and
-`coordinator_signature`. The worker verifies the signature with the coordinator public key
-stored at enrollment **before executing anything**. A task that cannot be verified is
-rejected and never executed.
-
-## 6. Execution
-
-Allow-listed task types only:
-
-| Type | Behaviour |
-|---|---|
-| `benchmark_probe` | deterministic integer loop; returns checksum + measured wall time |
-| `text_completion` | real `POST http://127.0.0.1:11434/api/generate` on the worker; empty/unreachable → error |
-| `distributed_inference` | llama.cpp RPC pipeline over assigned shards |
-| `shard_verification` | SHA-256 verification of a downloaded shard |
-
-Anything else is rejected with `Disallowed task type`. There is no shell execution,
-filesystem browsing, or arbitrary code path.
-
-## 7. Result report
-
-`POST /tasks/report` with `TaskResultEnvelope`:
-
-```json
-{
-  "task_id": "task-...",
-  "node_id": "node-...",
-  "status": "completed",
-  "result_data": {"response": "...", "runtime": "ollama", "eval_count": 128},
-  "execution_time_ms": 4200.0,
-  "error": null,
-  "worker_signature": "<128 hex>"
-}
-```
-
-The coordinator verifies the worker signature **and** that `node_id` matches the node the
-task was assigned to. Results for unknown tasks, terminal tasks, or a different node are
-rejected.
-
-## 8. Size limits
-
-Declared in `protocols/models.py`: envelope 64 KiB, result 256 KiB, heartbeat 8 KiB.
-Field-level bounds are enforced by Pydantic. The orchestration layer additionally caps task
-output at 20,000 characters and dependency context at 12,000 characters.
-
-## 9. Known limitations
-
-1. Coordinator node and task records are in memory; a coordinator restart forgets them.
-   Agents recover by re-enrolling on the `re_enroll` command, but in-flight tasks are lost.
-   Durable coordinator state is the next Phase 3 item.
-2. No progress endpoint yet; progress is inferred from job/task state transitions.
-3. The admin API (`127.0.0.1:8766`) has no authentication. It must never be published.
+`test_protocols.py`, `test_coordinator_and_agent.py`, `test_abuse_and_hardening.py`,
+`test_remote_single_worker.py`, `test_task_cancellation.py`, `test_leases.py`,
+`test_node_capabilities.py`, `test_warm_affinity.py`, `test_enroll_url_and_root.py`,
+`test_netdefaults.py`. Caveat: `test_coordinator_and_agent` expects no reachable local
+Ollama/llama runtime (see TESTING.md).

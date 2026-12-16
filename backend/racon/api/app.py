@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .log_buffer import get_log_buffer_handler
 from .routes_admin import router as admin_router
+from .routes_demicdb import router as demicdb_router
 from .routes_keys import router as keys_router
 from .routes_benchmarks import router as benchmarks_router
 from .routes_cloud import router as cloud_router
@@ -556,6 +557,7 @@ def create_app() -> FastAPI:
     app.include_router(cloud_router)
     app.include_router(worker_router)
     app.include_router(admin_router)
+    app.include_router(demicdb_router)
     app.include_router(keys_router)
     app.include_router(metrics_router)
     app.include_router(distributed_router)
@@ -595,7 +597,27 @@ def create_app() -> FastAPI:
         @app.get("/admin/", include_in_schema=False)
         async def serve_admin_dashboard():
             return FileResponse(str(admin_index))
+
+        admin_geo = admin_index.parent / "world-geo.json"
+        if admin_geo.is_file():
+            @app.get("/admin/world-geo.json", include_in_schema=False)
+            async def serve_admin_world_geo():
+                return FileResponse(
+                    str(admin_geo),
+                    media_type="application/json",
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+
+    demicdb_index = Path(__file__).resolve().parent.parent / "admin_ui" / "demicdb.html"
+    if demicdb_index.is_file():
+        @app.get("/demicdb", include_in_schema=False)
+        @app.get("/demicdb/", include_in_schema=False)
+        @app.get("/admin/demicdb", include_in_schema=False)
+        async def serve_demicdb():
+            return FileResponse(str(demicdb_index))
     else:  # pragma: no cover - only when the package was stripped
+        logger.warning("DemicDB dashboard not found at %s", demicdb_index)
+    if not admin_index.is_file():
         logger.warning("Admin dashboard not found at %s", admin_index)
 
     # Locate static assets

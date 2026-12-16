@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # RACoN Distributed Model Partitioning & Multi-PC Layer Execution
 
 This document details how large language models are partitioned across multiple contributor computers, how model weights are distributed and verified, and how intermediate activation tensors are computed collaboratively to generate tokens across disparate hardware in compliance with [ADR-007](file:///F:/RACoN/docs/adr/ADR-007-funnel-control-plane-only.md) and [ADR-012](file:///F:/RACoN/docs/adr/ADR-012-distributed-pipeline-boundary.md).
@@ -151,7 +153,7 @@ sequenceDiagram
 
     User->>Coord: Submit Prompt ("2+2=") via Funnel HTTPS
     Note over Coord: Scheduler checks candidate feasible nodes.<br/>Allocates layers: Master=0..12, Worker=13..25.
-    
+
     rect rgb(240, 248, 255)
     Note over Coord,Worker: Auto-Regressive Token Generation Loop
     Coord->>Coord: Forward Pass Layers 0..12 (Embeddings + Attention)

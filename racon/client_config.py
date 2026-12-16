@@ -34,6 +34,7 @@ class ClientConfig:
 
     api_base: str = ""
     auth_token: str = ""
+    coordinator_url: str = ""
     source: str = ""
 
     @property
@@ -44,6 +45,7 @@ class ClientConfig:
         return {
             "api_base": self.api_base,
             "auth_token": self.auth_token,
+            "coordinator_url": self.coordinator_url,
             "source": self.source,
         }
 
@@ -109,9 +111,19 @@ def _read_json(path: Path) -> Optional[ClientConfig]:
         or payload.get("token")
         or ""
     ).strip()
-    if not api_base and not token:
+    coordinator_url = str(
+        payload.get("coordinator_url")
+        or payload.get("worker_url")
+        or ""
+    ).strip().rstrip("/")
+    if not api_base and not token and not coordinator_url:
         return None
-    return ClientConfig(api_base=api_base, auth_token=token, source=str(path))
+    return ClientConfig(
+        api_base=api_base,
+        auth_token=token,
+        coordinator_url=coordinator_url,
+        source=str(path),
+    )
 
 
 def load_client_config() -> ClientConfig:
@@ -140,8 +152,18 @@ def load_client_config() -> ClientConfig:
         or file_values.get("RACON_CLIENT_TOKEN", "")
         or file_values.get("CLIENT_TOKEN", "")
     ).strip()
-    if api_base or token:
-        return ClientConfig(api_base=api_base, auth_token=token, source="environment")
+    coordinator_url = (
+        os.environ.get("RACON_COORDINATOR_URL")
+        or file_values.get("RACON_COORDINATOR_URL", "")
+        or ""
+    ).strip().rstrip("/")
+    if api_base or token or coordinator_url:
+        return ClientConfig(
+            api_base=api_base,
+            auth_token=token,
+            coordinator_url=coordinator_url,
+            source="environment",
+        )
     return ClientConfig()
 
 
@@ -157,6 +179,7 @@ def write_client_config(
     api_base: str,
     auth_token: str,
     path: Optional[Path] = None,
+    coordinator_url: str = "",
 ) -> Path:
     """Write the client connection file with restrictive permissions."""
     target = Path(path) if path else default_config_path()
@@ -164,6 +187,7 @@ def write_client_config(
     payload = {
         "api_base": (api_base or "").strip().rstrip("/"),
         "auth_token": (auth_token or "").strip(),
+        "coordinator_url": (coordinator_url or "").strip().rstrip("/"),
     }
     target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     try:

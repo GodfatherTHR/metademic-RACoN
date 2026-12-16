@@ -4,6 +4,7 @@ Everything under ``/api/v1/admin`` is protected by the same per-install token as
 of the API. It powers the standalone admin dashboard served at ``/admin``:
 
 * live worker inventory with hardware details and heartbeat freshness
+* web-chat users (signed-in accounts and their activity)
 * the node-to-node request log (who asked whom for work, through this server)
 * agentic scheduler state: jobs, task DAGs, assigned workers, outcomes
 * model download progress and invite management
@@ -11,7 +12,10 @@ of the API. It powers the standalone admin dashboard served at ``/admin``:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -33,6 +37,7 @@ from racon.settings import get_settings
 
 from .coordinator_state import get_coordinator_state
 from .routes_models import _PULL_STATUS
+from ..network.geoip import geolocate_ips
 from ..storage.db import database_info, get_database, get_engine as get_db_engine
 
 logger = logging.getLogger(__name__)
@@ -50,6 +55,33 @@ def _iso(ts: Optional[float]) -> Optional[str]:
         return None
 
 
+def _worker_label(node_id: str) -> str:
+    """Deterministic pseudonym for the public world map (never the raw node name/id)."""
+    secret = os.environ.get("RACON_WORKER_LABEL_SECRET") or get_auth_token() or "racon-worker-map"
+    digest = hmac.new(
+        str(secret).encode("utf-8"),
+        f"racon-worker:{node_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return digest[:8]
+
+
+def _short_os(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    low = text.lower()
+    if low.startswith("mozilla/") or "headlesschrome" in low:
+        return "Browser"
+    if "windows" in low or low.startswith("win32"):
+        return "Windows"
+    if "android" in low:
+        return "Android"
+    if "mac" in low or "darwin" in low:
+        return "macOS"
+    if "linux" in low:
+        return "Linux"
+    return text[:24] or "Unknown"
+
+
 def _merge_nodes() -> list[dict[str, Any]]:
     """Merge the live coordinator registry with the persisted node table."""
     state = get_coordinator_state()
@@ -61,6 +93,13 @@ def _merge_nodes() -> list[dict[str, Any]]:
         caps = record.capabilities
         age = max(0.0, now - float(record.last_heartbeat or 0.0))
         node = persisted.get(record.node_id, {})
+        # GPU identity persists in the DB from enrollment; the live registry
+        # only carries it until the next successful re-enroll. Fall back so a
+        # worker whose re-enroll is temporarily rate-limited still shows its GPU.
+        persisted_caps = node.get("capabilities") or {}
+        persisted_gpu = persisted_caps.get("gpu") if isinstance(persisted_caps.get("gpu"), dict) else {}
+        gpu_name = caps.gpu_name or persisted_caps.get("gpu_name") or persisted_gpu.get("name")
+        gpu_vram = caps.gpu_vram_mb or persisted_caps.get("gpu_vram_mb") or persisted_gpu.get("vram_total_mb")
         capacity = node_capacity(record)
         merged[record.node_id] = {
             "id": record.node_id,
@@ -93,8 +132,8 @@ def _merge_nodes() -> list[dict[str, Any]]:
             "gpu_util_pct": record.gpu_util_pct,
             "gpu_vram_free_mb": record.gpu_vram_free_mb,
             "gpu": {
-                "name": caps.gpu_name,
-                "vram_total_mb": caps.gpu_vram_mb,
+                "name": gpu_name,
+                "vram_total_mb": gpu_vram,
                 "vram_free_mb": record.gpu_vram_free_mb,
                 "utilization_pct": record.gpu_util_pct,
                 "free_pct": (
@@ -221,10 +260,138 @@ def admin_overview() -> dict[str, Any]:
     }
 
 
+@router.get("/users")
+def admin_users() -> dict[str, Any]:
+    """Web-chat accounts: signed-in users and their activity (read-only).
+
+    Password hashes are never selected. Guest (anonymous) sessions are counted
+    separately so the operator can see public traffic volume without identities.
+    """
+    engine = get_db_engine()
+    try:
+        with engine.connect() as conn:
+            users = conn.execute(
+                text(
+                    """
+                    SELECT u.id, u.email, u.display_name, u.created_at, u.last_login_at,
+                           (SELECT count(*) FROM web_chat_conversations c WHERE c.user_id = u.id) AS conversations,
+                           (SELECT count(*) FROM web_chat_messages m
+                             JOIN web_chat_conversations c ON c.id = m.conversation_id
+                            WHERE c.user_id = u.id AND m.role = 'user') AS prompts,
+                           (SELECT count(*) FROM web_chat_messages m
+                             JOIN web_chat_conversations c ON c.id = m.conversation_id
+                            WHERE c.user_id = u.id) AS messages
+                    FROM web_chat_users u
+                    ORDER BY u.created_at DESC
+                    LIMIT 200
+                    """
+                )
+            ).mappings().all()
+            guests = conn.execute(
+                text(
+                    """
+                    SELECT count(*) AS sessions,
+                           coalesce(sum(prompts_used), 0) AS prompts
+                    FROM web_chat_sessions
+                    WHERE user_id IS NULL
+                    """
+                )
+            ).mappings().first() or {}
+    except Exception as exc:
+        logger.warning("Admin users query failed: %s", exc)
+        return {"users": [], "guests": {"sessions": 0, "prompts": 0}, "error": str(exc)}
+
+    def _iso_value(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        try:
+            return value.isoformat()  # type: ignore[attr-defined]
+        except Exception:
+            return str(value)
+
+    return {
+        "users": [
+            {
+                "id": row["id"],
+                "email": row["email"],
+                "display_name": row["display_name"] or "",
+                "created_at": _iso_value(row["created_at"]),
+                "last_login_at": _iso_value(row["last_login_at"]),
+                "conversations": int(row["conversations"] or 0),
+                "prompts": int(row["prompts"] or 0),
+                "messages": int(row["messages"] or 0),
+            }
+            for row in users
+        ],
+        "guests": {
+            "sessions": int(guests.get("sessions") or 0),
+            "prompts": int(guests.get("prompts") or 0),
+        },
+    }
+
+
 @router.get("/nodes")
 def admin_nodes() -> list[dict[str, Any]]:
     """Every known worker, with hardware details and live heartbeat state."""
     return _merge_nodes()
+
+
+@router.get("/world-map")
+async def admin_world_map() -> dict[str, Any]:
+    """Geolocated worker map data with encrypted worker names.
+
+    Raw IP addresses and plaintext node names are used only server-side. The response
+    exposes approximate city-level coordinates and a deterministic HMAC worker label.
+    """
+    nodes = [
+        node
+        for node in _merge_nodes()
+        if not node.get("is_local") and not str(node.get("id") or "").startswith("probe-")
+    ]
+    hosts = [str(node.get("host") or "").strip() for node in nodes]
+    geo_by_host = await geolocate_ips(host for host in hosts if host)
+    items: list[dict[str, Any]] = []
+    for node in nodes:
+        node_id = str(node.get("id") or node.get("name") or "")
+        host = str(node.get("host") or "").strip()
+        geo_info = geo_by_host.get(host) if host else None
+        if geo_info is None:
+            geo_info = {"geo": None, "status": "missing" if not host else "unresolved"}
+        items.append(
+            {
+                "worker_label": _worker_label(node_id),
+                "online": bool(node.get("online")),
+                "connected_before": bool(node.get("last_heartbeat")),
+                "trust_state": node.get("trust_state") or "offline",
+                "status": node.get("status") or "offline",
+                "role": node.get("role") or "contributor",
+                "os": _short_os(node.get("os")),
+                "models_count": len(node.get("models") or []),
+                "active_tasks": len(node.get("active_tasks") or []),
+                "last_heartbeat": node.get("last_heartbeat"),
+                "heartbeat_age_s": node.get("heartbeat_age_s"),
+                "geo": geo_info.get("geo"),
+                "geo_status": geo_info.get("status") or "unresolved",
+            }
+        )
+    items.sort(key=lambda item: (0 if item["online"] else 1, item["worker_label"]))
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "projection": {"type": "equirectangular", "width": 1000, "height": 500},
+        "nodes": items,
+        "summary": {
+            "total": len(items),
+            "located": sum(1 for item in items if item.get("geo")),
+            "unlocated": sum(1 for item in items if not item.get("geo")),
+            "online": sum(1 for item in items if item.get("online")),
+            "offline": sum(1 for item in items if not item.get("online")),
+            "connected_before": sum(1 for item in items if item.get("connected_before")),
+        },
+        "note": (
+            "Approximate city-level coordinates from public IP geolocation. "
+            "Worker labels are HMAC-SHA256 pseudonyms; raw IPs, names and IDs are not exposed."
+        ),
+    }
 
 
 @router.get("/model-suggestions")

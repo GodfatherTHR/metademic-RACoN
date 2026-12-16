@@ -505,6 +505,333 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         ),
         source="huggingface",
     ),
+    # ------------------------------------------------------------------
+    # Tiered worker catalog (verified against the Hugging Face API:
+    # file sizes + LFS SHA-256 read from repo metadata, links checked by
+    # ``scripts/verify_model_links.py``). Official publisher repos preferred;
+    # bartowski/unsloth mirrors used only where the official GGUF is gated
+    # or split-sharded. Tiers: cpu = tiny/low-RAM, low_gpu = small laptop,
+    # medium_gpu = 16 GB / modest GPU, high_gpu = 32 GB+ / strong GPU.
+    # ------------------------------------------------------------------
+    CatalogEntry(
+        id="Qwen2.5-0.5B-Instruct-q4_k_m",
+        display_name="Qwen 2.5 0.5B Instruct (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                url=(
+                    "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/"
+                    "resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+                ),
+                sha256="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+                size_bytes=491400032,
+            )
+        ],
+        family="qwen2",
+        parameter_size="0.5B",
+        quantization="Q4_K_M",
+        context_length=8192,
+        min_ram_mb=1024.0,
+        hardware_tier="cpu",
+        repo_id="Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+        license="Apache-2.0",
+        description="Official Qwen GGUF, tiny CPU tier (~2 GB RAM). Fastest installs.",
+        source="huggingface",
+        ollama_tag="qwen2.5:0.5b",
+    ),
+    CatalogEntry(
+        id="Qwen2.5-1.5B-Instruct-q4_k_m",
+        display_name="Qwen 2.5 1.5B Instruct (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                url=(
+                    "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/"
+                    "resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+                ),
+                sha256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+                size_bytes=1117320736,
+            )
+        ],
+        family="qwen2",
+        parameter_size="1.5B",
+        quantization="Q4_K_M",
+        context_length=32768,
+        min_ram_mb=2048.0,
+        hardware_tier="cpu",
+        repo_id="Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+        license="Apache-2.0",
+        description="Official Qwen GGUF, small CPU tier (~4 GB RAM). Best quality per GB.",
+        source="huggingface",
+        ollama_tag="qwen2.5:1.5b",
+    ),
+    CatalogEntry(
+        id="SmolLM2-1.7B-Instruct-q4_k_m",
+        display_name="SmolLM2 1.7B Instruct (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="smollm2-1.7b-instruct-q4_k_m.gguf",
+                url=(
+                    "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF/"
+                    "resolve/main/smollm2-1.7b-instruct-q4_k_m.gguf"
+                ),
+                sha256="decd2598bc2c8ed08c19adc3c8fdd461ee19ed5708679d1c54ef54a5a30d4f33",
+                size_bytes=1055609536,
+            )
+        ],
+        family="smollm2",
+        parameter_size="1.7B",
+        quantization="Q4_K_M",
+        context_length=8192,
+        min_ram_mb=2048.0,
+        hardware_tier="cpu",
+        repo_id="HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+        license="Apache-2.0",
+        description="Official Hugging Face SmolLM2 GGUF, tiny CPU tier.",
+        source="huggingface",
+        ollama_tag="smollm2:1.7b",
+    ),
+    CatalogEntry(
+        id="Llama-3.2-3B-Instruct-Q4_K_M",
+        display_name="Llama 3.2 3B Instruct (Q4_K_M)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/"
+                    "resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+                ),
+                sha256="6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
+                size_bytes=2019377696,
+            )
+        ],
+        family="llama",
+        parameter_size="3B",
+        quantization="Q4_K_M",
+        context_length=131072,
+        min_ram_mb=4096.0,
+        hardware_tier="low_gpu",
+        repo_id="bartowski/Llama-3.2-3B-Instruct-GGUF",
+        license="Llama 3.2 Community License",
+        description=(
+            "Small-laptop tier (~4-8 GB RAM). Official Meta GGUF repo is gated, so "
+            "this verified bartowski mirror is used; Llama license terms still apply."
+        ),
+        source="huggingface",
+        ollama_tag="llama3.2:3b",
+    ),
+    CatalogEntry(
+        id="Qwen2.5-7B-Instruct-Q4_K_M",
+        display_name="Qwen 2.5 7B Instruct (Q4_K_M)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/"
+                    "resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+                ),
+                sha256="65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
+                size_bytes=4683074240,
+            )
+        ],
+        family="qwen2",
+        parameter_size="7B",
+        quantization="Q4_K_M",
+        context_length=32768,
+        min_ram_mb=6144.0,
+        min_vram_mb=6000.0,
+        hardware_tier="medium_gpu",
+        repo_id="bartowski/Qwen2.5-7B-Instruct-GGUF",
+        license="Apache-2.0",
+        description=(
+            "Mid tier default (~16 GB RAM / 6-8 GB VRAM). Single-file mirror; the "
+            "official Qwen GGUF is split into shards."
+        ),
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3-8B-Q4_K_M",
+        display_name="Qwen3 8B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3-8B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/Qwen/Qwen3-8B-GGUF/"
+                    "resolve/main/Qwen3-8B-Q4_K_M.gguf"
+                ),
+                sha256="d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+                size_bytes=5027783488,
+            )
+        ],
+        family="qwen3",
+        parameter_size="8B",
+        quantization="Q4_K_M",
+        context_length=40960,
+        min_ram_mb=7168.0,
+        min_vram_mb=8000.0,
+        hardware_tier="medium_gpu",
+        repo_id="Qwen/Qwen3-8B-GGUF",
+        license="Apache-2.0",
+        description="Mid tier, official Qwen3 GGUF. Hybrid thinking model; workers run it non-thinking.",
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Llama-3.1-8B-Instruct-Q4_K_M",
+        display_name="Llama 3.1 8B Instruct (Q4_K_M)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Llama-3.1-8B-Instruct-GGUF/"
+                    "resolve/main/Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+                ),
+                sha256="b3bdbf23b47d7e6bb791c99b206deb169cd5a96362a9e3399028df2faacdc506",
+                size_bytes=4920739200,
+            )
+        ],
+        family="llama",
+        parameter_size="8B",
+        quantization="Q4_K_M",
+        context_length=131072,
+        min_ram_mb=7168.0,
+        min_vram_mb=8000.0,
+        hardware_tier="medium_gpu",
+        repo_id="unsloth/Llama-3.1-8B-Instruct-GGUF",
+        license="Llama 3.1 Community License",
+        description=(
+            "Mid tier (~16 GB RAM / 8 GB VRAM). Official Meta GGUF repo is gated, so "
+            "this verified unsloth mirror is used; Llama license terms still apply."
+        ),
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen2.5-14B-Instruct-Q4_K_M",
+        display_name="Qwen 2.5 14B Instruct (Q4_K_M)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/"
+                    "resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf"
+                ),
+                sha256="e47ad95dad6ff848b431053b375adb5d39321290ea2c638682577dafca87c008",
+                size_bytes=8988110976,
+            )
+        ],
+        family="qwen2",
+        parameter_size="14B",
+        quantization="Q4_K_M",
+        context_length=32768,
+        min_ram_mb=12288.0,
+        min_vram_mb=12000.0,
+        hardware_tier="high_gpu",
+        repo_id="bartowski/Qwen2.5-14B-Instruct-GGUF",
+        license="Apache-2.0",
+        description="Large tier (~32 GB RAM / 12 GB+ VRAM). Single-file mirror of the official weights.",
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3-32B-Q4_K_M",
+        display_name="Qwen3 32B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3-32B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/Qwen/Qwen3-32B-GGUF/"
+                    "resolve/main/Qwen3-32B-Q4_K_M.gguf"
+                ),
+                sha256="efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689",
+                size_bytes=19762149024,
+            )
+        ],
+        family="qwen3",
+        parameter_size="32B",
+        quantization="Q4_K_M",
+        context_length=40960,
+        min_ram_mb=24576.0,
+        min_vram_mb=24000.0,
+        hardware_tier="high_gpu",
+        repo_id="Qwen/Qwen3-32B-GGUF",
+        license="Apache-2.0",
+        description="High tier, official Qwen3 GGUF. Needs ~24 GB VRAM for full offload; CPU-only is impractical.",
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen2.5-VL-7B-Instruct-Q4_K_M",
+        display_name="Qwen 2.5 VL 7B Instruct (Q4_K_M + vision projector)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/"
+                    "resolve/main/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+                ),
+                sha256="9258bf05b12686d097ff3b6b18d968ab393649780aa2b3cd67fec43d50554392",
+                size_bytes=4683072032,
+            ),
+            ModelFile(
+                filename="mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+                url=(
+                    "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/"
+                    "resolve/main/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
+                ),
+                sha256="2ddb555391bae966e412deab9e07b58afa18bcc06930ba0f1c78a3695ab9e506",
+                size_bytes=853119712,
+                role="mmproj",
+            ),
+        ],
+        family="qwen2vl",
+        parameter_size="7B",
+        quantization="Q4_K_M",
+        context_length=32768,
+        min_ram_mb=8192.0,
+        min_vram_mb=8000.0,
+        hardware_tier="medium_gpu",
+        multimodal=True,
+        repo_id="ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
+        license="Apache-2.0",
+        description=(
+            "Vision-language mid tier. The Q8_0 projector downloads with the model. "
+            "Requires a recent llama.cpp build with multimodal (mtmd) support."
+        ),
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="nomic-embed-text-v1.5-Q4_K_M",
+        display_name="Nomic Embed Text v1.5 (Q4_K_M, embeddings)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="nomic-embed-text-v1.5.Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/"
+                    "resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf"
+                ),
+                sha256="d4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac",
+                size_bytes=84106624,
+            )
+        ],
+        family="nomic-bert",
+        parameter_size="0.14B",
+        quantization="Q4_K_M",
+        context_length=2048,
+        min_ram_mb=512.0,
+        hardware_tier="cpu",
+        repo_id="nomic-ai/nomic-embed-text-v1.5-GGUF",
+        license="Apache-2.0",
+        description="Embedding model (not chat). Tiny CPU tier; requires llama.cpp --embedding mode.",
+        source="huggingface",
+    ),
 ]
 
 #: Ollama models the model hub can pull. Tags are the published Ollama names, which the

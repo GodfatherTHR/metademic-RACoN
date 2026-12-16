@@ -1,8 +1,10 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../AGENTS.md`](../AGENTS.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), and [`../docs/README.md`](../docs/README.md).
+
 # Porting Darkbloom (`Layr-Labs/d-inference`) to Windows: RACoN Architectural Blueprint
 
 ## 1. Executive Summary
 
-The project referenced by the user — [**`Layr-Labs/d-inference`**](https://github.com/Layr-Labs/d-inference) — is **Darkbloom**, developed by **Eigen Labs** (the creators of EigenLayer). 
+The project referenced by the user — [**`Layr-Labs/d-inference`**](https://github.com/Layr-Labs/d-inference) — is **Darkbloom**, developed by **Eigen Labs** (the creators of EigenLayer).
 
 ### What Darkbloom Does
 Darkbloom is a **Decentralized Private Inference Network** that turns idle consumer hardware into local AI compute workers. Consumers submit AI prompts via an OpenAI-compatible endpoint, a centralized coordinator routes the request to an available worker, and the worker executes the model on local hardware and streams back the generated tokens.
@@ -78,7 +80,7 @@ Over 70% of consumer PCs worldwide run Windows 10/11. They are completely exclud
 ### Challenge 1: The Non-Unified Memory Problem
 - **Mac Reality:** An M3 Max Mac has 128 GB of unified memory accessible to both CPU and GPU at 400 GB/s.
 - **Windows Reality:** A typical Windows PC has 16 GB of DDR4 RAM and either an integrated Intel UHD GPU (shared system memory) or a 6 GB / 8 GB NVIDIA GPU (discrete PCIe VRAM).
-- **RACoN Solution:** 
+- **RACoN Solution:**
   1. We enforce strict **Hardware Admission**: If a model requires 12 GB VRAM, it is never assigned to a 6 GB GPU.
   2. For shared memory GPUs (Intel UHD 630), RACoN reports `gpu.supported=False` or `vram=None` to prevent crash-inducing allocations, running layers safely on CPU Haswell AVX2 with Vulkan compute buffers.
 

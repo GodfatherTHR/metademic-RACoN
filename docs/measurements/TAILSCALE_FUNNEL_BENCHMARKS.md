@@ -1,3 +1,5 @@
+> **Current status (2026-12-16):** This is a historical/optional design or measurement record and may describe earlier versions or experiments. For the current system see [`../../AGENTS.md`](../../AGENTS.md), [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md), and [`../../docs/README.md`](../../docs/README.md).
+
 # Empirical Tailscale Funnel & Control-Plane Benchmarks
 
 **Measurement Date:** 2026-10-21 16:13:18

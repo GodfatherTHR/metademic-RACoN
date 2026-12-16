@@ -1,4 +1,9 @@
-# RACoN CLI
+# RACoN CLI (Current — 1.6.0)
+
+**Updated:** 2026-12-16
+For research agents: [`../../AGENTS.md`](../../AGENTS.md), [`../../COLLABORATOR.md`](../../COLLABORATOR.md),
+and [`../../docs/CLI.md`](../../docs/CLI.md). Tests use local HTTP fixtures; no live
+credentials are included or needed for research/local tests.
 
 Terminal coding agent (powered by the [pi](https://github.com/earendil-works/pi) agent runtime),
 OpenAI-compatible inference client, and distributed worker for RACoN. Requires Node.js 22.19

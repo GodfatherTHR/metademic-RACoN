@@ -1,59 +1,95 @@
-# RACoN Platform — Security Architecture & Guidelines
+# RACoN Security Architecture & Guidelines (Current)
 
-**Version:** 2.0  
-**Updated:** 2026-10-21  
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.6.0
+See root [`../SECURITY.md`](../SECURITY.md) for reporting policy, current auth surface table,
+and operator hardening checklist. This page details the implementation boundaries.
 
----
+## 1. Credential classes
 
-## 1. Core Security Invariants
-
-1. **Deterministic Safety:** The deterministic scheduler enforces resource constraints and worker eligibility. Neural decision engines like Laya are non-security advisors and must never bypass hard constraints (ADR-002).
-2. **Zero Code Execution on Workers:** Workers never execute arbitrary code, shell commands, or serialized Python objects (`pickle`). Task types are allow-listed (`TEXT_COMPLETION`, `BENCHMARK_PROBE`, `EMBEDDING`).
-3. **No Inbound Ports on Contributor Devices:** Contributor PCs run behind home NATs and firewalls, initiating **only outbound** HTTPS/WSS connections to the coordinator's public URL.
-4. **Physical Separation of Admin Surface:** Administrative controls exist solely on a loopback-only port (`127.0.0.1:<admin-port>`) and are never published through Tailscale Funnel.
-5. **Cryptographic Identity & Message Authentication:**
-   - Every worker node generates an **Ed25519** keypair stored securely in the user's local AppData directory.
-   - The coordinator signs task envelopes with its private Ed25519 key. Workers verify the signature before processing.
-   - Workers sign task results with their private Ed25519 key. The coordinator verifies the signature before accepting.
-6. **No Stored Plaintext Secrets:** Invite codes are stored exclusively as SHA-256 hashes. Ephemeral tokens are generated with CSPRNG (`secrets.token_urlsafe(32)`).
-
----
-
-## 2. Plain-Language Privacy Notice & Contributor Terms
-
-> [!WARNING]
-> **PUBLIC WORKLOAD VISIBILITY NOTICE**
-> In public cluster mode, all tasks carry the data classification `data_class: PUBLIC`.
-> - **Inputs and Outputs May Be Observable:** While traffic in transit is encrypted with TLS, the operator of the remote physical worker machine executing your task has access to the device's RAM and process space. Therefore, prompts, parameters, and generated responses may be visible to worker operators.
-> - **Do Not Submit Confidential Content:** Never submit personally identifiable information (PII), proprietary business secrets, medical records, financial data, or credentials to public cluster tasks.
-> - **Contributor Resource Donation:** Contributor agents donate CPU cycles and system RAM according to the user-configured resource ceilings. Contributor agents will never read files outside the designated model cache and application directories.
-
----
-
-## 3. Threat Mitigations & Controls
-
-For detailed vulnerability vectors and residual risk analysis, refer to [`docs/THREAT_MODEL_PUBLIC.md`](file:///f:/RACoN/docs/THREAT_MODEL_PUBLIC.md).
-
-| Threat Vector | Primary Mitigation | Verification |
+| Secret | Owner | Storage/Handling |
 |---|---|---|
-| **Internet Scanners & Floods** | Global connection rate limits; Tailscale relay SYN flood absorption | Load tests; short timeouts |
-| **Sybil Swarms / Fake Nodes** | Single-use invite codes hashed via SHA-256; `PENDING_APPROVAL` status | `tests/test_abuse_and_hardening.py` |
-| **Tampered Task Messages** | Ed25519 cryptographic signatures on canonicalized JSON envelopes | `tests/test_protocols.py` |
-| **Replayed Nonces / Envelopes** | Timestamp windows (60s) + idempotency key cache | `tests/test_remote_single_worker.py` |
-| **Malformed / Oversized Payloads** | Strict Pydantic v2 schemas; max 64 KB control envelope, 256 KB result cap | `protocols/models.py` |
-| **Hostile Worker Payload Injection** | Strict allow-listed task execution (no shell, no eval, no unpickle) | `racon/agent/worker.py` |
-| **Malicious Update Distribution** | Pinned coordinator Ed25519 signature verification on update manifests | `tests/test_update_manifest.py` |
+| `AUTH_TOKEN` | operator admin | server-side `.env`; admin/DemicDB browser login stores in `sessionStorage`; never in client builds or web pages |
+| `RACON_CLIENT_TOKEN` | limited desktop/client scope | server-side env / installer-generated `client.json`; 403 on admin routes/settings changes |
+| `rk_…` API keys | inference holders / web chat users | plaintext shown once; SHA-256 digest in `api_keys`; scopes `inference`; rate limit; revocable |
+| Web chat sessions | browser users | random token hash (SHA-256) in `web_chat_sessions`; HttpOnly cookie; PBKDF2-HMAC-SHA256 password hashes |
+| Google OAuth | optional operator config | `RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI` in `chat.env`; PKCE; no Google access token stored |
+| Worker identity | worker node | Ed25519 keypair in worker data dir; signed enrollment/heartbeat/task/result envelopes; worker session tokens |
+| Cloudflare tunnel | operator host | `/etc/cloudflared` (credentials/cert) on server only; never committed |
+| PostgreSQL | operator host | `POSTGRES_PASSWORD` in `.env`/`chat.env`; host port not published |
+| Optional providers | operator env | `TOGETHER_API_KEY`, `HF_TOKEN`, `SUPABASE_*`; server-side only |
 
----
+The repository and research snapshots contain none of these. `.env.example` and
+`chat/chat.env.example` are placeholders only. Tests inject synthetic values.
 
-## 4. Emergency Kill Switch & Incident Response
+## 2. Request auth implementation (`backend/racon/api/app.py`)
 
-In the event of an anomaly, abuse attempt, or coordinator breach:
-1. **Trigger Public Access Kill Switch:**
-   - In the Operator UI, click **"Stop Public Access"** (or make a local `POST http://127.0.0.1:<admin-port>/admin/ingress/disable`).
-   - This immediately executes `tailscale funnel <port> off`, terminating internet exposure at the relay.
-2. **Instant Node Revocation:**
-   - To revoke an untrusted or malfunctioning worker, run `POST http://127.0.0.1:<admin-port>/admin/nodes/{node_id}/revoke`.
-   - Revocation drops the node's session token and rejects all subsequent claims.
-3. **Invite Code Invalidation:**
-   - Run `POST http://127.0.0.1:<admin-port>/admin/invites/{hash}/revoke` to disable a compromised invite code immediately.
+1. Middleware protects `/api/v1/*` and `/v1/*` (normalizes aliases/trailing slashes).
+2. Admin/client exact tokens resolved via scope helpers:
+   - admin prefix `/api/v1/admin` (and `PUT /api/v1/settings`) reject non-admin with 403.
+3. `rk_…` tokens:
+   - only allowed on `/v1/*`; verify SHA-256 hash/scope/revocation;
+   - sliding-window per-key rate limiter;
+   - device lock via `X-RACoN-Device` on active request/stream; second device gets
+     `409 key_in_use`; lock released when body iterator finishes/errors.
+4. Missing/invalid credentials return 401 with clear error envelope.
+5. `/health`, static pages, `/discover`, `/worker/health` remain public.
+
+## 3. Admin / DemicDB / world map
+
+- `/admin`, `/demicdb`, `/admin/demicdb` HTML pages are public shells with token login;
+  all data endpoints are under `/api/v1/admin/*` (admin-only). DemicDB APIs are under
+  `/api/v1/admin/demicdb/*`.
+- DemicDB SQL safety:
+  - schema/table existence validated via live catalog queries (`pg_class`/inspector);
+  - columns validated against introspected columns for order/filter/write;
+  - filter operators/directions whitelisted; limit/offset clamped;
+  - values always bound parameters; PostgreSQL casts use catalog `format_type`;
+  - row targeting validated `ctid` regex on PostgreSQL; `rowid` integer on SQLite fallback;
+  - views read-only; no arbitrary SQL/DDL/SQL console; generated/read-only columns rejected.
+- World map:
+  - raw IP used server-side only; `geoip.py` filters non-global/private/loopback/link-local/
+    multicast/reserved/invalid before contacting providers;
+  - cached HTTPS city-level lookups; provider results sanitized; failures unlocated;
+  - API exposes HMAC-SHA256 8-hex worker labels (`RACON_WORKER_LABEL_SECRET` or auth token)
+    and never raw IP/hostname/name/node id; local/probe nodes excluded.
+
+## 4. Web chat controls
+
+- Guest allowance counted server-side; free prompt limit configurable.
+- Session cookie HttpOnly; password hashing PBKDF2-HMAC-SHA256 (210k iterations); session
+  token hashes only.
+- Google OAuth uses state cookie + PKCE; verified email linking; no provider access tokens
+  persisted; Google button hidden unless configured.
+- Profile API keys tied to `user_id`; one active key per user via transaction rotation +
+  partial unique index; plaintext shown once; revoke deletes active status immediately.
+- Personalized users bypass shared semantic cache; web-grounded answers excluded from
+  long-lived cache; cache guardrails reject meaning-changing near matches.
+- Chat static pages are CSP-safe: no CDN, no inline script/style, no remote font/connect.
+- Chat service binds Docker bridge `172.17.0.1:8080`, proxied by website nginx under `/chat`.
+- User deletion via `manage_users.py delete --yes` cascades sessions, conversations,
+  messages, memory, profile API keys.
+
+## 5. Worker protocol security
+
+- Enrollment requires valid invite or join code; Ed25519 signature verified; optional
+  auto-approve controlled by `RACON_AUTO_APPROVE_WORKERS`; revocation rejects later claims.
+- Heartbeats task claims/results use signed envelopes; result accepted only from node
+  assigned to task; duplicate/out-of-order progress sequence rejected; payload limits.
+- Task expiry enforced; cancellation signed and delivered via heartbeat/claim; leases
+  prevent double-booking and release on timeout/result/failure/cancel.
+- A worker with no runtime/model returns explicit failure; no placeholder/fabricated result.
+- Worker agents may execute local model inference/tools only on their own machine; model
+  output is untrusted input to downstream synthesis.
+
+## 6. Secrets hygiene / deployment
+
+- Compose requires `AUTH_TOKEN`; `.env`, `chat.env`, tunnel creds, DB dumps, keys, model
+  binaries excluded by `.gitignore`.
+- If a secret is ever exposed: rotate it immediately (deleting later commits does not undo
+  exposure). Cloudflare tunnel credentials, OAuth client secret, database password, admin/
+  client tokens, provider API keys, worker keys.
+- Backups are sensitive: key hashes, user/chat data, routing history; encrypt and don't
+  share publicly.
+- Public ingress config routes only intended paths and keeps admin data token-gated.
+- Current risk model and hardening checklist: [`../SECURITY.md`](../SECURITY.md) and
+  [`THREAT_MODEL_PUBLIC.md`](THREAT_MODEL_PUBLIC.md).
