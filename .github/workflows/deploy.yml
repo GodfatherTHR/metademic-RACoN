@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: production-deploy
@@ -27,6 +28,27 @@ jobs:
       - name: Verify production branch
         run: |
           test "${GITHUB_REF}" = "refs/heads/main"
+
+      - name: Verify collaborator changes came from a merged pull request
+        if: github.actor != 'GodfatherTHR'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['GITHUB_SHA']}/pulls"
+          req = urllib.request.Request(url, headers={
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "racon-deploy",
+          })
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              prs = json.load(resp)
+          merged = [p["number"] for p in prs if p.get("merged_at")]
+          if not merged:
+              raise SystemExit("Direct pushes to main by collaborators are not deployed; merge a pull request instead.")
+          print(f"Deploying from merged PR #{merged[0]}")
+          PY
 
       - name: Deploy to /opt/racon
         run: |

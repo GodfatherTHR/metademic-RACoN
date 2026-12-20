@@ -23,20 +23,29 @@ feature branch → Pull Request → GitHub-hosted CI (python-tests, cli-tests, v
   (mode 600), are gitignored, and are excluded from every source sync. GitHub Actions needs no
   app credentials for normal deploy.
 
-## 2. Repository & Branch Protection
+## 2. Repository, Environment & Branch Protection
 
-Repository: `GodfatherTHR/metademic-RACoN` (private).
+Repository: `GodfatherTHR/metademic-RACoN` (**private**).
 
-Recommended/required protections on `main`:
+Configured now:
 
-- Require pull request before merge, at least 1 approval, dismiss stale reviews,
-  require conversation resolution, require branches up to date.
-- Required status checks: `python-tests`, `cli-tests`, `validate`.
-- Block force pushes and deletions; no direct pushes to `main` for collaborators.
-- Actions: read-only default token permissions; workflows declare minimal `permissions`;
-  trusted actions only; do not allow Actions to create/approve PRs.
-- Environment `production`: deployment branches limited to `main`; optionally add required
-  reviewers as a release gate (default: protected PR merge is the approval).
+- Environment `production` uses a custom deployment branch policy allowing **only `main`**.
+- Actions permissions: default workflow token is read-only; allowed actions are restricted to
+  GitHub-owned and verified actions; workflow files declare minimal `permissions`.
+- Deploy workflow checks `GITHUB_REF == refs/heads/main` and, for non-owner actors, verifies the
+  deployed commit is associated with a **merged pull request** (direct collaborator pushes to
+  `main` are rejected by the deploy job).
+- CI runs on every PR and push to `main` with jobs `python-tests`, `cli-tests`, `validate`.
+
+**GitHub Free limitation:** classic branch protection and repository rulesets return HTTP 403
+on a private personal repository under GitHub Free:
+`"Upgrade to GitHub Pro or make this repository public to enable this feature."`
+So `main` is currently **not technically protected** against direct pushes/force pushes by
+collaborators until the owner upgrades to GitHub Pro (or an org Team plan) or makes the repo
+public. Recommended once upgraded: require PR + 1 approval, dismiss stale reviews, require
+conversation resolution and branches up to date, require status checks
+`python-tests`, `cli-tests`, `validate`, and block force pushes/deletions. The environment
+`production` can also require reviewers as a secondary release gate.
 
 Collaborator add (replace placeholder):
 
@@ -87,8 +96,10 @@ What it does:
    by the chat user, preserves secrets mode 600 and runtime data.
 4. Detects changed paths vs `/opt/racon/.deploy/last-sha` and deploys selectively:
    - backend/protocols/racon/cli/db/docker/compose changes → rebuild/restart
-     `racn-coordinator` (and affected registry/llama services)
-   - `website/` → rebuild/restart `racon-site`
+     `racn-coordinator` (and affected registry/llama services). `racn-llama` is an internal
+     Docker-network service (`racn-llama:8080`); it must not publish host port 8080.
+   - `website/` → rebuild/restart Compose service `racn-site` (container `racon-site`; nginx
+     reaches host chat via `host.docker.internal:8080` using an `extra_hosts` host-gateway entry)
    - `chat/` → update host chat source, install `chat/requirements.txt` into
      `chat/.venv` if changed, restart `racon-chat.service`
    - systemd unit file changes → refresh `/etc/systemd/system` units + daemon-reload
