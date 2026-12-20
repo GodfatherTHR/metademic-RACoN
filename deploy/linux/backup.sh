@@ -42,6 +42,10 @@ docker exec racn-postgres pg_dump -U "$PGUSER" -d "$PGDB" --no-owner --no-privil
 echo "Copying configuration"
 cp "$APP_DIR/.env" "$DEST/env.backup"
 chmod 600 "$DEST/env.backup"
+if [ -f "$APP_DIR/chat/chat.env" ]; then
+    cp -p "$APP_DIR/chat/chat.env" "$DEST/chat.env.backup"
+    chmod 600 "$DEST/chat.env.backup"
+fi
 {
     echo "RACoN backup"
     echo "Created: $(date -Is)"

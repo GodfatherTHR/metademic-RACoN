@@ -68,3 +68,4 @@ These are retained for provenance and research history; each has a current-statu
 No credentials are included in the repository or research snapshot. Tests use deterministic
 local test tokens and isolated temp paths (`tests/conftest.py`). See
 [`../COLLABORATOR.md`](../COLLABORATOR.md) and [`../SECURITY.md`](../SECURITY.md).
+- [CI_CD.md](CI_CD.md) — private repo, PR CI, self-hosted deploy runner, backup/rollback

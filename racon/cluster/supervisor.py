@@ -110,6 +110,7 @@ class ClusterSupervisor:
     ) -> None:
         self.cfg = cfg
         self.head = head
+        self._custom_probe = probe is not None
         self._probe = probe or self._default_probe
         self._reachable = reachable
         self._latency = latency
@@ -198,8 +199,9 @@ class ClusterSupervisor:
 
     def _probe_with_retries(self, endpoints: List[str], attempts: int = 3) -> ProbeResult:
         probe = None
+        cli_bin = "" if self._custom_probe else self._cli_bin()
         for attempt in range(attempts):
-            probe = self._probe(self._cli_bin(), endpoints)
+            probe = self._probe(cli_bin, endpoints)
             if probe.local_free_mb is not None:
                 break
             # The GPU driver can briefly report no devices right after another process exits.

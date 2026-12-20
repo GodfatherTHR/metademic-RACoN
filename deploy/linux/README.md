@@ -29,6 +29,14 @@ Scale/context config lives in `/opt/racon/.env` + `chat/chat.env`; current publi
 (including `/admin`, `/demicdb`, `/api/*`, `/v1/*`, worker ingress, `/chat`) are described in
 [`../../docs/WEBSITE_CLOUDFLARE.md`](../../docs/WEBSITE_CLOUDFLARE.md).
 
+
+## CI/CD deployment
+
+`deploy.sh` is the production sync/deploy entrypoint used by the self-hosted GitHub Actions
+runner and for manual deploys (`sudo bash deploy/linux/deploy.sh --source <checkout> --ref <sha>`,
+`--dry-run`, `--rollback`). See [`../../docs/CI_CD.md`](../../docs/CI_CD.md). `verify.sh` checks
+the current Compose stack + host chat/cloudflared services (legacy `racn-webapp` is optional).
+
 Full guides: [`../../docs/LINUX_SERVER.md`](../../docs/LINUX_SERVER.md),
 [`../../docs/SERVER_DEPLOYMENT.md`](../../docs/SERVER_DEPLOYMENT.md),
 [`../../docs/OPERATIONS.md`](../../docs/OPERATIONS.md).

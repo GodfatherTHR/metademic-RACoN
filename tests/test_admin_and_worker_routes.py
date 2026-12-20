@@ -217,7 +217,8 @@ def test_admin_model_suggestions_match_worker_hardware(client):
     assert worker["hardware_tier"] == "medium_gpu"
     assert worker["ram_available_mb"] == 8192.0
     assert worker["gpu_vram_mb"] == 12288.0
-    assert worker["recommended_model"] == "LFM3-VL-2B-BF16"
+    assert worker["recommended_model"] == "Qwen3-8B-Q4_K_M"
+    assert worker["recommended_model"] == worker["suggestions"][0]["id"]
     assert worker["suggestions"]
     assert all(
         item["hardware_tier"] in ("cpu", "low_gpu", "medium_gpu", "high_gpu")

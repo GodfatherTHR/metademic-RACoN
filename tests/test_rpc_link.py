@@ -26,13 +26,13 @@ def _nodes(*entries):
 def test_discovery_ignores_the_heads_own_endpoint(monkeypatch):
     payload = _nodes(
         ("self", "100.x.x.x:50052"),
-        ("node-ac57a79d14c4", "100.x.x.x:50052"),
+        ("node-ac57a79d14c4", "100.x.x.y:50052"),
     )
     monkeypatch.setattr(
         discovery.httpx, "get", lambda *a, **k: httpx.Response(200, json=payload)
     )
     workers = discovery.discover_workers(local_hosts={"100.x.x.x"})
-    assert [w.address for w in workers] == ["100.x.x.x:50052"]
+    assert [w.address for w in workers] == ["100.x.x.y:50052"]
 
 
 def test_discovery_ignores_loopback_endpoints(monkeypatch):

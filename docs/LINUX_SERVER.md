@@ -65,6 +65,13 @@ services (chat, optional SearXNG) → verify.
 - Watchdog should not be used to mask repeated crashes: check `docker logs racn-coordinator`,
   `journalctl -u racon-chat.service`, `journalctl -u cloudflared`.
 
+
+## 4b. CI/CD updates
+
+Automated updates use `deploy/linux/deploy.sh` (called by the self-hosted GitHub Actions runner
+on protected `main` merges) and preserve `/opt/racon/.env`, `chat/chat.env`, `.venv`, `downloads/`,
+`models/`, `backups/`, `data/` and other runtime paths. See [`CI_CD.md`](CI_CD.md).
+
 ## 5. Reboot verification
 
 After reboot without external media:

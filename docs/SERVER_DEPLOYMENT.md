@@ -85,6 +85,14 @@ requires admin token.
 - Coordinator defaults worker public coordinators to `https://racon.metademic.org`; local
   loopback coordinator only with `RACON_WORKER_LOCAL=1` or explicit URL.
 
+
+## 5b. CI/CD deployment
+
+Production auto-deploy is documented in [`CI_CD.md`](CI_CD.md): protected `main` PR merges trigger
+the `deploy` workflow on the self-hosted Ubuntu runner, which invokes `deploy/linux/deploy.sh`
+(backup → protected rsync → selective compose/chat deploy → verify → rollback on failure).
+Never put `.env`, `chat/chat.env`, tunnel credentials or backups in git.
+
 ## 6. Verification / troubleshooting
 
 ```bash

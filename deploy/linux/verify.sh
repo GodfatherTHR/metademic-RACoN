@@ -56,7 +56,7 @@ echo "=================="
 echo
 echo "Containers"
 echo "----------"
-for container in racn-postgres racn-coordinator racn-webapp racn-model-registry racn-llama racon-site; do
+for container in racn-postgres racn-coordinator racn-model-registry racon-site; do
     state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || echo missing)"
     health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo none)"
     check "$container state" "running" "$state"
@@ -64,17 +64,32 @@ for container in racn-postgres racn-coordinator racn-webapp racn-model-registry 
         check "$container health" "healthy" "$health"
     fi
 done
+if docker inspect racn-llama >/dev/null 2>&1; then
+    state="$(docker inspect -f '{{.State.Status}}' racn-llama 2>/dev/null || echo missing)"
+    check "racn-llama state" "running" "$state"
+fi
 
 echo
 echo "HTTP"
 echo "----"
 check "coordinator /health" "200" "$(http http://127.0.0.1:8765/health)"
 check "worker /worker/health" "200" "$(http http://127.0.0.1:8765/worker/health)"
-check "web UI /" "200" "$(http http://127.0.0.1:3000/)"
+check "public world map" "200" "$(http http://127.0.0.1:8765/api/v1/public/world-map)"
+check "admin page" "200" "$(http http://127.0.0.1:8765/admin)"
+check "DemicDB page" "200" "$(http http://127.0.0.1:8765/demicdb)"
 check "website /" "200" "$(http "http://127.0.0.1:${SITE_PORT}/")"
 check "website /health (proxy)" "200" "$(http "http://127.0.0.1:${SITE_PORT}/health")"
 check "website /downloads/manifest.json" "200" "$(http "http://127.0.0.1:${SITE_PORT}/downloads/manifest.json")"
+check "web chat /chat/api/health" "200" "$(http http://172.17.0.1:8080/chat/api/health)"
 check "model registry /health" "200" "$(http http://127.0.0.1:8001/health)"
+
+echo
+echo "Host services"
+echo "-------------"
+if command -v systemctl >/dev/null 2>&1; then
+    check "racon-chat.service active" "active" "$(systemctl is-active racon-chat.service 2>/dev/null || true)"
+    check "cloudflared.service active" "active" "$(systemctl is-active cloudflared.service 2>/dev/null || true)"
+fi
 
 echo
 echo "Authentication"
@@ -107,6 +122,18 @@ if docker exec racn-postgres pg_isready -U "$PGUSER" -d "$PGDB" >/dev/null 2>&1;
 else
     check "postgres pg_isready" "ok" "failed"
 fi
+
+echo
+echo "Public (best-effort)"
+echo "-------------------"
+for public_url in https://racon.metademic.org/health https://racon.metademic.org/chat/api/health; do
+    public_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$public_url" 2>/dev/null || true)"
+    if [ "$public_code" = "200" ]; then
+        echo "  PASS  ${public_url} 200"
+    else
+        echo "  WARN  ${public_url} ${public_code:-000} (tunnel may be reconnecting)"
+    fi
+done
 
 echo
 echo "Summary: ${PASS} passed, ${FAIL} failed"

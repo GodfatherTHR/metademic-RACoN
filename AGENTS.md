@@ -251,6 +251,15 @@ There are **three distinct scheduling layers** — keep them separate when resea
   implement the worker protocol; CLI worker registers a per-user startup service and
   advertises `serving_models` from `worker-config.json`.
 
+### 4.5b CI/CD & production deploy
+
+Private repo `GodfatherTHR/metademic-RACoN`; PR CI is GitHub-hosted
+(`python-tests`, `cli-tests`, `validate`), and the `deploy` workflow runs only on `main` on
+the self-hosted `racon-prod` Ubuntu runner. `deploy/linux/deploy.sh` backups DB/config,
+syncs tracked source into `/opt/racon` while preserving `.env`, `chat/chat.env`, venvs,
+downloads/models/backups and other runtime paths, rebuilds changed components, runs
+updated `verify.sh`, and rolls back on failure. Details: `docs/CI_CD.md`.
+
 ### 4.6 CLI (`apps/cli/`)
 
 `racon-cli` 1.7.0 includes an interactive `setup` menu (use installed model, import local

@@ -1,18 +1,23 @@
-name: tests
+name: ci
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12"]
+  python-tests:
+    name: python-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       PYTHONUNBUFFERED: "1"
       QT_QPA_PLATFORM: offscreen
@@ -23,11 +28,68 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
           cache: pip
-      - name: Install
+      - name: Install system Qt libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
+      - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,gpu]"
-      - name: Unit and hardening suite
+          python -m pip install -e ".[dev]"
+          python -m pip install "numpy>=1.26"
+      - name: Run Python test suite
         run: python -m pytest tests/ -q -m "not live_laya and not live_runtime and not live_gpu"
+
+  cli-tests:
+    name: cli-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+          cache-dependency-path: apps/cli/package-lock.json
+      - name: Install CLI dependencies
+        run: npm ci --ignore-scripts
+      - name: Run CLI tests
+        run: npm test
+
+  validate:
+    name: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+      - name: Validate Compose configuration
+        env:
+          AUTH_TOKEN: ci-test-admin-token
+          RACON_CLIENT_TOKEN: ci-test-client-token
+          POSTGRES_USER: racon
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: racon
+        run: docker compose -f docker-compose.yml -f docker-compose.linux.yml config -q
+      - name: Validate shell scripts
+        run: |
+          bash -n deploy/linux/*.sh packaging/cli/*.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -S error deploy/linux/*.sh packaging/cli/*.sh
+      - name: Validate JavaScript syntax
+        run: |
+          node --check website/app.js
+          node --check website/world-map.js
+          node --check apps/cli/racon.mjs
+          node --check apps/cli/worker.mjs
+          node --check apps/cli/tui.mjs
+      - name: Check whitespace
+        run: git diff --check

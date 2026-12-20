@@ -53,6 +53,9 @@ RACoN connects independent machines into a private AI network:
   console with overview, schema map, table browser, structure view and row editor.
 - **Website** (`website/`): public/join/serve pages, CLI installers/downloads, Cloudflare
   Tunnel ingress configuration.
+- **CI/CD & private repo** (`.github/workflows/`, `deploy/linux/deploy.sh`, `docs/CI_CD.md`):
+  PR-gated GitHub-hosted CI (Python/CLI/config) and a self-hosted production runner that
+  syncs `main` into `/opt/racon` with backup, selective rebuild/restart, verification and rollback.
 
 For exact flows, module ownership, database tables and invariants, read
 [`AGENTS.md`](AGENTS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md).

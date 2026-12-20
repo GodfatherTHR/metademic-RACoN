@@ -127,6 +127,14 @@ Schema DDL only: `db/schema-postgres.sql`. Never commit data dumps.
 - Disable Cloudflare ingress quickly by stopping `cloudflared.service` (or edit config).
 - Never paste tokens into chat/docs/screenshots; rotate after exposure.
 
+
+## 11. CI/CD and automatic deployment
+
+See [`CI_CD.md`](CI_CD.md). Merges to `main` deploy via a self-hosted GitHub Actions runner using
+`sudo /opt/racon/deploy/linux/deploy.sh --source "$GITHUB_WORKSPACE" --ref "$GITHUB_SHA"`. The
+script backs up first, preserves runtime files, deploys changed components, verifies health, and
+supports `--rollback`. Manual updates: `sudo bash deploy/linux/deploy.sh --source <checkout> --ref <sha>`.
+
 ## 10. Linux kit scripts (`deploy/linux/`)
 
 `status.sh`, `verify.sh`, `update.sh`, `backup.sh`, `uninstall.sh`, `watchdog.sh`.

@@ -31,7 +31,7 @@ docker compose -f docker-compose.yml -f docker-compose.linux.yml ps
 echo
 echo "Health"
 echo "------"
-for container in racn-postgres racn-coordinator racn-webapp racn-model-registry racn-llama racon-site; do
+for container in racn-postgres racn-coordinator racn-model-registry racn-llama racon-site; do
     state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || echo missing)"
     health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo none)"
     printf '  %-22s %-10s %s\n' "$container" "$state" "$health"

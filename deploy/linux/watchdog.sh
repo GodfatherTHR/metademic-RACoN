@@ -6,7 +6,7 @@ set -uo pipefail
 APP_DIR="${RACON_APP_DIR:-/opt/racon}"
 SITE_PORT=""
 COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.linux.yml)
-CONTAINERS=(racn-postgres racn-coordinator racn-webapp racn-model-registry racn-llama racon-site)
+CONTAINERS=(racn-postgres racn-coordinator racn-model-registry racn-llama racon-site)
 
 cd "$APP_DIR" 2>/dev/null || exit 0
 docker info >/dev/null 2>&1 || exit 0

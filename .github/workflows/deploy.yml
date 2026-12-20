@@ -1,0 +1,35 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy-production
+    runs-on: [self-hosted, linux, racon-prod]
+    environment: production
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify production branch
+        run: |
+          test "${GITHUB_REF}" = "refs/heads/main"
+
+      - name: Deploy to /opt/racon
+        run: |
+          sudo /opt/racon/deploy/linux/deploy.sh \
+            --source "$GITHUB_WORKSPACE" \
+            --ref "$GITHUB_SHA"

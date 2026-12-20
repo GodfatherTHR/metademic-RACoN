@@ -193,12 +193,13 @@ def test_cancellation_enforcement_never_reports_success(env):
         worker_signature=sig,
     )
 
-    # Coordinator must reject overwriting cancelled task
+    # Late reports for a cancelled task are acknowledged idempotently but must not
+    # overwrite the terminal cancelled state with success.
     report_resp = worker_client.post("/tasks/report", json=res_env.model_dump())
-    assert report_resp.status_code == 400
-
-    # Task state remains CANCELLED
-    assert tasks.get_task(envelope.task_id)["state"] == "cancelled"
+    assert report_resp.status_code == 200
+    stored = tasks.get_task(envelope.task_id)
+    assert stored["state"] == "cancelled"
+    assert stored.get("result_data") is None
 
 
 def test_idempotency_key_deduplication(env):
