@@ -81,6 +81,12 @@ check "website /" "200" "$(http "http://127.0.0.1:${SITE_PORT}/")"
 check "website /health (proxy)" "200" "$(http "http://127.0.0.1:${SITE_PORT}/health")"
 check "website /downloads/manifest.json" "200" "$(http "http://127.0.0.1:${SITE_PORT}/downloads/manifest.json")"
 check "web chat /chat/api/health" "200" "$(http http://172.17.0.1:8080/chat/api/health)"
+chat_network="$(curl -sS --max-time 10 http://172.17.0.1:8080/chat/api/network 2>/dev/null || true)"
+if printf '%s' "$chat_network" | grep -Eq '"reachable"[[:space:]]*:[[:space:]]*true'; then
+    check "chat coordinator reachable" "true" "true"
+else
+    check "chat coordinator reachable" "true" "false"
+fi
 check "model registry /health" "200" "$(http http://127.0.0.1:8001/health)"
 
 echo
@@ -102,6 +108,8 @@ else
         "$(code /api/v1/status -H "X-RACON-TOKEN: ${CLIENT_TOKEN}")"
     check "client token /v1/models" "200" \
         "$(code /v1/models -H "X-RACON-TOKEN: ${CLIENT_TOKEN}")"
+    check "client token /api/v1/network/availability" "200" \
+        "$(code /api/v1/network/availability -H "X-RACON-TOKEN: ${CLIENT_TOKEN}")"
     check "client token /api/v1/admin/overview" "403" \
         "$(code /api/v1/admin/overview -H "X-RACON-TOKEN: ${CLIENT_TOKEN}")"
     check "admin token /api/v1/admin/overview" "200" \

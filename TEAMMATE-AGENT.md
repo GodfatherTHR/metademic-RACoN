@@ -63,7 +63,7 @@ Teammate / AI agent
                             ├─ save previous source + rollback image tags
                             ├─ rsync source into /opt/racon, preserving runtime paths
                             ├─ rebuild/restart only changed components
-                            ├─ verify.sh (27 checks)
+                            ├─ verify.sh (29 checks)
                             └─ record SHA in /opt/racon/.deploy/last-sha
                                  (rollback on failure)
 ```
@@ -261,7 +261,7 @@ sudo /opt/racon/deploy/linux/deploy.sh --rollback
    - changed `deploy/linux/*.service|timer` → refresh `/etc/systemd/system/` units + reload.
    - `/etc/cloudflared/config.yml` is **never overwritten** automatically (repo copy is
      sanitized); tunnel changes require explicit validated manual sync.
-6. **Verification:** runs `deploy/linux/verify.sh` (27 checks): required containers/health
+6. **Verification:** runs `deploy/linux/verify.sh` (29 checks): required containers/health
    (`racn-postgres`, `racn-coordinator`, `racn-model-registry`, `racon-site`, optional
    `racn-llama`), local HTTP (`/health`, `/worker/health`, `/api/v1/public/world-map`,
    `/admin`, `/demicdb`, website `/`, website `/health`, downloads manifest,

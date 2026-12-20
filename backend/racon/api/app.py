@@ -33,6 +33,7 @@ from .routes_settings import router as settings_router
 from .routes_status import router as status_router
 from .routes_engine import router as engine_router
 from .routes_worker import router as worker_router
+from .routes_webchat import router as webchat_router
 from ..config import VERSION, settings
 from ..hardware import discover_hardware, get_lightweight_update
 from ..scheduler.laya_adapter import get_laya_adapter
@@ -560,6 +561,7 @@ def create_app() -> FastAPI:
     app.include_router(engine_router)
     app.include_router(cloud_router)
     app.include_router(worker_router)
+    app.include_router(webchat_router)
     app.include_router(admin_router)
     app.include_router(demicdb_router)
     app.include_router(public_router)

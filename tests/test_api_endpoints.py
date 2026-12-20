@@ -17,6 +17,19 @@ def test_health_endpoint(client):
     assert r.json()["status"] == "ok"
 
 
+def test_webchat_bridge_routes_are_registered(client):
+    availability = client.get("/api/v1/network/availability")
+    assert availability.status_code == 200, availability.text
+    data = availability.json()
+    assert "reachable" not in data
+    assert "free_count" in data
+    assert "online_count" in data
+    assert "nodes" in data
+    node_chat = client.post("/api/v1/network/node-chat", json={})
+    assert node_chat.status_code != 404
+    assert node_chat.status_code == 422
+
+
 def test_status_endpoint(client):
     r = client.get("/api/v1/status")
     assert r.status_code == 200
