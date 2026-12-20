@@ -81,7 +81,10 @@ def _pick_model(node: Any) -> Optional[str]:
 
 
 def _describe_node(
-    node: Any, now: float, ledger_tasks: Optional[list[str]] = None
+    node: Any,
+    now: float,
+    ledger_tasks: Optional[list[str]] = None,
+    task_manager: Any = None,
 ) -> dict[str, Any]:
     age = max(0.0, now - float(getattr(node, "last_heartbeat", 0.0) or 0.0))
     approved = getattr(node.trust_state, "value", "") == "approved"
@@ -92,6 +95,21 @@ def _describe_node(
     active = {str(item) for item in (getattr(node, "active_tasks", None) or [])}
     if ledger_tasks:
         active.update(str(item) for item in ledger_tasks)
+    # A worker heartbeat can keep a task id listed briefly after the coordinator
+    # has cancelled it (e.g. web-chat first-token timeout); drop terminal ids so a
+    # stale heartbeat does not keep an otherwise-free node marked busy forever.
+    if task_manager is not None and active:
+        for task_id in list(active):
+            try:
+                entry = task_manager.get_task(task_id)
+            except Exception:
+                entry = None
+            if entry and str(entry.get("state") or "") in (
+                "completed",
+                "failed",
+                "cancelled",
+            ):
+                active.discard(task_id)
     active = sorted(active)
     model = _pick_model(node)
     capacity = node_capacity(node)
@@ -157,7 +175,14 @@ def _describe_nodes() -> list[dict[str, Any]]:
             ledger_tasks = state.tasks.busy_task_ids_for_node(str(node.node_id))
         except Exception:
             ledger_tasks = []
-        entries.append(_describe_node(node, now, ledger_tasks))
+        entries.append(
+            _describe_node(
+                node,
+                now,
+                ledger_tasks,
+                getattr(state, "tasks", None),
+            )
+        )
     return sorted(entries, key=_rank)
 
 

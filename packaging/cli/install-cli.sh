@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SERVER="${RACON_SERVER_URL:-https://racon.metademic.org}"
-TARBALL="metademic-racon-1.7.1.tgz"
+TARBALL="metademic-racon-1.7.3.tgz"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

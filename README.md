@@ -5,7 +5,7 @@
 - **Website / public chat:** https://racon.metademic.org
 - **Source:** https://github.com/GodfatherTHR/metademic-RACoN
 - **Current application version:** 1.5.3
-- **Current CLI version:** 1.7.1 (Node.js 22.19+)
+- **Current CLI version:** 1.7.3 (Node.js 22.19+)
 - **Snapshot date:** 2026-12-16
 - **License:** Apache-2.0
 

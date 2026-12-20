@@ -1,7 +1,7 @@
 # RACoN Development Status (Current)
 
 **Updated:** 2026-12-16
-**Version:** app 1.5.3 / CLI 1.7.1
+**Version:** app 1.5.3 / CLI 1.7.3
 **Branch:** `main`
 
 This is the current engineering summary. Earlier dated development logs were retained as
@@ -30,7 +30,7 @@ historical context in `CHANGELOG.md` and Git history; current architecture is in
 
 ## Recently completed (current snapshot context)
 
-- CLI 1.7.1: pi agent runtime integration, model serving selection/download verification,
+- CLI 1.7.3: pi agent runtime integration, model serving selection/download verification,
   `setup`, auto-installed startup service, API-key paste login/logout, cross-platform
   packaging/Homebrew.
 - `/task` DAG hardening: event streaming + keepalive, fast task model selection, terminal

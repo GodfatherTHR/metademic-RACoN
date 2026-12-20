@@ -18,7 +18,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <script src="/js-flag.js"></script>
   <link rel="stylesheet" href="/style.css?v=2.0">
-  <link rel="stylesheet" href="/world-map.css?v=1">
+  <link rel="stylesheet" href="/world-map.css?v=2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -128,7 +128,7 @@
       <div class="container">
         <header class="section-head">
           <h2 id="world-map-title">World map, live.</h2>
-          <p>Nodes around the world, updating online and offline status automatically.</p>
+          <p>Country-level dots, updating online and offline status automatically.</p>
         </header>
 
         <div class="worldmap-frame">
@@ -166,7 +166,7 @@
             <span><i class="wm-key wm-key-online"></i>online</span>
             <span><i class="wm-key wm-key-offline"></i>offline · seen</span>
             <span><i class="wm-key wm-key-pending"></i>pending</span>
-            <span class="worldmap-note">Encrypted worker labels · approximate public-IP locations · refreshes every 4s</span>
+            <span class="worldmap-note">Country-wise node dots · approximate public-IP locations · refreshes every 4s</span>
           </div>
         </div>
       </div>
@@ -196,7 +196,7 @@
               <div class="view-panel" id="panel-chat">
                 <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
                 <pre class="term"><b>$ racon-cli</b>
-RACoN 1.7.1  network  racon  tools on
+RACoN 1.7.3  network  racon  tools on
 you&gt; plan a todo app with tests
 RACoN  routing to 2 workers
   task 1  scaffold   node-cpu  done
@@ -272,8 +272,8 @@ log         worker-service.log</pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 1.7.1.</h2>
-          <p>Local GGUF serving fixes, clearer worker counts, and the refreshed terminal UI.</p>
+          <h2 id="release-title">Release 1.7.3.</h2>
+          <p>Adaptive low-memory llama.cpp startup, TUI theme fix, and clearer worker counts.</p>
         </header>
 
         <table class="register register--release">
@@ -284,6 +284,14 @@ log         worker-service.log</pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">1.7.3 CLI</td>
+              <td data-label="What changed">Adaptive llama.cpp context fallback for low-memory workers (fixes failed GGUF starts on node-afa).</td>
+            </tr>
+            <tr>
+              <td class="num">1.7.2 CLI</td>
+              <td data-label="What changed">Fixed TUI theme background token (no “undefined”, accurate tab clicks), chat stale-task cleanup and faster model routing.</td>
+            </tr>
             <tr>
               <td class="num">1.7.1 CLI</td>
               <td data-label="What changed">Serving-model fixes: local GGUF + Ollama engine composition, runtime-aware setup, model-dir linking.</td>
@@ -414,6 +422,6 @@ racon-cli</code></pre>
   </footer>
 
   <script src="/app.js?v=2.0"></script>
-  <script src="/world-map.js?v=1" defer></script>
+  <script src="/world-map.js?v=2" defer></script>
 </body>
 </html>

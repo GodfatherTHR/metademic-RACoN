@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-16
 **Deployed app version:** 1.5.3
-**CLI version:** 1.7.1
+**CLI version:** 1.7.3
 **Repository:** https://github.com/GodfatherTHR/metademic-RACoN
 
 This file is the primary entry point for an AI research agent or a human collaborator who
@@ -282,7 +282,8 @@ flows. `models serve <id>` / `models serve` changes the serving model in
 
 `website/index.html` includes a live map section immediately after “Runs on your machines.”
 It loads geometry from `/admin/world-geo.json` and polls the unauthenticated read-only
-endpoint `GET /api/v1/public/world-map` every 4 seconds. Public payload is trimmed
+endpoint `GET /api/v1/public/world-map` every 4 seconds. The public map renders one
+status dot per country (no worker names/labels; hover shows country + counts). Public payload is trimmed
 (`worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`)
 and excludes local, probe and revoked nodes; admin `/api/v1/admin/world-map` remains
 admin-only. See `website/world-map.js`, `website/world-map.css`,

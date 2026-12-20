@@ -261,11 +261,50 @@ function mmprojFor(modelPath, dirFiles) {
 export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThis.fetch, spawnImpl = spawn } = {}) {
   const serverBin = findLlamaServer(env);
   if (!serverBin) return null;
-  const ctxSize = Math.max(1024, Number(env.RACON_CONTEXT_SIZE || 8192) || 8192);
+  const configuredCtx = Number(env.RACON_CONTEXT_SIZE || 0) || 0;
+  const availableMb = freemem() / 1048576;
+  const ctxCandidates = [];
+  const addCtx = value => {
+    const size = Math.max(1024, Math.floor(Number(value) || 0));
+    if (size > 0 && !ctxCandidates.includes(size)) ctxCandidates.push(size);
+  };
+  if (configuredCtx > 0) {
+    addCtx(configuredCtx);
+  } else {
+    addCtx(availableMb < 2500 ? 2048 : 8192);
+    addCtx(2048);
+    addCtx(1024);
+  }
+  const startupTimeoutMs = Math.max(5000, Number(env.RACON_LLAMA_START_TIMEOUT_MS || 60000) || 60000);
   let child = null;
   let childModelId = '';
   let childPort = 0;
   let starting = null;
+
+  async function tryStart(model, ctx, port, mmproj) {
+    const args = ['-m', model.path, '--host', '127.0.0.1', '--port', String(port),
+      '-c', String(ctx), '--parallel', '1', '-ngl', '99', '--jinja'];
+    if (mmproj) args.push('--mmproj', mmproj);
+    const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true });
+    child = proc;
+    childModelId = model.id;
+    childPort = port;
+    let spawnError = null;
+    proc.on?.('error', error => { spawnError = error; });
+    proc.on('exit', () => { if (child === proc) { child = null; childModelId = ''; } });
+    const deadline = Date.now() + startupTimeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
+        if (res.ok) return true;
+      } catch {}
+      if (spawnError || proc.killed || proc.exitCode !== null) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    try { proc.kill(); } catch {}
+    if (child === proc) { child = null; childModelId = ''; }
+    return false;
+  }
 
   async function ensureServer(modelId) {
     const models = discoverLocalGgufModels(env);
@@ -275,30 +314,22 @@ export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThi
     if (child) { try { child.kill(); } catch {} child = null; childModelId = ''; }
     if (starting) { await starting; if (childModelId === model.id) return; }
     starting = (async () => {
-      const port = 18080 + Math.floor(Math.random() * 2000);
       let dirFiles = [];
       try { dirFiles = readdirSync(parsePath(model.path).dir).map(String); } catch {}
       const mmproj = mmprojFor(model.path, dirFiles);
-      const args = ['-m', model.path, '--host', '127.0.0.1', '--port', String(port),
-        '-c', String(ctxSize), '--parallel', '1', '-ngl', '99', '--jinja'];
-      if (mmproj) args.push('--mmproj', mmproj);
-      const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true });
-      child = proc;
-      childModelId = model.id;
-      childPort = port;
-      proc.on('exit', () => { if (child === proc) { child = null; childModelId = ''; } });
-      const deadline = Date.now() + 60000;
-      while (Date.now() < deadline) {
+      let lastError = null;
+      for (const ctx of ctxCandidates) {
+        const port = 18080 + Math.floor(Math.random() * 2000);
         try {
-          const res = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
-          if (res.ok) return;
-        } catch {}
-        if (proc.killed || proc.exitCode !== null) break;
-        await new Promise(resolve => setTimeout(resolve, 500));
+          if (await tryStart(model, ctx, port, mmproj)) return;
+          lastError = new Error(`llama-server exited before becoming healthy (ctx ${ctx})`);
+        } catch (error) {
+          lastError = error;
+          if (child) { try { child.kill(); } catch {} child = null; childModelId = ''; }
+        }
       }
-      try { proc.kill(); } catch {}
-      if (child === proc) { child = null; childModelId = ''; }
-      throw new Error(`llama-server failed to start for ${model.id}`);
+      const detail = lastError?.message ? `: ${lastError.message}` : '';
+      throw new Error(`llama-server failed to start for ${model.id}${detail}`);
     })();
     try { await starting; } finally { starting = null; }
   }

@@ -1,6 +1,6 @@
 # RACoN Server Deployment (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.3
 
 RACoN’s deployable server is the Docker Compose stack plus optional host services (web chat,
 Cloudflare tunnel, SearXNG). Public domain: `https://racon.metademic.org`.

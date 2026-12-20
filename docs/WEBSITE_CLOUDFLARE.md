@@ -1,6 +1,6 @@
 # Website and Cloudflare Ingress (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.3
 
 `https://racon.metademic.org` is published through a Cloudflare Tunnel from the Linux
 server. Origins bind behind the tunnel; no external CDN is required by the website/chat.
@@ -31,11 +31,11 @@ Chat service (`racon-chat.service`) binds Docker bridge `172.17.0.1:8080`; websi
 
 ### 1.1 Landing-page live world map
 
-The landing page (`/`) shows a live **World map** section directly after the “Runs on your machines.” section. Browser JS (`/world-map.js`, styles `/world-map.css`) fetches SVG land geometry from `/admin/world-geo.json` and polls `GET /api/v1/public/world-map` every 4 seconds (no admin token; sanitized/trimmed payload; revoked/local/probe nodes excluded). Online pins render green; previously connected offline pins render black; counts and tooltips update automatically as workers heartbeat or go offline. Website nginx proxies `/api/` and `/admin/world-geo.json` to `racn-coordinator` for direct/LAN use; Cloudflare routes the same paths directly in production.
+The landing page (`/`) shows a live **World map** section directly after the “Runs on your machines.” section. Browser JS (`/world-map.js`, styles `/world-map.css`) fetches SVG land geometry from `/admin/world-geo.json` and polls `GET /api/v1/public/world-map` every 4 seconds (no admin token; sanitized/trimmed payload; revoked/local/probe nodes excluded). The public landing map renders one status dot per country (no worker names/labels); green if any node in the country is online, black if all are offline, amber pending; counts and tooltips update automatically as workers heartbeat or go offline. The admin map still shows per-worker encrypted labels. Website nginx proxies `/api/` and `/admin/world-geo.json` to `racn-coordinator` for direct/LAN use; Cloudflare routes the same paths directly in production.
 
 ## 2. Website pages and assets (`website/`)
 
-- `/` — product/landing page, install/download cards, CLI install snippet (1.7.1 tarball,
+- `/` — product/landing page, install/download cards, CLI install snippet (1.7.3 tarball,
   login/setup commands), API/release links.
 - `/api.html` — API guide; points to `/chat/profile` for API keys (one active key per
   account, one device at a time).

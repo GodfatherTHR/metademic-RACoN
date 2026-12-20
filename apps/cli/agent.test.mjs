@@ -158,6 +158,8 @@ test('renderFrame fits the terminal and shows composer, tasks, and jump hint', (
     assert.match(text, /Tasks/);
     assert.match(text, /> hello/);
   }
+  const colored = renderFrame(state, { width: 80, height: 24, colors: true }).join('\n');
+  assert.doesNotMatch(colored, /undefined/);
   const scrolled = renderFrame({ ...state, scroll: 1 }, { width: 80, height: 24, colors: false }).join('\n');
   assert.match(scrolled, /Jump to latest/);
 
@@ -371,6 +373,11 @@ test('tabs switch views and Ctrl+Y copies the last answer', async () => {
   input.emit('data', `\x1b[<0;${span.start + 1};3M`);
   assert.equal(tui.state.view, 'dashboard');
   assert.deepEqual(views, ['dashboard']);
+  const serviceSpan = (tui.state._tabSpans || []).find(item => item.view === 'service');
+  assert.ok(serviceSpan);
+  input.emit('data', `\x1b[<0;${serviceSpan.start + 1};3M`);
+  assert.equal(tui.state.view, 'service');
+  assert.deepEqual(views, ['dashboard', 'service']);
   tui.close(0);
   await tui.done;
 });

@@ -57,7 +57,7 @@ Endpoint: `GET /api/v1/admin/world-map` (`backend/racon/api/routes_admin.py`,
 
 ### 2.1 Public landing page map
 
-The public landing page (`website/index.html`, `world-map.js`, `world-map.css`) embeds the same world map section immediately after **“Runs on your machines.”** It uses the unauthenticated, read-only, trimmed endpoint `GET /api/v1/public/world-map` (excludes local/probe/revoked nodes; exposes only `worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`) and polls every 4 seconds so pins/counts flip between online (green) and offline-seen (black) automatically. Geometry is loaded from `/admin/world-geo.json`. Raw IPs/names/IDs never reach the browser.
+The public landing page (`website/index.html`, `world-map.js`, `world-map.css`) embeds the same world map section immediately after **“Runs on your machines.”** It uses the unauthenticated, read-only, trimmed endpoint `GET /api/v1/public/world-map` (excludes local/probe/revoked nodes; exposes only `worker_label`, `online`, `connected_before`, `trust_state`, `status`, `geo`, `geo_status`) and polls every 4 seconds. The public landing map groups located nodes by country and renders **one status dot per country** (green if any node is online, black if all are offline, amber pending) with **no worker names or labels**; hover shows the country and online/offline count. Admin still shows per-worker encrypted labels. Geometry is loaded from `/admin/world-geo.json`. Raw IPs/names/IDs never reach the browser.
 
 ## 3. DemicDB (`/demicdb`, alias `/admin/demicdb`)
 

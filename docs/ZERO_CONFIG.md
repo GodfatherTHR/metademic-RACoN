@@ -1,6 +1,6 @@
 # Zero-Config Join & Worker Setup (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.3
 
 ## Coordinator defaults (`racon/netdefaults.py`)
 

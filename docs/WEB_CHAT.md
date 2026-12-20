@@ -53,6 +53,13 @@ zero free nodes without context.
 4. Fallback to server Ollama (`RACON_CHAT_SERVER_MODEL`) when no node is free or node fails
    before the first token; if both fail, return an explicit error (no fabricated answer).
 
+## Model/node selection
+
+Explicit Thinking-style models are deprioritized for public chat when a faster model/node is
+free; timed-out nodes cool down briefly. Cancelled web-chat task ids reported in worker
+heartbeats are ignored once the coordinator task ledger marks them terminal, so a stale
+heartbeat cannot keep a free node marked busy.
+
 ## Semantic cache
 
 - Exact normalized prompt match + semantic similarity over a real local ONNX embedding

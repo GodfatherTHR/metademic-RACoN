@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-16
 **Application version:** 1.5.3
-**CLI version:** 1.7.1
+**CLI version:** 1.7.3
 **Current architecture:** see [`../AGENTS.md`](../AGENTS.md) and [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
 
 > Historical Phase/gate reports (`PHASE1_AUDIT.md`, `PRODUCTION_READINESS_AUDIT.md`,

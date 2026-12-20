@@ -4,10 +4,22 @@ All notable changes to this project are documented here. Historical entries are 
 below; current architecture/setup docs are in [`AGENTS.md`](AGENTS.md),
 [`ARCHITECTURE.md`](ARCHITECTURE.md), and [`docs/README.md`](docs/README.md).
 
-## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.7.1
+## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.7.3
 
 ### Added
 ### Fixed
+- **CLI 1.7.3 / low-memory local GGUF**: llama.cpp worker startup now chooses context size
+  from free RAM (2048 below 2.5 GB) and retries 2048/1024 contexts instead of failing
+  permanently at a fixed 8192 context; fixes Windows node-afa `llama-server failed to start`.
+  Chat also cools down nodes after any non-busy start failure and clears cancelled stale
+  task IDs from availability.
+
+- **CLI 1.7.2 / TUI + chat routing**: added the missing `theme.selectedBg` token so colored
+  TUI frames no longer inject `undefined` and tab click spans align (Service tab clickable);
+  chat availability ignores terminal task ids reported in worker heartbeats so cancelled
+  node-afa tasks do not keep nodes busy; chat routing deprioritizes explicit Thinking models
+  and cools timed-out nodes so the responsive local Qwen node answers promptly.
+
 
 - **CLI 1.7.1 / web chat free nodes**: active local workers could advertise zero models when
   the selected serving id was a GGUF but the service used an explicit Ollama engine URL;

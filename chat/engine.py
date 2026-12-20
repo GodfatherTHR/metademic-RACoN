@@ -408,6 +408,27 @@ async def _ollama_stream(messages: list[dict[str, str]]) -> AsyncIterator[dict[s
                     return
 
 
+_EXPLICIT_THINKING_TOKENS = (
+    "thinking",
+    "reasoner",
+    "deepseek-r1",
+    "qwq",
+    "flash-thinking",
+    "glm-4.7",
+)
+
+
+def _explicit_thinking_model(name: Optional[str]) -> bool:
+    """True for models that openly advertise an expensive hidden-thinking mode.
+
+    Qwen3 models are handled by the worker's chat-template switch, while models
+    explicitly named *Thinking* can take minutes before producing a visible token
+    and should not outrank a responsive node for public web chat.
+    """
+    lowered = (name or "").lower()
+    return any(token in lowered for token in _EXPLICIT_THINKING_TOKENS)
+
+
 def _free_nodes_sorted(availability: dict[str, Any]) -> list[dict[str, Any]]:
     """Free nodes, least-loaded first; skip nodes already serving streams here.
 
@@ -432,11 +453,12 @@ def _free_nodes_sorted(availability: dict[str, Any]) -> list[dict[str, Any]]:
     free.sort(
         key=lambda node: (
             cooling(node),
+            _explicit_thinking_model(_preferred_node_model(node) or node.get("model")),
             is_thinking_model(_preferred_node_model(node) or node.get("model")),
-            -_size_hint(str(_preferred_node_model(node) or node.get("model") or "")),
             load(node),
+            -(float(node.get("idle_pct") or 0.0)),
             len(node.get("active_tasks") or []),
-            -(node.get("idle_pct") or 0.0),
+            -_size_hint(str(_preferred_node_model(node) or node.get("model") or "")),
             str(node["node_id"]),
         )
     )
@@ -568,6 +590,9 @@ async def stream_answer(
             logger.info("Node %s produced no visible answer; trying next", node_id)
         except (httpx.HTTPError, OSError, RuntimeError) as exc:
             logger.info("Node %s could not start an answer (%s); trying next", node_id, exc)
+            text = str(exc).lower()
+            if "busy" not in text and "409" not in text:
+                _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S
 
     # Phase 2: every suitable node is busy. Queue (FIFO) on the least-loaded
     # one for up to the wait budget instead of failing. The app layer emits
@@ -604,6 +629,9 @@ async def stream_answer(
             logger.info("Node %s produced no visible answer; trying next", node_id)
         except (httpx.HTTPError, OSError, RuntimeError) as exc:
             logger.info("Node %s could not start an answer (%s); trying next", node_id, exc)
+            text = str(exc).lower()
+            if "busy" not in text and "409" not in text:
+                _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S
     yield {
         "type": "meta",
         "source": "server",

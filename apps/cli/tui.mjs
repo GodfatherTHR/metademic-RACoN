@@ -271,7 +271,7 @@ function makeTheme(colors, truecolor) {
       accent: plain, accentStrong: plain, accentSoft: plain, accentGlow: plain,
       teal: plain, violet: plain, text: plain, muted: plain,
       dim: plain, border: plain, borderStrong: plain, success: plain, warning: plain,
-      danger: plain, tabBg: plain, pillBg: plain, accentBg: plain,
+      danger: plain, tabBg: plain, pillBg: plain, accentBg: plain, selectedBg: plain,
       bold: plain, italic: plain, underline: plain, opposite: plain
     };
   }
@@ -295,6 +295,7 @@ function makeTheme(colors, truecolor) {
     danger: fg('#f85149', 203),
     tabBg: bg('#1b2b45', 236),
     pillBg: bg('#18263a', 235),
+    selectedBg: bg('#24406a', 24),
     accentBg: bg('#24406a', 24),
     bold: BOLD,
     italic: ITALIC,

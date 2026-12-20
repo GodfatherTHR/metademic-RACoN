@@ -1,6 +1,6 @@
 # Model Registry, Catalog & Serving Selection (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.1
+**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.3
 **Code:** `racon/models/`, `backend/racon/api/routes_models.py`, `apps/cli/models.mjs`
 
 ## Catalog

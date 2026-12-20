@@ -225,112 +225,68 @@
     }
     setLoading(false);
 
-    const groups = new Map();
+    // Public landing map: one dot per country, no worker names/labels.
+    const byCountry = new Map();
     for (const node of located) {
-      const point = project(node.geo.latitude, node.geo.longitude);
-      const key = point.x.toFixed(3) + "," + point.y.toFixed(3);
-      if (!groups.has(key)) groups.set(key, { x: point.x, y: point.y, nodes: [] });
-      groups.get(key).nodes.push(node);
+      const code = String(node.geo.country_code || "").trim().toUpperCase();
+      const country = String(node.geo.country || code || "Unknown").trim() || "Unknown";
+      const key = code || country || `${Number(node.geo.latitude).toFixed(3)},${Number(node.geo.longitude).toFixed(3)}`;
+      if (!byCountry.has(key)) {
+        byCountry.set(key, { key, country, nodes: [], latSum: 0, lonSum: 0 });
+      }
+      const group = byCountry.get(key);
+      group.nodes.push(node);
+      group.latSum += Number(node.geo.latitude);
+      group.lonSum += Number(node.geo.longitude);
     }
 
+    const groups = Array.from(byCountry.values()).map((group) => {
+      const point = project(group.latSum / group.nodes.length, group.lonSum / group.nodes.length);
+      const kinds = group.nodes.map(kindOf);
+      const online = kinds.filter((kind) => kind === "online").length;
+      const pending = kinds.filter((kind) => kind === "pending").length;
+      const offline = kinds.length - online - pending;
+      const kind = online > 0 ? "online" : pending > 0 ? "pending" : "offline";
+      return {
+        key: group.key,
+        country: group.country,
+        x: point.x,
+        y: point.y,
+        kind,
+        online,
+        pending,
+        offline,
+        total: group.nodes.length,
+        node: group.nodes[0],
+      };
+    }).sort((a, b) => a.x - b.x || a.y - b.y);
+
+    state.countryGroups = new Map(groups.map((group) => [group.key, group]));
     const pinLayer = makeSvg("g", {});
-    const labelLayer = makeSvg("g", {});
-    const occupied = [];
-    const ordered = Array.from(groups.values()).sort((a, b) => a.x - b.x || a.y - b.y);
-
-    for (const group of ordered) {
-      const sorted = group.nodes.slice().sort((a, b) => {
-        const rank = (node) => (kindOf(node) === "online" ? 2 : kindOf(node) === "pending" ? 1 : 0);
-        return rank(a) - rank(b);
+    for (const group of groups) {
+      const changed = state.previousKinds.has(group.key) && state.previousKinds.get(group.key) !== group.kind;
+      const pin = makeSvg("g", {
+        class: "wm-pin-group kind-" + group.kind + (changed ? " changed" : ""),
+        "data-country": group.key,
       });
-      if (sorted.length > 1) {
-        pinLayer.appendChild(
-          makeSvg("circle", {
-            cx: group.x.toFixed(2),
-            cy: group.y.toFixed(2),
-            r: "8.8",
-            class: "wm-cluster-ring",
-          })
-        );
+      if (group.kind === "online") {
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.8", class: "wm-pin-pulse" }));
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "5.2", class: "wm-pin wm-pin-online" }));
+      } else if (group.kind === "pending") {
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.3", class: "wm-pin-outline" }));
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.6", class: "wm-pin wm-pin-pending" }));
+      } else {
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.5", class: "wm-pin-outline" }));
+        pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.6", class: "wm-pin wm-pin-offline" }));
       }
-      for (const node of sorted) {
-        const kind = kindOf(node);
-        const changed = state.previousKinds.has(node.worker_label) &&
-          state.previousKinds.get(node.worker_label) !== kind;
-        const pin = makeSvg("g", {
-          class: "wm-pin-group kind-" + kind + (changed ? " changed" : ""),
-          "data-label": node.worker_label,
-        });
-        if (kind === "online") {
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.5", class: "wm-pin-pulse" }));
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.8", class: "wm-pin wm-pin-online" }));
-        } else if (kind === "pending") {
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.1", class: "wm-pin-outline" }));
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.4", class: "wm-pin wm-pin-pending" }));
-        } else {
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "6.3", class: "wm-pin-outline" }));
-          pin.appendChild(makeSvg("circle", { cx: group.x.toFixed(2), cy: group.y.toFixed(2), r: "4.4", class: "wm-pin wm-pin-offline" }));
-        }
-        pinLayer.appendChild(pin);
-      }
-      for (const node of sorted) {
-        const kind = kindOf(node);
-        const text = node.worker_label;
-        const textWidth = Math.ceil(measure().measureText(text).width);
-        const w = textWidth + 28;
-        const h = 18;
-        const pos = placeLabel(group.x, group.y, w, h, occupied);
-        occupied.push({ x: pos.x, y: pos.y, w, h });
-        const label = makeSvg("g", {
-          class: "wm-label kind-" + kind,
-          "data-label": node.worker_label,
-        });
-        const endX = Math.max(pos.x, Math.min(group.x, pos.x + w));
-        const endY = Math.max(pos.y, Math.min(group.y, pos.y + h));
-        label.appendChild(makeSvg("line", {
-          x1: group.x.toFixed(2),
-          y1: group.y.toFixed(2),
-          x2: endX.toFixed(2),
-          y2: endY.toFixed(2),
-          class: "wm-leader",
-        }));
-        label.appendChild(makeSvg("rect", {
-          x: pos.x.toFixed(2),
-          y: pos.y.toFixed(2),
-          width: w,
-          height: h,
-          rx: "4",
-        }));
-        label.appendChild(makeSvg("circle", {
-          cx: (pos.x + 8.5).toFixed(2),
-          cy: (pos.y + h / 2).toFixed(2),
-          r: "3.1",
-          class: "wm-label-dot " + kind,
-        }));
-        const value = makeSvg("text", {
-          x: (pos.x + 16).toFixed(2),
-          y: (pos.y + 12.4).toFixed(2),
-        });
-        value.textContent = text;
-        label.appendChild(value);
-        labelLayer.appendChild(label);
-      }
+      pinLayer.appendChild(pin);
     }
-    el.markers.appendChild(labelLayer);
     el.markers.appendChild(pinLayer);
-
-    const seen = new Set();
-    state.nodes.forEach((node) => {
-      seen.add(node.worker_label);
-      state.previousKinds.set(node.worker_label, kindOf(node));
-    });
-    Array.from(state.previousKinds.keys()).forEach((label) => {
-      if (!seen.has(label)) state.previousKinds.delete(label);
-    });
+    state.previousKinds = new Map(groups.map((group) => [group.key, group.kind]));
   }
 
-  function findNode(label) {
-    return state.nodes.find((node) => node.worker_label === label) || null;
+  function findGroup(key) {
+    return (state.countryGroups && state.countryGroups.get(key)) || null;
   }
 
   function hideTooltip() {
@@ -346,16 +302,18 @@
     el.tooltip.style.top = y + "px";
   }
 
-  function showTooltip(node, clientX, clientY) {
-    if (!el.tooltip || !node) return;
-    const kind = kindOf(node);
+  function showTooltip(group, clientX, clientY) {
+    if (!el.tooltip || !group) return;
+    const status = group.total === 1
+      ? statusText(group.node)
+      : `${group.online} online · ${group.offline} offline${group.pending ? ` · ${group.pending} pending` : ""}`;
     el.tooltip.innerHTML =
-      '<div class="wm-tip-label">' + escapeHtml(node.worker_label) + "</div>" +
+      '<div class="wm-tip-label">' + escapeHtml(group.country) + "</div>" +
       '<div class="wm-tip-row"><span>status</span><b>' +
-        '<span class="wm-key wm-key-' + kind + '"></span>' +
-        escapeHtml(statusText(node)) +
+        '<span class="wm-key wm-key-' + group.kind + '"></span>' +
+        escapeHtml(status) +
       "</b></div>" +
-      '<div class="wm-tip-row"><span>location</span><b>' + escapeHtml(locationText(node)) + "</b></div>";
+      '<div class="wm-tip-row"><span>nodes</span><b>' + escapeHtml(String(group.total)) + "</b></div>";
     el.tooltip.hidden = false;
     positionTooltip(clientX, clientY);
   }
@@ -476,18 +434,18 @@
   if (el.markers) {
     el.markers.addEventListener("pointermove", (event) => {
       if (svg.classList.contains("dragging")) return;
-      const hit = event.target.closest ? event.target.closest("[data-label]") : null;
+      const hit = event.target.closest ? event.target.closest("[data-country]") : null;
       if (!hit) { hideTooltip(); return; }
-      const node = findNode(hit.getAttribute("data-label"));
-      if (node) showTooltip(node, event.clientX, event.clientY);
+      const group = findGroup(hit.getAttribute("data-country"));
+      if (group) showTooltip(group, event.clientX, event.clientY);
     });
     el.markers.addEventListener("pointerleave", hideTooltip);
     el.markers.addEventListener("click", (event) => {
       if (state.suppressClick) return;
-      const hit = event.target.closest ? event.target.closest("[data-label]") : null;
+      const hit = event.target.closest ? event.target.closest("[data-country]") : null;
       if (!hit) return;
-      const node = findNode(hit.getAttribute("data-label"));
-      if (node) showTooltip(node, event.clientX, event.clientY);
+      const group = findGroup(hit.getAttribute("data-country"));
+      if (group) showTooltip(group, event.clientX, event.clientY);
     });
   }
 
