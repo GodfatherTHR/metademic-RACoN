@@ -30,6 +30,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+          cache-dependency-path: apps/cli/package-lock.json
+      - name: Install CLI dependencies for desktop shell test
+        working-directory: apps/cli
+        run: npm ci --ignore-scripts
       - name: Install system Qt libraries
         run: |
           sudo apt-get update -qq
