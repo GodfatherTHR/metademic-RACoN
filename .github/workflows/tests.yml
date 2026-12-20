@@ -21,9 +21,9 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       QT_QPA_PLATFORM: offscreen
-      RACON_DATA_DIR: ${{ runner.temp }}/racon-data
-      RACON_LOG_DIR: ${{ runner.temp }}/racon-logs
-      RACON_MODEL_DIR: ${{ runner.temp }}/racon-models
+      RACON_DATA_DIR: ${{ github.workspace }}/.ci/racon-data
+      RACON_LOG_DIR: ${{ github.workspace }}/.ci/racon-logs
+      RACON_MODEL_DIR: ${{ github.workspace }}/.ci/racon-models
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

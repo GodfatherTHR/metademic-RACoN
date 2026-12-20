@@ -97,7 +97,12 @@ RSYNC_EXCLUDES=(
     --exclude='/AGENT-PROMPT.txt'
     --exclude='/HANDOFF.md'
     --exclude='/KIT-MANIFEST.md'
+    --exclude='/START-HERE.md'
     --exclude='/cloudflared-config.yml.bak*'
+    # Runtime-built / runtime-data paths that are not tracked in the repo.
+    --exclude='/apps/desktop/dist/'
+    --exclude='/web-tools/searxng-data/'
+    --exclude='/web-tools/searxng/settings.yml'
     # Preserve operator/agent-only directories that are not part of the server source tree.
     --exclude='/.agents/'
     --exclude='/.claude/'
@@ -232,6 +237,8 @@ save_previous_snapshot() {
         --exclude='./.agents' --exclude='./.claude' --exclude='./.commandcode' \
         --exclude='./.hallmark' --exclude='./.openidea' --exclude='./racon_original' \
         --exclude='./cli-anything' --exclude='./build' --exclude='./dist' \
+        --exclude='./apps/desktop/dist' --exclude='./web-tools/searxng-data' \
+        --exclude='./web-tools/searxng/settings.yml' \
         --exclude='./racon.egg-info' --exclude='./.pytest_cache' \
         --exclude='./.venv' --exclude='./.venv-linux' --exclude='*/node_modules' \
         --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
