@@ -162,8 +162,8 @@ services:
     container_name: racn-llama
     image: racn-llama:latest
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+    # Internal proxy only: the coordinator reaches it at racn-llama:8080 on racon-net.
+    # Do not publish host :8080 (host chat/legacy services use that port).
     environment:
       - LLAMA_THREADS=${LLAMA_THREADS:-4}
       - LLAMA_BACKEND_URL=${LLAMA_BACKEND_URL:-}

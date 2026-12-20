@@ -403,10 +403,16 @@ if [ "$NEED_BACKEND" -eq 1 ] || [ "$NEED_REGISTRY" -eq 1 ] || [ "$NEED_LLAMA" -e
     [ "$NEED_REGISTRY" -eq 1 ] && build_services+=(racn-model-registry)
     [ "$NEED_LLAMA" -eq 1 ] && build_services+=(racn-llama)
     if [ "${#build_services[@]}" -gt 0 ]; then
-        compose build "${build_services[@]}"
-        compose up -d --no-deps "${build_services[@]}"
+        if ! compose build "${build_services[@]}"; then
+            warn "Backend image build failed"
+            DEPLOY_OK=0
+        fi
+        if [ "$DEPLOY_OK" -eq 1 ] && ! compose up -d --no-deps "${build_services[@]}"; then
+            warn "Backend container start failed"
+            DEPLOY_OK=0
+        fi
     fi
-    if ! wait_url "http://127.0.0.1:8765/health" 120; then
+    if [ "$DEPLOY_OK" -eq 1 ] && ! wait_url "http://127.0.0.1:8765/health" 120; then
         warn "Coordinator health check failed"
         DEPLOY_OK=0
     fi
@@ -414,9 +420,15 @@ fi
 
 if [ "$NEED_SITE" -eq 1 ]; then
     log "Building/restarting website"
-    compose build racon-site
-    compose up -d --no-deps racon-site
-    if ! wait_url "http://127.0.0.1:$(site_port)/" 60; then
+    if ! compose build racon-site; then
+        warn "Website image build failed"
+        DEPLOY_OK=0
+    fi
+    if [ "$DEPLOY_OK" -eq 1 ] && ! compose up -d --no-deps racon-site; then
+        warn "Website container start failed"
+        DEPLOY_OK=0
+    fi
+    if [ "$DEPLOY_OK" -eq 1 ] && ! wait_url "http://127.0.0.1:$(site_port)/" 60; then
         warn "Website health check failed"
         DEPLOY_OK=0
     fi
@@ -426,15 +438,15 @@ if [ "$NEED_CHAT" -eq 1 ]; then
     log "Updating host web chat service"
     if [ "$NEED_CHAT_PIP" -eq 1 ] && [ -f "$APP_DIR/chat/requirements.txt" ]; then
         if id "$CHAT_USER" >/dev/null 2>&1; then
-            runuser -u "$CHAT_USER" -- "$APP_DIR/chat/.venv/bin/pip" install -q -r "$APP_DIR/chat/requirements.txt" || warn "Chat pip install failed"
+            runuser -u "$CHAT_USER" -- "$APP_DIR/chat/.venv/bin/pip" install -q -r "$APP_DIR/chat/requirements.txt" || { warn "Chat pip install failed"; DEPLOY_OK=0; }
         else
-            "$APP_DIR/chat/.venv/bin/pip" install -q -r "$APP_DIR/chat/requirements.txt" || warn "Chat pip install failed"
+            "$APP_DIR/chat/.venv/bin/pip" install -q -r "$APP_DIR/chat/requirements.txt" || { warn "Chat pip install failed"; DEPLOY_OK=0; }
         fi
     fi
     if command -v systemctl >/dev/null 2>&1; then
-        systemctl restart racon-chat.service || warn "Could not restart racon-chat.service"
+        systemctl restart racon-chat.service || { warn "Could not restart racon-chat.service"; DEPLOY_OK=0; }
     fi
-    if ! wait_url "http://172.17.0.1:8080/chat/api/health" 60; then
+    if [ "$DEPLOY_OK" -eq 1 ] && ! wait_url "http://172.17.0.1:8080/chat/api/health" 60; then
         warn "Web chat health check failed"
         DEPLOY_OK=0
     fi
