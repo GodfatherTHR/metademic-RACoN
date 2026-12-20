@@ -289,7 +289,7 @@ rollback_deploy() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl restart racon-chat.service >/dev/null 2>&1 || warn "Could not restart racon-chat.service"
     fi
-    if ! compose up -d --no-deps racn-coordinator racn-model-registry racn-llama racon-site >/dev/null 2>&1; then
+    if ! compose up -d --no-deps racn-coordinator racn-model-registry racn-llama racn-site >/dev/null 2>&1; then
         warn "Compose rollback restart had warnings"
     fi
     log "Rollback restart requested"
@@ -420,11 +420,11 @@ fi
 
 if [ "$NEED_SITE" -eq 1 ]; then
     log "Building/restarting website"
-    if ! compose build racon-site; then
+    if ! compose build racn-site; then
         warn "Website image build failed"
         DEPLOY_OK=0
     fi
-    if [ "$DEPLOY_OK" -eq 1 ] && ! compose up -d --no-deps racon-site; then
+    if [ "$DEPLOY_OK" -eq 1 ] && ! compose up -d --no-deps racn-site; then
         warn "Website container start failed"
         DEPLOY_OK=0
     fi
