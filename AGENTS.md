@@ -95,6 +95,7 @@ service binds `172.17.0.1:8080`, not a LAN/public interface.
 
 | Path | Responsibility |
 |---|---|
+| `TEAMMATE-AGENT.md` | CI/CD pipeline, branch/PR workflow, production deploy & rollback rules for teammate AI agents |
 | `AGENTS.md` | This system map for agents |
 | `COLLABORATOR.md` | Research onboarding, credentials notice, local sandbox guide |
 | `README.md` | Product overview, quick start, current documentation index |

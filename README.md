@@ -168,6 +168,7 @@ Auth boundaries are described in [`SECURITY.md`](SECURITY.md) and
 
 **Start here (current):**
 
+- [`TEAMMATE-AGENT.md`](TEAMMATE-AGENT.md) — CI/CD, branch/PR workflow, and production deploy guide for teammate AI agents
 - [`AGENTS.md`](AGENTS.md) — agent-oriented whole-system map and research entry points
 - [`COLLABORATOR.md`](COLLABORATOR.md) — colleague onboarding, no-credentials notice
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — current architecture and data flow

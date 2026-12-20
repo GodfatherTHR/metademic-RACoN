@@ -1,6 +1,6 @@
 # RACoN CI/CD & Private Repository Guide (Current)
 
-**Updated:** 2026-12-21
+**Updated:** 2026-12-21 — teammate AI agent companion: [`TEAMMATE-AGENT.md`](../TEAMMATE-AGENT.md)
 
 ## 1. Overview
 

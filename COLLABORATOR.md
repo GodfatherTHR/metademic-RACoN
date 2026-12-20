@@ -21,6 +21,8 @@ the test suite without touching the live deployment or holding any real token.
 
 ## Read this first (in order)
 
+0. [`TEAMMATE-AGENT.md`](TEAMMATE-AGENT.md) — **CI/CD, branch, PR, and automatic production
+   deploy workflow for teammate AI agents**; read this before opening a PR.
 1. [`AGENTS.md`](AGENTS.md) — complete system map for your agent: topology, flows, module
    ownership, database schema, auth boundaries, research entry points, invariants.
 2. [`ARCHITECTURE.md`](ARCHITECTURE.md) — architecture and failure behavior.
