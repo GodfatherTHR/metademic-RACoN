@@ -1,4 +1,4 @@
-# RACoN CLI (Current — 1.7.3)
+# RACoN CLI (Current — 1.8.0)
 
 **Updated:** 2026-12-16
 For research agents: [`../../AGENTS.md`](../../AGENTS.md), [`../../COLLABORATOR.md`](../../COLLABORATOR.md),
@@ -61,6 +61,11 @@ racon-cli models serving          # local models + serving/runtime status
 racon-cli models serve            # interactive serving-model picker (TTY)
 racon-cli models serve <id>       # choose what this worker serves
 racon-cli models import <file>    # import local GGUF + serve it
+racon-cli models pull faster-whisper-small   # STT model for web-chat voice input
+racon-cli models pull neutts-mini-1          # TTS model (HF_TOKEN + accepted license)
+racon-cli voice setup             # install the Python voice runtime (faster-whisper/neutts)
+racon-cli voice status            # show voice runtime + downloaded voice models
+racon-cli models serve faster-whisper-small neutts-mini-1
 racon-cli setup                   # interactive model menu + startup worker
 racon-cli setup --import <file>   # import a local GGUF during setup
 racon-cli /task <prompt>          # inside TUI: distributed DAG across workers
@@ -79,6 +84,26 @@ racon-cli setup          # also lets you pick/import/download a model
 `racon-cli setup` in a terminal now offers: use an installed local model, **import a local
 GGUF file**, download from the Model Hub, keep the current selection, or skip model setup.
 Non-interactive runs (`--yes`, installers) keep the automatic selection behavior.
+
+## Voice models (web-chat STT/TTS)
+
+Workers can serve the two voice models used by RACoN web chat voice input/output:
+**`faster-whisper-small`** (STT) and **`neutts-mini-1`** (TTS). Selecting them advertises
+`voice_stt` / `voice_tts` features and the model IDs on enrollment; the coordinator routes
+voice tasks to an active free voice worker and falls back to the RACoN chat server when none
+is available.
+
+```sh
+racon-cli voice setup                         # creates ~/.local/share/RACoN/voice-venv and installs deps
+racon-cli models pull faster-whisper-small    # public model download + selects for serving
+HF_TOKEN=hf_... racon-cli models pull neutts-mini-1   # accept NeuTTS Mini 1 license on HF first
+racon-cli models serve faster-whisper-small neutts-mini-1
+racon-cli service restart
+```
+
+`models pull` prepares the Python voice runtime automatically unless
+`RACON_VOICE_SKIP_SETUP=1`; `racon-cli voice setup` does it explicitly. Voice models are
+stored in `<model-dir>/<model-id>/` and are excluded from chat/OpenAI model lists.
 
 Tools: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`.
 Writes/edits/commands require approval; reads are automatic inside the workspace. `/task`

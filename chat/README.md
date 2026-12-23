@@ -1,6 +1,6 @@
 # RACoN web chat (Current)
 
-**Updated:** 2026-12-21 — app 1.5.3 / chat assets `v=1.19`
+**Updated:** 2026-12-24 — app 1.5.3 / chat assets `v=1.20`
 For research agents: [`../AGENTS.md`](../AGENTS.md), [`../COLLABORATOR.md`](../COLLABORATOR.md),
 and [`../docs/WEB_CHAT.md`](../docs/WEB_CHAT.md). No credentials are included in the repo;
 local research can use placeholder `chat.env` values and email/password login (Google OAuth
@@ -177,6 +177,44 @@ answers use your documents.
   `RACON_CHAT_RAG_CHUNK_CHARS`, `RACON_CHAT_RAG_CHUNK_OVERLAP_CHARS`, `RACON_CHAT_RAG_TOP_K`,
   `RACON_CHAT_RAG_MIN_SCORE`, `RACON_CHAT_RAG_CONTEXT_CHARS`.
 
+## Voice chat (STT + TTS)
+
+The chat composer has a microphone button for voice input and a **Speak: On / Off**
+toggle (plus a **Speak** button on assistant messages).
+
+- **STT:** browser records an audio clip and posts it to `/chat/api/voice/transcribe`;
+  the transcript fills the composer and sends as the next chat message.
+- **TTS:** `/chat/api/voice/speak` returns WAV audio for the assistant reply, played in
+  the browser.
+- **Worker-first routing:** the chat calls the coordinator voice bridge
+  (`/api/v1/network/voice/transcribe` and `/speak`). Coordinator picks an active, free
+  worker advertising `voice_stt` + `faster-whisper-small` or `voice_tts` +
+  `neutts-mini-1`, dispatches a signed task, exchanges short-lived audio artifacts over
+  worker-session-authenticated `/api/v1/network/voice/worker/artifact` routes, and returns
+  text or WAV.
+- **Server fallback:** if no matching worker is active/free, or a worker task fails, the
+  chat service runs the same models locally with `faster-whisper` and `neutts` from
+  `RACON_CHAT_VOICE_MODEL_DIR` (default `/opt/racon/chat/models/voice`). Set up with:
+  ```bash
+  python chat/voice_setup.py --model stt
+  HF_TOKEN=hf_... python chat/voice_setup.py --model tts   # gated NeuTTS license + token
+  ```
+  `faster-whisper-small` is public; NeuTTS Mini 1 is gated on Hugging Face (accept the
+  license first) and its Intel/AMD runtime requires AVX2. If server TTS is unavailable
+  and `RACON_CHAT_VOICE_BROWSER_FALLBACK=true`, the browser uses its built-in
+  speechSynthesis voice as a last resort.
+- Endpoints: `GET /chat/api/voice/status`, `POST /chat/api/voice/transcribe` (multipart
+  `audio`), `POST /chat/api/voice/speak` (`{"text": ...}`).
+- Configuration: `RACON_CHAT_VOICE_ENABLED`, `RACON_CHAT_VOICE_STT_MODEL`,
+  `RACON_CHAT_VOICE_TTS_MODEL`, `RACON_CHAT_VOICE_MODEL_DIR`,
+  `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,
+  `RACON_CHAT_VOICE_TTS_VOICE`, `RACON_CHAT_VOICE_TTS_LANGUAGE`,
+  `RACON_CHAT_VOICE_WORKER_TIMEOUT`, `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
+- CLI workers can install both models and serve them:
+  `racon-cli voice setup`, `racon-cli models pull faster-whisper-small`,
+  `racon-cli models pull neutts-mini-1` (HF_TOKEN + accepted license), then
+  `racon-cli models serve faster-whisper-small neutts-mini-1`.
+
 ## Persistent per-user memory
 
 Signed-in users get durable memory stored in `web_chat_user_memory` (guest sessions do
@@ -226,6 +264,7 @@ through `host.docker.internal` while the LAN cannot reach it directly.
 | `web_search.py` | SearXNG JSON search, trigger rules, snippet context, web cache |
 | `memory.py` | Per-user persistent memory extraction, storage and context formatting |
 | `rag.py` | Per-user PDF extraction, chunking, local embeddings, private retrieval and citations |
+| `voice.py`, `voice_setup.py` | Server STT/TTS fallback (faster-whisper-small + NeuTTS Mini 1) and model downloader |
 | `static/rag.html`, `rag.css`, `rag.js` | Private knowledge-base page (`/chat/rag`) |
 | `db.py` | `web_chat_*` models and the PostgreSQL connection |
 | `security.py` | Password hashing and session tokens |

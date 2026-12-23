@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -32,6 +33,7 @@ import google_auth
 import memory
 import rag
 import semantic_cache
+import voice
 import web_search
 from config import settings
 from db import (
@@ -74,6 +76,8 @@ _auth_hits: dict[str, deque] = defaultdict(deque)
 _key_hits: dict[str, deque] = defaultdict(deque)
 _rag_upload_hits: dict[str, deque] = defaultdict(deque)
 _rag_query_hits: dict[str, deque] = defaultdict(deque)
+_voice_transcribe_hits: dict[str, deque] = defaultdict(deque)
+_voice_speak_hits: dict[str, deque] = defaultdict(deque)
 _oauth_states: dict[str, dict[str, Any]] = {}
 _OAUTH_STATE_LIMIT = 1000
 
@@ -86,6 +90,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         logger.info("Semantic cache ready: %s", cache_info)
     except Exception as exc:  # noqa: BLE001 - cache warmup must not block start
         logger.warning("Semantic cache warmup failed: %s", exc)
+    try:
+        if settings.voice_enabled:
+            asyncio.create_task(asyncio.to_thread(voice.warmup))
+    except Exception as exc:  # noqa: BLE001 - voice warmup must not block start
+        logger.warning("Voice warmup scheduling failed: %s", exc)
     logger.info(
         "RACoN web chat listening on %s:%s (server model %s)",
         settings.host,
@@ -291,6 +300,12 @@ class RagQueryPayload(BaseModel):
     question: str = Field(..., min_length=1, max_length=settings.max_message_chars)
     history: list[dict[str, Any]] = Field(default_factory=list)
     top_k: Optional[int] = Field(default=None, ge=1, le=12)
+
+
+class VoiceSpeakPayload(BaseModel):
+    text: str = Field(..., min_length=1, max_length=settings.voice_max_text_chars)
+    voice: Optional[str] = Field(default=None, max_length=80)
+    language: Optional[str] = Field(default=None, max_length=16)
 
 
 class MemoryPayload(BaseModel):
@@ -711,6 +726,219 @@ async def clear_memory(request: Request):
         return _error(401, "login_required", "Sign in to use persistent memory.")
     count = await asyncio.to_thread(memory.clear_memories, user_id)
     return {"deleted": count, "memories": []}
+
+
+# --------------------------------------------------------------------------- voice
+
+
+def _voice_coordinator_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if settings.coordinator_token:
+        headers["X-RACON-TOKEN"] = settings.coordinator_token
+    return headers
+
+
+async def _voice_worker_status() -> dict[str, Any]:
+    url = f"{settings.coordinator_url}/api/v1/network/voice/status"
+    try:
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            response = await client.get(url, headers=_voice_coordinator_headers())
+        if response.status_code == 200:
+            data = response.json()
+            return data if isinstance(data, dict) else {}
+    except Exception as exc:  # noqa: BLE001 - status must never fail the chat
+        logger.debug("Voice worker status unavailable: %s", exc)
+    return {}
+
+
+@app.get("/chat/api/voice/status")
+async def voice_status_endpoint() -> dict[str, Any]:
+    server = await asyncio.to_thread(voice.status)
+    workers = await _voice_worker_status()
+    return {
+        "enabled": settings.voice_enabled,
+        "stt_model": settings.voice_stt_model,
+        "tts_model": settings.voice_tts_model,
+        "max_audio_mb": settings.voice_max_audio_mb,
+        "max_text_chars": settings.voice_max_text_chars,
+        "browser_fallback": settings.voice_browser_fallback,
+        "server": server,
+        "workers": {
+            "stt_workers": int(workers.get("stt_workers") or 0),
+            "tts_workers": int(workers.get("tts_workers") or 0),
+            "stt_free": int(workers.get("stt_free") or 0),
+            "tts_free": int(workers.get("tts_free") or 0),
+        },
+    }
+
+
+async def _coordinator_voice_transcribe(
+    data: bytes,
+    filename: str,
+    mime: str,
+    language: Optional[str],
+) -> Optional[dict[str, Any]]:
+    url = f"{settings.coordinator_url}/api/v1/network/voice/transcribe"
+    form_data = {"language": language} if language else {}
+    try:
+        timeout = httpx.Timeout(settings.voice_worker_timeout_s + 10.0, connect=5.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                url,
+                files={"audio": (filename or "voice-input.webm", data, mime or "application/octet-stream")},
+                data=form_data,
+                headers=_voice_coordinator_headers(),
+            )
+        if response.status_code == 200:
+            payload = response.json()
+            if str(payload.get("text") or "").strip():
+                payload["source"] = "worker"
+                return payload
+        logger.info(
+            "Voice worker transcription unavailable (HTTP %s): %s",
+            response.status_code,
+            response.text[:160],
+        )
+    except Exception as exc:  # noqa: BLE001 - worker failure falls back to server runtime
+        logger.info("Voice worker transcription failed: %s", exc)
+    return None
+
+
+async def _coordinator_voice_speak(
+    text: str,
+    voice_name: Optional[str],
+    language: Optional[str],
+) -> Optional[dict[str, Any]]:
+    url = f"{settings.coordinator_url}/api/v1/network/voice/speak"
+    body = {"text": text}
+    if voice_name:
+        body["voice"] = voice_name
+    if language:
+        body["language"] = language
+    try:
+        timeout = httpx.Timeout(settings.voice_worker_timeout_s + 10.0, connect=5.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                url,
+                json=body,
+                headers=_voice_coordinator_headers(),
+            )
+        if response.status_code == 200 and response.content:
+            return {
+                "audio": response.content,
+                "content_type": response.headers.get("content-type", "audio/wav"),
+                "node_id": response.headers.get("x-racon-voice-node", ""),
+                "model": response.headers.get("x-racon-voice-model", settings.voice_tts_model),
+                "source": "worker",
+            }
+        logger.info(
+            "Voice worker speech unavailable (HTTP %s): %s",
+            response.status_code,
+            response.text[:160],
+        )
+    except Exception as exc:  # noqa: BLE001 - worker failure falls back to server runtime
+        logger.info("Voice worker speech failed: %s", exc)
+    return None
+
+
+@app.post("/chat/api/voice/transcribe")
+async def voice_transcribe(
+    request: Request,
+    audio: UploadFile = File(...),
+    language: Optional[str] = Form(None),
+):
+    if not settings.voice_enabled:
+        return _error(503, "voice_disabled", "Voice chat is disabled on this server.")
+    if _rate_limited(_voice_transcribe_hits, _client_ip(request), 30):
+        return _error(429, "rate_limited", "Too many voice requests. Try again in a minute.")
+    filename = (audio.filename or "voice-input.webm").strip()[:255]
+    mime = (audio.content_type or "").split(";")[0].strip().lower() or "application/octet-stream"
+    if not (
+        mime.startswith("audio/")
+        or filename.lower().endswith((".wav", ".webm", ".ogg", ".mp3", ".m4a", ".mp4", ".flac"))
+    ):
+        await audio.close()
+        return _error(400, "invalid_audio", "Upload a recorded audio clip.")
+    max_bytes = settings.voice_max_audio_mb * 1024 * 1024
+    try:
+        data = await audio.read(max_bytes + 1)
+    finally:
+        await audio.close()
+    if not data:
+        return _error(400, "empty_audio", "The audio recording is empty.")
+    if len(data) > max_bytes:
+        return _error(
+            413,
+            "audio_too_large",
+            f"Audio clip is too large; maximum size is {settings.voice_max_audio_mb} MB.",
+        )
+
+    worker = await _coordinator_voice_transcribe(data, filename, mime, language)
+    if worker is not None:
+        return {
+            "text": worker.get("text", ""),
+            "language": worker.get("language", ""),
+            "duration_s": float(worker.get("duration_s") or 0.0),
+            "source": "worker",
+            "node_id": worker.get("node_id", ""),
+            "model": worker.get("model", settings.voice_stt_model),
+        }
+    try:
+        local = await asyncio.to_thread(voice.transcribe_audio, data, mime, language)
+    except voice.VoiceError as exc:
+        return _error(503, "voice_unavailable", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Server speech transcription failed")
+        return _error(500, "voice_failed", f"Speech transcription failed: {exc}")
+    return {
+        "text": local.get("text", ""),
+        "language": local.get("language", ""),
+        "duration_s": float(local.get("duration_s") or 0.0),
+        "source": "server",
+        "node_id": "",
+        "model": local.get("model", settings.voice_stt_model),
+    }
+
+
+@app.post("/chat/api/voice/speak")
+async def voice_speak(payload: VoiceSpeakPayload, request: Request):
+    if not settings.voice_enabled:
+        return _error(503, "voice_disabled", "Voice chat is disabled on this server.")
+    if _rate_limited(_voice_speak_hits, _client_ip(request), 30):
+        return _error(429, "rate_limited", "Too many voice requests. Try again in a minute.")
+    text = payload.text.strip()
+    if not text:
+        return _error(400, "empty_text", "There is no text to speak.")
+    worker = await _coordinator_voice_speak(text, payload.voice, payload.language)
+    if worker is not None:
+        return Response(
+            content=worker["audio"],
+            media_type=worker.get("content_type") or "audio/wav",
+            headers={
+                "Cache-Control": "no-store",
+                "X-RACoN-Voice-Source": "worker",
+                "X-RACoN-Voice-Node": str(worker.get("node_id") or ""),
+                "X-RACoN-Voice-Model": str(worker.get("model") or settings.voice_tts_model),
+            },
+        )
+    try:
+        local = await asyncio.to_thread(
+            voice.synthesize_speech, text, payload.voice, payload.language
+        )
+    except voice.VoiceError as exc:
+        return _error(503, "voice_unavailable", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Server speech synthesis failed")
+        return _error(500, "voice_failed", f"Speech synthesis failed: {exc}")
+    return Response(
+        content=local["audio"],
+        media_type=local.get("mime", "audio/wav"),
+        headers={
+            "Cache-Control": "no-store",
+            "X-RACoN-Voice-Source": "server",
+            "X-RACoN-Voice-Model": str(local.get("model") or settings.voice_tts_model),
+        },
+    )
 
 
 # --------------------------------------------------------------------------- RAG

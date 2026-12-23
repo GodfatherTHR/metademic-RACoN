@@ -41,6 +41,8 @@ class TaskType(str, Enum):
     BENCHMARK_PROBE = "benchmark_probe"
     DISTRIBUTED_INFERENCE = "distributed_inference"
     SHARD_VERIFICATION = "shard_verification"
+    AUDIO_TRANSCRIPTION = "audio_transcription"
+    SPEECH_SYNTHESIS = "speech_synthesis"
 
 
 class TaskState(str, Enum):

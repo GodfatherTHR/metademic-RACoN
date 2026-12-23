@@ -82,6 +82,7 @@ check "website /health (proxy)" "200" "$(http "http://127.0.0.1:${SITE_PORT}/hea
 check "website /downloads/manifest.json" "200" "$(http "http://127.0.0.1:${SITE_PORT}/downloads/manifest.json")"
 check "web chat /chat/api/health" "200" "$(http http://172.17.0.1:8080/chat/api/health)"
 check "web chat RAG page" "200" "$(http http://172.17.0.1:8080/chat/rag)"
+check "web chat voice status" "200" "$(http http://172.17.0.1:8080/chat/api/voice/status)"
 chat_network="$(curl -sS --max-time 10 http://172.17.0.1:8080/chat/api/network 2>/dev/null || true)"
 if printf '%s' "$chat_network" | grep -Eq '"reachable"[[:space:]]*:[[:space:]]*true'; then
     check "chat coordinator reachable" "true" "true"

@@ -123,6 +123,16 @@ class Settings:
     rag_top_k: int
     rag_min_score: float
     rag_max_context_chars: int
+    voice_enabled: bool
+    voice_stt_model: str
+    voice_tts_model: str
+    voice_model_dir: str
+    voice_max_audio_mb: int
+    voice_max_text_chars: int
+    voice_tts_voice: str
+    voice_tts_language: str
+    voice_worker_timeout_s: float
+    voice_browser_fallback: bool
     google_client_id: str
     google_client_secret: str
     google_redirect_uri: str
@@ -237,6 +247,23 @@ def load_settings() -> Settings:
         rag_max_context_chars=max(
             1000, min(20000, _int("RACON_CHAT_RAG_CONTEXT_CHARS", 6000))
         ),
+        voice_enabled=_bool("RACON_CHAT_VOICE_ENABLED", True),
+        voice_stt_model=_text("RACON_CHAT_VOICE_STT_MODEL", "faster-whisper-small"),
+        voice_tts_model=_text("RACON_CHAT_VOICE_TTS_MODEL", "neutts-mini-1"),
+        voice_model_dir=_text(
+            "RACON_CHAT_VOICE_MODEL_DIR",
+            str(Path(__file__).resolve().parent / "models" / "voice"),
+        ),
+        voice_max_audio_mb=max(1, min(50, _int("RACON_CHAT_VOICE_MAX_AUDIO_MB", 15))),
+        voice_max_text_chars=max(
+            100, min(8000, _int("RACON_CHAT_VOICE_MAX_TEXT_CHARS", 3500))
+        ),
+        voice_tts_voice=_text("RACON_CHAT_VOICE_TTS_VOICE", "amelia"),
+        voice_tts_language=_text("RACON_CHAT_VOICE_TTS_LANGUAGE", "en"),
+        voice_worker_timeout_s=max(
+            10.0, min(600.0, _float("RACON_CHAT_VOICE_WORKER_TIMEOUT", 160.0))
+        ),
+        voice_browser_fallback=_bool("RACON_CHAT_VOICE_BROWSER_FALLBACK", True),
         google_client_id=_text("RACON_CHAT_GOOGLE_CLIENT_ID", ""),
         google_client_secret=_text("RACON_CHAT_GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_text(

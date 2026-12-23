@@ -33,6 +33,7 @@ from .routes_settings import router as settings_router
 from .routes_status import router as status_router
 from .routes_engine import router as engine_router
 from .routes_worker import router as worker_router
+from .routes_voice import router as voice_router
 from .routes_webchat import router as webchat_router
 from ..config import VERSION, settings
 from ..hardware import discover_hardware, get_lightweight_update
@@ -366,7 +367,12 @@ def create_app() -> FastAPI:
                 request.scope["raw_path"] = path.encode("utf-8")
 
         public_read = request.method in ("GET", "HEAD") and path in _PUBLIC_GET_PATHS
-        protected = (path.startswith("/api/v1") or path.startswith("/v1")) and not public_read
+        voice_worker_route = path.startswith("/api/v1/network/voice/worker/")
+        protected = (
+            (path.startswith("/api/v1") or path.startswith("/v1"))
+            and not public_read
+            and not voice_worker_route
+        )
         if not protected:
             return await call_next(request)
 
@@ -561,6 +567,7 @@ def create_app() -> FastAPI:
     app.include_router(engine_router)
     app.include_router(cloud_router)
     app.include_router(worker_router)
+    app.include_router(voice_router)
     app.include_router(webchat_router)
     app.include_router(admin_router)
     app.include_router(demicdb_router)

@@ -11,6 +11,9 @@ VIRTUAL_MODEL_IDS = ("racon", "racon-single", "racon-task", "racon-agent")
 ONLINE_WINDOW_SECONDS = 30.0
 
 
+VOICE_MODEL_IDS = frozenset({"faster-whisper-small", "neutts-mini-1"})
+
+
 def is_advertisable_model(name: str) -> bool:
     """Only chat-capable local/worker models belong in the OpenAI list."""
     lowered = (name or "").strip().lower()
@@ -19,6 +22,8 @@ def is_advertisable_model(name: str) -> bool:
     if lowered.endswith(":cloud") or "-cloud" in lowered:
         return False
     if "embed" in lowered or "rerank" in lowered or "mmproj" in lowered:
+        return False
+    if lowered in VOICE_MODEL_IDS:
         return False
     return True
 

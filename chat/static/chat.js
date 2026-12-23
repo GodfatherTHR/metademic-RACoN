@@ -23,6 +23,16 @@
     ragMode: "auto",
     ragEnabled: true,
     uploadingPdf: false,
+    voiceEnabled: true,
+    voiceBrowserFallback: true,
+    voiceAutoSpeak: false,
+    recording: false,
+    mediaRecorder: null,
+    recordedChunks: [],
+    voiceStream: null,
+    recordingTimer: null,
+    transcribing: false,
+    speakingAudio: null,
     authMode: "login",
     googleAuthEnabled: false
   };
@@ -53,6 +63,9 @@
     pdfUploadBtn: document.getElementById("pdf-upload-btn"),
     pdfUploadLabel: document.getElementById("pdf-upload-label"),
     pdfUploadInput: document.getElementById("pdf-upload-input"),
+    voiceInputBtn: document.getElementById("voice-input-btn"),
+    voiceOutputToggle: document.getElementById("voice-output-toggle"),
+    voiceOutputLabel: document.getElementById("voice-output-label"),
     memoryOpen: document.getElementById("memory-open"),
     memoryModal: document.getElementById("memory-modal"),
     memoryClose: document.getElementById("memory-close"),
@@ -546,6 +559,13 @@
       meta.appendChild(make("span", "badge badge--rag", "docs"));
     }
     if (role === "assistant") {
+      var speak = make("button", "copy-btn voice-speak-btn", "Speak");
+      speak.type = "button";
+      speak.title = "Read this answer aloud";
+      speak.addEventListener("click", function () {
+        speakText(message.content || "");
+      });
+      meta.appendChild(speak);
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
       copy.addEventListener("click", function () {
@@ -994,6 +1014,9 @@
       el.stop.hidden = !value;
       el.stop.disabled = !value;
     }
+    if (el.voiceInputBtn) {
+      el.voiceInputBtn.disabled = (value && !state.recording) || state.transcribing;
+    }
     el.newChat.disabled = value;
   }
 
@@ -1091,6 +1114,13 @@
       if (pending.ragUsed || (pending.ragSources && pending.ragSources.length)) {
         meta.appendChild(make("span", "badge badge--rag", "docs"));
       }
+      var speak = make("button", "copy-btn voice-speak-btn", "Speak");
+      speak.type = "button";
+      speak.title = "Read this answer aloud";
+      speak.addEventListener("click", function () {
+        speakText(pending.content || "");
+      });
+      meta.appendChild(speak);
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
       copy.addEventListener("click", function () {
@@ -1220,6 +1250,7 @@
         body.appendChild(loadingFailure());
       }
       updateMeta();
+      if (state.voiceAutoSpeak && finalText) speakText(finalText);
       await loadConversations();
     } catch (err) {
       if (controller.signal.aborted || (err && err.name === "AbortError")) {
@@ -1464,6 +1495,7 @@
     renderNetwork();
     renderAccount();
     renderAllowance();
+    await loadVoiceStatus();
     await loadConversations();
     if (!state.activeId) renderEmpty();
   }
@@ -1671,6 +1703,277 @@
       if (files && files.length) uploadPdfFile(files[0]);
     });
   }
+
+  /* --------------------------------------------------------------- voice */
+
+  function applyVoiceOutputMode(enabled) {
+    state.voiceAutoSpeak = !!enabled;
+    if (el.voiceOutputLabel) {
+      el.voiceOutputLabel.textContent = state.voiceAutoSpeak ? "Speak: On" : "Speak: Off";
+    }
+    if (el.voiceOutputToggle) {
+      el.voiceOutputToggle.classList.toggle("is-on", state.voiceAutoSpeak);
+      el.voiceOutputToggle.setAttribute("aria-pressed", String(state.voiceAutoSpeak));
+      el.voiceOutputToggle.title = state.voiceAutoSpeak
+        ? "Assistant replies will be spoken aloud"
+        : "Speak assistant replies";
+    }
+    if (!state.voiceAutoSpeak) stopSpeaking();
+    try {
+      window.localStorage.setItem("racon_voice_output", state.voiceAutoSpeak ? "1" : "0");
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  function stopSpeaking() {
+    if (state.speakingAudio) {
+      try { state.speakingAudio.pause(); } catch (err) { /* ignore */ }
+      state.speakingAudio = null;
+    }
+    if (state.speakingUrl) {
+      try { URL.revokeObjectURL(state.speakingUrl); } catch (err) { /* ignore */ }
+      state.speakingUrl = "";
+    }
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (err) { /* ignore */ }
+    }
+  }
+
+  function speechTextFromMarkdown(markdown) {
+    var text = String(markdown || "");
+    text = text.replace(/```[\s\S]*?```/g, " ");
+    text = text.replace(/`([^`]+)`/g, "$1");
+    text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
+    text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+    text = text.replace(/[`*_#>~]+/g, " ");
+    text = text.replace(/\s+/g, " ").trim();
+    return text.slice(0, 3500);
+  }
+
+  function browserSpeak(text) {
+    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance === "undefined") {
+      toast("Voice output is not available on this device.");
+      return;
+    }
+    try {
+      stopSpeaking();
+      var utterance = new window.SpeechSynthesisUtterance(text);
+      utterance.lang = "en-US";
+      window.speechSynthesis.speak(utterance);
+      toast("Using browser voice (server TTS unavailable)");
+    } catch (err) {
+      toast("Could not speak that answer.");
+    }
+  }
+
+  async function speakText(rawText) {
+    var text = speechTextFromMarkdown(rawText);
+    if (!text) return;
+    stopSpeaking();
+    try {
+      var response = await fetch("/chat/api/voice/speak", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text })
+      });
+      if (response.ok) {
+        var blob = await response.blob();
+        var url = URL.createObjectURL(blob);
+        var audio = new Audio(url);
+        state.speakingAudio = audio;
+        state.speakingUrl = url;
+        audio.addEventListener("ended", function () {
+          if (state.speakingAudio === audio) state.speakingAudio = null;
+          if (state.speakingUrl === url) state.speakingUrl = "";
+          URL.revokeObjectURL(url);
+        });
+        try {
+          await audio.play();
+        } catch (err) {
+          toast("Tap Speak again to allow audio playback.");
+        }
+        return;
+      }
+      var data = null;
+      try { data = await response.json(); } catch (err) { data = null; }
+      var message = (data && data.error && data.error.message) || "Voice playback failed.";
+      if (response.status === 503 && state.voiceBrowserFallback) {
+        browserSpeak(text);
+        return;
+      }
+      throw new Error(message);
+    } catch (err) {
+      if (state.voiceBrowserFallback) browserSpeak(text);
+      else toast(err.message || "Voice playback failed.");
+    }
+  }
+
+  function setVoiceButton(recording, busy) {
+    if (!el.voiceInputBtn) return;
+    el.voiceInputBtn.classList.toggle("is-recording", !!recording);
+    el.voiceInputBtn.disabled = !!busy;
+    el.voiceInputBtn.setAttribute(
+      "aria-label",
+      recording ? "Stop voice recording" : "Record voice message"
+    );
+    el.voiceInputBtn.title = busy
+      ? "Transcribing…"
+      : recording ? "Stop recording" : "Record voice message";
+  }
+
+  function stopVoiceTracks() {
+    if (state.voiceStream) {
+      try {
+        state.voiceStream.getTracks().forEach(function (track) { track.stop(); });
+      } catch (err) { /* ignore */ }
+      state.voiceStream = null;
+    }
+  }
+
+  function pickRecorderMime() {
+    if (!window.MediaRecorder || typeof window.MediaRecorder.isTypeSupported !== "function") {
+      return "";
+    }
+    var candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+      "audio/mp4"
+    ];
+    for (var i = 0; i < candidates.length; i += 1) {
+      if (window.MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+    }
+    return "";
+  }
+
+  async function transcribeVoiceBlob(blob) {
+    state.transcribing = true;
+    setVoiceButton(false, true);
+    var ext = "webm";
+    if (/ogg/i.test(blob.type || "")) ext = "ogg";
+    else if (/mp4|m4a/i.test(blob.type || "")) ext = "m4a";
+    else if (/wav/i.test(blob.type || "")) ext = "wav";
+    var form = new FormData();
+    form.append("audio", blob, "voice-input." + ext);
+    try {
+      var response = await fetch("/chat/api/voice/transcribe", {
+        method: "POST",
+        credentials: "same-origin",
+        body: form
+      });
+      var data = null;
+      try { data = await response.json(); } catch (err) { data = null; }
+      if (!response.ok) {
+        throw new Error((data && data.error && data.error.message) || "Voice transcription failed.");
+      }
+      var text = String((data && data.text) || "").trim();
+      if (!text) {
+        toast("No speech detected. Try recording again.");
+        return;
+      }
+      el.input.value = text;
+      autoGrow();
+      toast("Heard: " + text.slice(0, 80));
+      send();
+    } catch (err) {
+      toast(err.message || "Voice transcription failed.");
+    } finally {
+      state.transcribing = false;
+      setVoiceButton(false, state.sending);
+    }
+  }
+
+  async function startVoiceRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast("Voice recording is not supported in this browser.");
+      return;
+    }
+    if (state.transcribing) return;
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      state.voiceStream = stream;
+      state.recordedChunks = [];
+      var mime = pickRecorderMime();
+      var recorder = mime ? new window.MediaRecorder(stream, { mimeType: mime }) : new window.MediaRecorder(stream);
+      state.mediaRecorder = recorder;
+      recorder.addEventListener("dataavailable", function (event) {
+        if (event.data && event.data.size > 0) state.recordedChunks.push(event.data);
+      });
+      recorder.addEventListener("stop", function () {
+        var chunks = state.recordedChunks.slice();
+        var type = recorder.mimeType || mime || "audio/webm";
+        state.recordedChunks = [];
+        state.mediaRecorder = null;
+        state.recording = false;
+        if (state.recordingTimer) {
+          window.clearTimeout(state.recordingTimer);
+          state.recordingTimer = null;
+        }
+        stopVoiceTracks();
+        if (chunks.length) {
+          transcribeVoiceBlob(new Blob(chunks, { type: type }));
+        } else {
+          setVoiceButton(false, state.sending);
+        }
+      });
+      recorder.start();
+      state.recording = true;
+      setVoiceButton(true, false);
+      state.recordingTimer = window.setTimeout(function () {
+        if (state.mediaRecorder && state.recording) {
+          try { state.mediaRecorder.stop(); } catch (err) { /* ignore */ }
+        }
+      }, 60000);
+    } catch (err) {
+      stopVoiceTracks();
+      state.recording = false;
+      setVoiceButton(false, state.sending);
+      toast("Microphone permission is needed for voice input.");
+    }
+  }
+
+  function stopVoiceRecording() {
+    if (state.mediaRecorder && state.recording) {
+      try { state.mediaRecorder.stop(); } catch (err) { /* ignore */ }
+    }
+  }
+
+  async function loadVoiceStatus() {
+    try {
+      var data = await api("/chat/api/voice/status");
+      state.voiceEnabled = data.enabled !== false;
+      state.voiceBrowserFallback = data.browser_fallback !== false;
+    } catch (err) {
+      state.voiceEnabled = true;
+    }
+    if (el.voiceInputBtn) el.voiceInputBtn.hidden = !state.voiceEnabled;
+    if (el.voiceOutputToggle) el.voiceOutputToggle.hidden = !state.voiceEnabled;
+  }
+
+  if (el.voiceInputBtn) {
+    el.voiceInputBtn.addEventListener("click", function () {
+      if (state.recording) stopVoiceRecording();
+      else startVoiceRecording();
+    });
+  }
+  if (el.voiceOutputToggle) {
+    el.voiceOutputToggle.addEventListener("click", function () {
+      applyVoiceOutputMode(!state.voiceAutoSpeak);
+    });
+  }
+  try {
+    applyVoiceOutputMode(window.localStorage.getItem("racon_voice_output") === "1");
+  } catch (err) {
+    applyVoiceOutputMode(false);
+  }
+  window.addEventListener("beforeunload", function () {
+    stopVoiceTracks();
+    stopSpeaking();
+  });
 
   el.newChat.addEventListener("click", function () {
     startNewChat();

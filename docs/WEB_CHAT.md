@@ -8,7 +8,7 @@
 
 | Route | Purpose |
 |---|---|
-| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.19`) |
+| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.20`) |
 | `GET /chat/profile` | Profile page: account + API keys + CLI instructions (`profile.html/css/js`) |
 | `GET /chat/rag` | Per-user RAG knowledge base: PDF upload, document list, document Q&A (`rag.html/css/js`) |
 | `GET /chat/api/health` | Chat service liveness + configured server model |
@@ -21,6 +21,9 @@
 | `GET /chat/api/rag/status` | Private RAG status: embedding model, limits, document/chunk counts |
 | `GET/POST /chat/api/rag/documents`, `DELETE /chat/api/rag/documents/{id}` | Per-user PDF upload, listing, deletion |
 | `POST /chat/api/rag/query` | Streaming RAG answer over the signed-in user's PDFs with page citations (SSE) |
+| `GET /chat/api/voice/status` | Voice feature status: models, server fallback availability, active voice workers |
+| `POST /chat/api/voice/transcribe` | Voice input: multipart audio → text (worker faster-whisper-small first, then server fallback) |
+| `POST /chat/api/voice/speak` | Voice output: text → WAV audio (worker NeuTTS Mini 1 first, then server fallback) |
 | `GET/POST /chat/api/conversations`, `GET/DELETE /conversations/{id}`, `GET /conversations/{id}/messages` | Conversation history |
 | `POST /chat/api/messages` | Chat completion streaming (SSE) with cache/search/memory/RAG injection |
 
@@ -120,6 +123,41 @@ heartbeat cannot keep a free node marked busy.
   `RACON_CHAT_RAG_CHUNK_CHARS`, `RACON_CHAT_RAG_CHUNK_OVERLAP_CHARS`, `RACON_CHAT_RAG_TOP_K`,
   `RACON_CHAT_RAG_MIN_SCORE`, `RACON_CHAT_RAG_CONTEXT_CHARS`.
 
+## Voice chat (STT + TTS)
+
+- Composer microphone records via `MediaRecorder` and posts multipart audio to
+  `/chat/api/voice/transcribe`; transcript fills the composer and sends automatically.
+  Reply reading uses `/chat/api/voice/speak` (WAV playback), a per-message **Speak**
+  button, and a persistent **Speak: On / Off** auto-speak toggle.
+- Models: STT `faster-whisper-small` (Systran/faster-whisper-small), TTS `neutts-mini-1`
+  (neuphonic/neutts-mini-1).
+- **Worker-first routing:** chat calls coordinator `/api/v1/network/voice/transcribe`
+  and `/api/v1/network/voice/speak`. Coordinator selects an approved, online, free
+  worker advertising `voice_stt`/`voice_tts` + the matching model, creates a signed
+  `audio_transcription` / `speech_synthesis` task, and exchanges short-lived audio via
+  `/api/v1/network/voice/worker/artifact` (worker session-token auth, exempt from API
+  token middleware, 16 MB max, TTL-pruned). Worker STT returns text in task result;
+  worker TTS uploads WAV artifact and returns its ID.
+- **Server fallback:** if no matching worker is active/free or the worker task fails,
+  chat serves the same models locally from `RACON_CHAT_VOICE_MODEL_DIR` (default
+  `/opt/racon/chat/models/voice`) with `chat/voice.py`. Download models with
+  `python chat/voice_setup.py --model stt` (public) and
+  `HF_TOKEN=... python chat/voice_setup.py --model tts` (NeuTTS is HF-gated; accept its
+  license; Intel/AMD AVX2 required). If server TTS is unavailable and
+  `RACON_CHAT_VOICE_BROWSER_FALLBACK=true`, the browser speechSynthesis API is the
+  last-resort voice and shows a notice.
+- CLI workers install/serve voice models with `racon-cli voice setup`,
+  `racon-cli models pull faster-whisper-small`, `racon-cli models pull neutts-mini-1`
+  (needs `HF_TOKEN` + accepted license), and
+  `racon-cli models serve faster-whisper-small neutts-mini-1`. Worker enrollment
+  advertises `voice_stt` / `voice_tts` features plus model IDs; voice models are excluded
+  from chat/OpenAI model lists.
+- Configuration: `RACON_CHAT_VOICE_ENABLED`, `RACON_CHAT_VOICE_STT_MODEL`,
+  `RACON_CHAT_VOICE_TTS_MODEL`, `RACON_CHAT_VOICE_MODEL_DIR`,
+  `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,
+  `RACON_CHAT_VOICE_TTS_VOICE`, `RACON_CHAT_VOICE_TTS_LANGUAGE`,
+  `RACON_CHAT_VOICE_WORKER_TIMEOUT`, `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
+
 ## Profile API keys
 
 - Keys live in coordinator PostgreSQL table `api_keys` with `user_id` FK to
@@ -148,13 +186,16 @@ container address via Docker inspect at startup and re-resolves on connection fa
 `RACON_CHAT_COORDINATOR_URL`, `RACON_CHAT_COORDINATOR_TOKEN` (server-side only),
 `RACON_CHAT_OLLAMA_URL`, `RACON_CHAT_SERVER_MODEL`, `RACON_CHAT_HOST/PORT`,
 `RACON_CHAT_FREE_PROMPTS`, `RACON_CHAT_SEMANTIC_*`, `RACON_CHAT_WEB_SEARCH_*`,
-`RACON_CHAT_MEMORY_*`, `RACON_CHAT_RAG_*`, optional `RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`,
-`POSTGRES_USER/PASSWORD/DB`. Chat dependencies include `pypdf` and `python-multipart` for PDF
-uploads (see `chat/requirements.txt`).
+`RACON_CHAT_MEMORY_*`, `RACON_CHAT_RAG_*`, `RACON_CHAT_VOICE_*`, optional
+`RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`, `POSTGRES_USER/PASSWORD/DB`.
+Chat dependencies include `pypdf`/`python-multipart` for PDF uploads and
+`faster-whisper`/`neutts`/`soundfile` for the server voice fallback (see
+`chat/requirements.txt`).
 
 ## Testing
 
 Run from repo root (see [`docs/TESTING.md`](TESTING.md)):
 Python tests include `tests/test_chat_*.py` (auth/Google resolution, streaming fallback,
-panel, memory, semantic cache, web search, RAG PDF helpers/API wiring, backend resolution).
-No real credentials or production Google tokens are needed; tests inject local test config.
+panel, memory, semantic cache, web search, RAG PDF helpers/API wiring, voice helpers/API
+fallback, coordinator voice bridge) plus `tests/test_voice_bridge.py`. No real credentials
+or production Google tokens are needed; tests inject local test config.

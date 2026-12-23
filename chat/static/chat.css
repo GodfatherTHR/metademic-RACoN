@@ -1174,6 +1174,45 @@ a.account-name:hover {
   stroke: none;
 }
 
+.mic-btn {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--rule-2);
+  background: var(--paper-4);
+  color: var(--muted);
+  transition: background var(--ease) 140ms, border-color var(--ease) 140ms, color var(--ease) 140ms;
+}
+
+.mic-btn:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+.mic-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mic-btn.is-recording {
+  color: oklch(94% 0.08 25);
+  border-color: oklch(72% 0.17 25 / 0.7);
+  background: oklch(72% 0.17 25 / 0.18);
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 oklch(72% 0.17 25 / 0.35); }
+  50% { box-shadow: 0 0 0 7px oklch(72% 0.17 25 / 0); }
+}
+
+.voice-speak-btn {
+  font-size: 0.7rem;
+}
+
 .send-btn {
   flex: 0 0 auto;
   width: 40px;

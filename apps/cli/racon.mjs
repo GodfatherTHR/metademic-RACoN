@@ -27,6 +27,13 @@ import {
 } from './models.mjs';
 import { createUi } from './ui.mjs';
 import {
+  discoverLocalVoiceModels,
+  ensureVoiceRuntime,
+  voiceRuntimeStatus,
+  VOICE_MODEL_SPECS,
+  isVoiceModelId
+} from './voice.mjs';
+import {
   createWorker,
   discoverCoordinator,
   discoverLocalGgufModels,
@@ -38,7 +45,7 @@ import {
   setServingModels
 } from './worker.mjs';
 
-const help = `Usage: racon-cli [chat|ask|models|worker|service|setup|login|logout] [prompt] [options]
+const help = `Usage: racon-cli [chat|ask|models|voice|worker|service|setup|login|logout] [prompt] [options]
 
   racon-cli                    Start the interactive agent UI
   racon-cli ask "Hello"        Stream one answer and exit (also accepts stdin)
@@ -56,7 +63,9 @@ const help = `Usage: racon-cli [chat|ask|models|worker|service|setup|login|logou
   racon-cli models list-local  List GGUF files this worker can serve
   racon-cli models import <path>
                                Import a local GGUF file and select it for serving
-  racon-cli models remove <id> Delete an imported GGUF file
+  racon-cli models remove <id> Delete an imported GGUF/voice model
+  racon-cli voice setup        Install the Python voice runtime (faster-whisper + NeuTTS)
+  racon-cli voice status       Show voice runtime and downloaded voice model status
   racon-cli worker             Run this PC as a network worker
   racon-cli service install    Start the worker automatically at sign-in
   racon-cli service status     Show startup service and worker state
@@ -589,7 +598,39 @@ async function availableLocalIds(env = process.env) {
     filename: model.filename
   }));
   const ollama = (await ollamaModels(env)).map(id => ({ id, kind: 'ollama', sizeBytes: 0 }));
-  return [...gguf, ...ollama];
+  const voice = discoverLocalVoiceModels(env).map(model => ({
+    id: model.id,
+    kind: 'voice',
+    voiceKind: model.voiceKind,
+    sizeBytes: model.sizeBytes,
+    directory: model.directory
+  }));
+  return [...gguf, ...ollama, ...voice];
+}
+
+async function runVoiceCommand(action, values, rest) {
+  const env = process.env;
+  if (!action || action === 'status') {
+    const status = voiceRuntimeStatus(env);
+    const models = discoverLocalVoiceModels(env);
+    stdout.write(`Voice runtime: ${status.installed ? 'installed' : 'not installed'} (${status.python})\n`);
+    stdout.write(`Voice env dir: ${status.venv}\n`);
+    stdout.write(`Voice models:  ${models.length ? models.map(model => `${model.id} (${formatBytes(model.sizeBytes)})`).join(', ') : 'none'}\n`);
+    stdout.write('\nInstall runtime: racon-cli voice setup\n');
+    stdout.write('Download models: racon-cli models pull faster-whisper-small\n');
+    stdout.write('                 racon-cli models pull neutts-mini-1  (needs HF_TOKEN + accepted license)\n');
+    stdout.write('Serve on this PC: racon-cli models serve faster-whisper-small neutts-mini-1\n');
+    return;
+  }
+  if (action === 'setup' || action === 'install') {
+    const status = await ensureVoiceRuntime(env, {
+      onStatus: message => stdout.write(`${message}\n`)
+    });
+    stdout.write(`Voice runtime ready: ${status.python}\n`);
+    stdout.write(`Voice models installed: ${status.models.length ? status.models.join(', ') : 'none yet'}\n`);
+    return;
+  }
+  throw new Error('Usage: racon-cli voice [setup|status]');
 }
 
 function canonicalLocalId(requested, available) {
@@ -619,15 +660,22 @@ async function runModelsCommand(action, values, rest) {
 
   if (action === 'list-local') {
     const models = discoverLocalGgufModels(env);
-    if (!models.length) {
-      stdout.write(`No local GGUF models found. Search dirs:\n${modelSearchDirs(env).map(safe).join('\n')}\n`);
+    const voiceModels = discoverLocalVoiceModels(env);
+    if (!models.length && !voiceModels.length) {
+      stdout.write(`No local models found. Search dirs:\n${modelSearchDirs(env).map(safe).join('\n')}\n`);
       stdout.write('Install one with: racon-cli models pull <catalog-id>\n');
       stdout.write('Or import your own: racon-cli models import <path.gguf>\n');
+      stdout.write('Voice models: racon-cli models pull faster-whisper-small | neutts-mini-1\n');
       return;
     }
     for (const model of models) {
       const mark = servingSet.has(normaliseServingId(model.id)) ? '  [serving]' : '';
       stdout.write(`${model.id}  ${formatBytes(model.sizeBytes)}${mark}\n`);
+    }
+    for (const model of voiceModels) {
+      const mark = servingSet.has(normaliseServingId(model.id)) ? '  [serving]' : '';
+      const kind = model.voiceKind === 'stt' ? 'STT' : 'TTS';
+      stdout.write(`${model.id}  [${kind}]  ${formatBytes(model.sizeBytes)}${mark}\n`);
     }
     return;
   }
@@ -649,6 +697,15 @@ async function runModelsCommand(action, values, rest) {
     const id = rest[0];
     if (!id) throw new Error('Usage: racon-cli models remove <model-id>');
     const { unlinkSync } = await import('node:fs');
+    const voiceModel = discoverLocalVoiceModels(env).find(item => item.id === id);
+    if (voiceModel) {
+      rmSync(voiceModel.directory, { recursive: true, force: true });
+      const next = serving.filter(value => normaliseServingId(value) !== normaliseServingId(voiceModel.id));
+      if (next.length !== serving.length) setServingModels(next, env);
+      stdout.write(`Removed ${voiceModel.id}\n`);
+      await restartWorkerIfInstalled();
+      return;
+    }
     const models = discoverLocalGgufModels(env);
     const model = models.find(item => item.id === id || item.filename === id);
     if (!model) throw new Error(`Local model not found: ${id}`);
@@ -681,9 +738,20 @@ async function runModelsCommand(action, values, rest) {
         stdout.write(`  ${tag}${mark}\n`);
       }
     }
+    if (status.voiceModels && status.voiceModels.length) {
+      stdout.write('\nVoice models (STT/TTS):\n');
+      for (const model of status.voiceModels) {
+        const mark = servingSet.has(normaliseServingId(model.id)) ? '  [serving]' : '';
+        const kind = model.voiceKind === 'stt' ? 'STT' : 'TTS';
+        stdout.write(`  ${model.id}  [${kind}]  ${formatBytes(model.sizeBytes)}${mark}\n`);
+      }
+    }
+    const voiceStatus = voiceRuntimeStatus(env);
+    stdout.write(`Voice runtime: ${voiceStatus.installed ? 'installed' : 'not installed (run: racon-cli voice setup)'}\n`);
     stdout.write('\nChange serving model: racon-cli models serve <id>  (interactive picker: racon-cli models serve)\n');
     stdout.write('Import local GGUF: racon-cli models import <path.gguf>\n');
     stdout.write('Download from catalog: racon-cli models pull <id>\n');
+    stdout.write('Voice models: racon-cli models pull faster-whisper-small | neutts-mini-1\n');
     return;
   }
   if (action === 'serve') {
@@ -702,9 +770,13 @@ async function runModelsCommand(action, values, rest) {
       const llamaReady = Boolean(findLlamaServer(env));
       const options = localOptions.map(item => ({
         label: item.id,
-        hint: item.kind === 'ollama' ? 'Ollama' : `GGUF · ${formatBytes(item.sizeBytes)}${llamaReady ? '' : ' · needs llama.cpp'}`,
+        hint: item.kind === 'ollama'
+          ? 'Ollama'
+          : item.kind === 'voice'
+            ? `${item.voiceKind === 'stt' ? 'STT' : 'TTS'} · ${formatBytes(item.sizeBytes)}`
+            : `GGUF · ${formatBytes(item.sizeBytes)}${llamaReady ? '' : ' · needs llama.cpp'}`,
         value: item.id,
-        recommended: (item.kind === 'ollama' || llamaReady) && servingSet.has(normaliseServingId(item.id))
+        recommended: (item.kind === 'ollama' || item.kind === 'voice' || llamaReady) && servingSet.has(normaliseServingId(item.id))
       }));
       options.push({
         label: 'Serve all local models (clear filter)',
@@ -805,7 +877,13 @@ async function runModelsCommand(action, values, rest) {
       progress.done();
       stdout.write(`Saved and selected for serving: ${result.modelId}\n`);
       if (result.directory) stdout.write(`Model dir: ${result.directory}\n`);
-      if (result.engine !== 'ollama' && !findLlamaServer(env) && !(await ollamaReachable(env))) {
+      if (isVoiceModelId(result.modelId)) {
+        if (result.voiceRuntime) stdout.write(`Voice runtime ready: ${result.voiceRuntime.python}\n`);
+        else stderr.write('Voice runtime is not ready. Run "racon-cli voice setup" before serving voice models.\n');
+        const spec = VOICE_MODEL_SPECS[result.modelId];
+        stdout.write(`Serve with: racon-cli models serve ${result.modelId}\n`);
+        stdout.write(`Task type: ${spec?.voiceKind === 'stt' ? 'STT (speech-to-text)' : 'TTS (text-to-speech)'}\n`);
+      } else if (result.engine !== 'ollama' && !findLlamaServer(env) && !(await ollamaReachable(env))) {
         stderr.write('Note: llama-server was not found. Install Ollama (https://ollama.com) or llama.cpp so this PC can serve inference.\n');
       }
       const restarted = await restartWorkerIfInstalled();
@@ -1208,7 +1286,7 @@ async function main() {
   if (values.help) { stdout.write(help); return; }
   if (values.version) { stdout.write(`${pkg.version}\n`); return; }
   const [command = stdin.isTTY ? 'chat' : 'ask', ...args] = positionals;
-  if (!['chat', 'ask', 'models', 'worker', 'service', 'setup', 'login', 'logout'].includes(command)) {
+  if (!['chat', 'ask', 'models', 'voice', 'worker', 'service', 'setup', 'login', 'logout'].includes(command)) {
     throw new Error('Invalid command. Run racon-cli --help.');
   }
   if ((command === 'chat' || command === 'worker' || command === 'setup' || command === 'login' || command === 'logout') && args.length) {
@@ -1232,6 +1310,14 @@ async function main() {
       throw new Error('Usage: racon-cli models [catalog|pull <id>|serving|serve <id>|list-local|import <path>|remove <id>]');
     }
     await runModelsCommand(action, values, rest);
+    return;
+  }
+  if (command === 'voice') {
+    const [action, ...rest] = args;
+    if (action && !['setup', 'install', 'status'].includes(action)) {
+      throw new Error('Usage: racon-cli voice [setup|status]');
+    }
+    await runVoiceCommand(action || 'status', values, rest);
     return;
   }
   if (command === 'service' && !['install', 'uninstall', 'status', 'start', 'stop', 'restart'].includes(args[0])) {

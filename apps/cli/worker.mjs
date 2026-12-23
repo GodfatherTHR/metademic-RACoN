@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, platform, release, cpus, freemem, totalmem } from 'node:os';
 import { basename, join, parse as parsePath } from 'node:path';
+import { createVoiceEngine, isVoiceModelId, VOICE_MODEL_SPECS } from './voice.mjs';
 
 export const PROTOCOL_VERSION = '1.0.0';
 export const DEFAULT_JOIN_CODE = 'RCN-PUBLIC-JOIN';
@@ -862,40 +863,80 @@ export function createWorker(options = {}) {
 
   let engine = options.engine || null;
   let engineChecked = false;
+  let voiceEngine = options.voiceEngine || null;
+  let voiceEngineChecked = false;
   let modelsCache = [];
   let modelsCacheAt = 0;
   let lastCpu = cpuSnapshot();
   let lastPersist = 0;
   let heartbeatNonce = '';
 
+  async function listEngineModels() {
+    const listed = [];
+    if (engine) {
+      try {
+        const textModels = await engine.listModels();
+        if (Array.isArray(textModels)) listed.push(...textModels);
+      } catch (error) {
+        if (!voiceEngine) throw error;
+        log(`text model inventory failed: ${error.message}`);
+      }
+    }
+    if (voiceEngine) {
+      try {
+        const voiceModels = await voiceEngine.listModels();
+        if (Array.isArray(voiceModels)) listed.push(...voiceModels);
+      } catch (error) {
+        log(`voice model inventory failed: ${error.message}`);
+      }
+    }
+    return [...new Set(listed.map(item => String(item || '').trim()).filter(Boolean))];
+  }
+
   async function ensureEngine() {
-    if (engineChecked) return engine;
-    engineChecked = true;
-    engine = engine || await createDefaultEngine({ env, fetchImpl });
+    if (engineChecked && voiceEngineChecked) return engine;
+    if (!engineChecked) {
+      engineChecked = true;
+      engine = engine || await createDefaultEngine({ env, fetchImpl });
+    }
+    if (!voiceEngineChecked) {
+      voiceEngineChecked = true;
+      try {
+        voiceEngine = voiceEngine || createVoiceEngine({ env, spawnImpl: options.spawnImpl });
+      } catch (error) {
+        log(`voice engine unavailable: ${error.message}`);
+        voiceEngine = null;
+      }
+    }
     if (engine) {
       state.engineName = engine.name;
+    } else {
       try {
-        const listed = await engine.listModels();
-        const selected = servingModelIds(env);
-        modelsCache = filterServingModels(listed, env).slice(0, 64);
-        modelsCacheAt = Date.now();
-        state.models = modelsCache;
-        if (selected.length && !modelsCache.length) {
-          state.lastError = `serving model(s) not available locally: ${selected.join(', ')}`;
-        }
-      } catch (error) {
-        state.lastError = `model inventory failed: ${error.message}`;
+        const voiceModels = voiceEngine ? await voiceEngine.listModels() : [];
+        if (voiceModels.length) state.engineName = 'voice';
+      } catch { /* ignore */ }
+    }
+    try {
+      const listed = await listEngineModels();
+      const selected = servingModelIds(env);
+      modelsCache = filterServingModels(listed, env).slice(0, 64);
+      modelsCacheAt = Date.now();
+      state.models = modelsCache;
+      if (selected.length && !modelsCache.length) {
+        state.lastError = `serving model(s) not available locally: ${selected.join(', ')}`;
       }
+    } catch (error) {
+      state.lastError = `model inventory failed: ${error.message}`;
     }
     return engine;
   }
 
   async function engineModels(force = false) {
     await ensureEngine();
-    if (!engine) return [];
+    if (!engine && !voiceEngine) return [];
     if (!force && modelsCache.length && Date.now() - modelsCacheAt < 30000) return modelsCache;
     try {
-      const listed = await engine.listModels();
+      const listed = await listEngineModels();
       const selected = servingModelIds(env);
       modelsCache = filterServingModels(listed, env).slice(0, 64);
       modelsCacheAt = Date.now();
@@ -911,8 +952,27 @@ export function createWorker(options = {}) {
     return modelsCache;
   }
 
+  function featuresForModels(models) {
+    const ids = (models || []).map(value => String(value || '').trim().toLowerCase());
+    const hasAny = ids.length > 0;
+    const hasText = ids.some(id => !isVoiceModelId(id));
+    const features = [];
+    if (!hasAny || hasText) features.push('text_generation', 'streaming_chat');
+    if (ids.includes('faster-whisper-small')) features.push('voice_stt');
+    if (ids.includes('neutts-mini-1')) features.push('voice_tts');
+    return features;
+  }
+
   function capabilities() {
-    return hardwareCapabilities(state.engineName);
+    const caps = hardwareCapabilities(state.engineName);
+    const runtimes = new Set(caps.runtimes || []);
+    for (const model of modelsCache) {
+      if (!isVoiceModelId(model)) continue;
+      const spec = VOICE_MODEL_SPECS[String(model).toLowerCase()];
+      if (spec) runtimes.add(spec.runtime);
+    }
+    caps.runtimes = [...runtimes];
+    return caps;
   }
 
   function cpuPercent() {
@@ -952,7 +1012,7 @@ export function createWorker(options = {}) {
       capabilities: capabilities(),
       protocol_version: PROTOCOL_VERSION,
       timestamp: Date.now() / 1000,
-      features: ['text_generation', 'streaming_chat']
+      features: featuresForModels(models)
     };
     if (models.length) payload.models = models;
     const body = { ...payload, signature: signPayload(identity.privateKey, payload) };
@@ -1112,6 +1172,99 @@ export function createWorker(options = {}) {
     };
   }
 
+  async function downloadVoiceArtifact(artifactId, signal) {
+    const url = `${state.coordinatorUrl}/api/v1/network/voice/worker/artifact/${encodeURIComponent(artifactId)}`;
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: {
+        'X-RACoN-Node': state.nodeId,
+        'X-RACoN-Session-Token': state.sessionToken
+      },
+      signal
+    });
+    if (!response.ok) {
+      throw new Error(`voice input artifact download failed: HTTP ${response.status}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  async function uploadVoiceArtifact(taskId, audio, mime, signal) {
+    const url = `${state.coordinatorUrl}/api/v1/network/voice/worker/artifact`;
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': mime || 'audio/wav',
+        'X-RACoN-Node': state.nodeId,
+        'X-RACoN-Session-Token': state.sessionToken,
+        'X-RACoN-Task-Id': taskId
+      },
+      body: audio,
+      signal
+    });
+    const payload = await responseJson(response).catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload?.error?.message || `voice output artifact upload failed: HTTP ${response.status}`);
+    }
+    return payload;
+  }
+
+  async function runAudioTranscription(task, signal) {
+    await ensureEngine();
+    if (!voiceEngine) throw new Error('voice engine is not available on this worker');
+    const params = task.parameters || {};
+    let audio;
+    if (params.audio_artifact_id) {
+      audio = await downloadVoiceArtifact(String(params.audio_artifact_id), signal);
+    } else if (params.audio_base64) {
+      audio = Buffer.from(String(params.audio_base64), 'base64');
+    } else {
+      throw new Error('audio_transcription requires audio_artifact_id or audio_base64');
+    }
+    const result = await voiceEngine.transcribe({
+      model: task.model_name,
+      audio,
+      mime: String(params.audio_mime || 'audio/webm'),
+      language: params.language || '',
+      signal
+    });
+    return {
+      text: String(result.text || ''),
+      language: String(result.language || ''),
+      duration_s: Number(result.duration_s || 0),
+      runtime: 'faster_whisper',
+      mode: 'OBSERVED'
+    };
+  }
+
+  async function runSpeechSynthesis(task, signal) {
+    await ensureEngine();
+    if (!voiceEngine) throw new Error('voice engine is not available on this worker');
+    const params = task.parameters || {};
+    const text = String(params.text || '').trim();
+    if (!text) throw new Error('speech_synthesis requires text');
+    const result = await voiceEngine.speak({
+      model: task.model_name,
+      text,
+      voice: params.voice || 'amelia',
+      language: params.language || 'en',
+      signal
+    });
+    const uploaded = await uploadVoiceArtifact(
+      task.task_id,
+      result.audio,
+      result.mime || 'audio/wav',
+      signal
+    );
+    return {
+      artifact_id: String(uploaded.artifact_id || ''),
+      mime: result.mime || 'audio/wav',
+      duration_s: Number(result.duration_s || 0),
+      sample_rate: Number(result.sample_rate || 24000),
+      runtime: 'neutts',
+      mode: 'OBSERVED'
+    };
+  }
+
   async function executeTask(task, signal) {
     if (task.task_type === 'benchmark_probe') {
       const iterations = Math.max(1, Math.min(100000000, Number(task.parameters?.iterations ?? 500000)));
@@ -1135,6 +1288,8 @@ export function createWorker(options = {}) {
       if (!engine) throw new Error('no inference engine is available on this worker');
       return runTextCompletion(task, signal);
     }
+    if (task.task_type === 'audio_transcription') return runAudioTranscription(task, signal);
+    if (task.task_type === 'speech_synthesis') return runSpeechSynthesis(task, signal);
     throw new Error(`task type '${task.task_type}' is not supported by the CLI worker`);
   }
 
@@ -1279,11 +1434,12 @@ export function createWorker(options = {}) {
     signal?.addEventListener('abort', onAbort, { once: true });
     log(`worker starting: node ${state.nodeId} → ${state.coordinatorUrl}`);
     await ensureEngine();
-    if (!engine) {
-      state.lastError = 'no inference engine found (start Ollama, install llama.cpp + a GGUF in the model dir — phone-ready GGUFs: https://racon.metademic.org/join — or set RACON_WORKER_ENGINE_URL)';
+    await engineModels().catch(() => modelsCache);
+    if (!engine && !modelsCache.length) {
+      state.lastError = 'no inference or voice model found (start Ollama, install llama.cpp + a GGUF, or pull faster-whisper-small / neutts-mini-1 in the model dir)';
       log(state.lastError);
     } else {
-      log(`engine ${engine.name} at ${engine.url}; ${modelsCache.length} models`);
+      log(`engine ${engine ? engine.name : 'voice'}; ${modelsCache.length} models`);
     }
     try { await enroll(); } catch (error) { state.lastError = error.message; log(`enroll failed: ${error.message}`); }
     const heartbeatLoop = (async () => {

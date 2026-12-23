@@ -832,6 +832,90 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         description="Embedding model (not chat). Tiny CPU tier; requires llama.cpp --embedding mode.",
         source="huggingface",
     ),
+    CatalogEntry(
+        id="faster-whisper-small",
+        display_name="Faster-Whisper Small (STT)",
+        runtime="faster_whisper",
+        files=[
+            ModelFile(
+                filename="model.bin",
+                url="https://huggingface.co/Systran/faster-whisper-small/resolve/main/model.bin",
+                sha256="3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+                size_bytes=483546902,
+                role="model",
+            ),
+            ModelFile(
+                filename="config.json",
+                url="https://huggingface.co/Systran/faster-whisper-small/resolve/main/config.json",
+                sha256="b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+                size_bytes=2370,
+                role="config",
+            ),
+            ModelFile(
+                filename="tokenizer.json",
+                url="https://huggingface.co/Systran/faster-whisper-small/resolve/main/tokenizer.json",
+                sha256="fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+                size_bytes=2203239,
+                role="tokenizer",
+            ),
+            ModelFile(
+                filename="vocabulary.txt",
+                url="https://huggingface.co/Systran/faster-whisper-small/resolve/main/vocabulary.txt",
+                sha256="34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+                size_bytes=459861,
+                role="vocab",
+            ),
+        ],
+        family="whisper",
+        parameter_size="244M",
+        quantization="int8",
+        context_length=0,
+        min_ram_mb=1024.0,
+        hardware_tier="cpu",
+        repo_id="Systran/faster-whisper-small",
+        license="MIT",
+        description="Speech-to-text model for RACoN voice chat (CTranslate2 CPU int8).",
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="neutts-mini-1",
+        display_name="NeuTTS Mini 1 (TTS)",
+        runtime="neutts",
+        files=[
+            ModelFile(
+                filename="neutts-backbone-q8_0.gguf",
+                url="https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/neutts-backbone-q8_0.gguf",
+                size_bytes=54083840,
+                role="model",
+            ),
+            ModelFile(
+                filename="neutts-decoder-q8_0.gguf",
+                url="https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/neutts-decoder-q8_0.gguf",
+                size_bytes=24452704,
+                role="model",
+            ),
+            ModelFile(
+                filename="config.json",
+                url="https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/config.json",
+                size_bytes=209,
+                role="config",
+            ),
+        ],
+        family="neutts",
+        parameter_size="37M",
+        quantization="Q8_0",
+        context_length=0,
+        min_ram_mb=512.0,
+        hardware_tier="cpu",
+        requires_auth=True,
+        repo_id="neuphonic/neutts-mini-1",
+        license="NeuTTS Open License 1.1",
+        description=(
+            "On-device text-to-speech model for RACoN voice chat. Gated on Hugging Face: "
+            "accept the license and set HF_TOKEN before downloading."
+        ),
+        source="huggingface",
+    ),
 ]
 
 #: Ollama models the model hub can pull. Tags are the published Ollama names, which the

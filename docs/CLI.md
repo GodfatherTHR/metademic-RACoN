@@ -1,4 +1,4 @@
-# RACoN terminal CLI (Current — 1.7.3)
+# RACoN terminal CLI (Current — 1.8.0)
 
 **Updated:** 2026-12-16
 **Research collaborators:** start with [`../AGENTS.md`](../AGENTS.md) and
@@ -110,9 +110,14 @@ racon-cli models serving             # local models, current serving selection, 
 racon-cli models serve               # interactive serving-model picker (terminal)
 racon-cli models serve <model-id>    # choose which local model(s) the worker advertises
 racon-cli models serve --all         # clear the filter and serve every available model
-racon-cli models list-local          # local GGUF files
+racon-cli models list-local          # local GGUF + voice (STT/TTS) models
 racon-cli models import <path.gguf>  # import a local GGUF and select it for serving
-racon-cli models remove <model-id>   # delete a local GGUF file
+racon-cli models remove <model-id>   # delete a local GGUF/voice model
+racon-cli voice setup                # install Python voice runtime (faster-whisper + neutts)
+racon-cli voice status               # voice runtime + downloaded voice models
+racon-cli models pull faster-whisper-small     # STT for web-chat voice input
+racon-cli models pull neutts-mini-1            # TTS; requires HF_TOKEN + accepted HF license
+racon-cli models serve faster-whisper-small neutts-mini-1
 ```
 
 **Change the serving model at any time:** run `racon-cli models serve` for an interactive
@@ -125,6 +130,24 @@ worker service if it is installed.
 (`serving_models`) and restart the worker service when it is installed.
 `RACON_WORKER_MODELS=a,b` overrides the selection for one run. If `serving_models` is empty
 the worker advertises all models its engine discovers.
+
+### Voice models (web-chat STT/TTS)
+
+Voice models live in `<model-dir>/<model-id>/` and are served through the worker's Python
+voice runtime (`apps/cli/scripts/voice_runtime.py`):
+
+- `faster-whisper-small` (public): `racon-cli models pull faster-whisper-small`
+- `neutts-mini-1` (HF-gated): accept the license at
+  `https://huggingface.co/neuphonic/neutts-mini-1`, export `HF_TOKEN`, then
+  `racon-cli models pull neutts-mini-1`
+
+`racon-cli voice setup` creates a voice venv under the RACoN data dir and installs
+`faster-whisper`, `neutts`, and `soundfile`; `models pull` invokes it automatically unless
+`RACON_VOICE_SKIP_SETUP=1`. Set `RACON_VOICE_PYTHON` to use a custom interpreter/venv.
+Serving voice models advertises `voice_stt` / `voice_tts` features so the coordinator routes
+web-chat voice tasks to active voice-capable workers; the chat server falls back to its own
+local models when no voice worker is active/free. Voice models are excluded from chat/OpenAI
+model listings.
 
 ## Setup and startup worker service
 

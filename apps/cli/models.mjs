@@ -14,6 +14,12 @@ import {
   servingModelIds,
   setServingModels
 } from './worker.mjs';
+import {
+  discoverLocalVoiceModels,
+  ensureVoiceRuntime,
+  isVoiceModelId,
+  VOICE_MODEL_SPECS
+} from './voice.mjs';
 
 export { filterServingModels, normaliseServingId, servingModelIds, setServingModels };
 
@@ -97,6 +103,76 @@ export const FALLBACK_CATALOG = [
     hardware_tier: 'cpu',
     description: 'Higher-quality small Ollama tag.',
     files: []
+  },
+  {
+    id: 'faster-whisper-small',
+    display_name: 'Faster-Whisper Small (STT)',
+    runtime: 'faster_whisper',
+    size_bytes: 486373372,
+    hardware_tier: 'cpu',
+    requires_auth: false,
+    repo_id: 'Systran/faster-whisper-small',
+    description: 'Speech-to-text worker model for RACoN voice chat (CTranslate2 int8, CPU).',
+    files: [
+      {
+        filename: 'model.bin',
+        url: 'https://huggingface.co/Systran/faster-whisper-small/resolve/main/model.bin',
+        sha256: '3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671',
+        size_bytes: 483546902,
+        role: 'model'
+      },
+      {
+        filename: 'config.json',
+        url: 'https://huggingface.co/Systran/faster-whisper-small/resolve/main/config.json',
+        sha256: 'b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828',
+        size_bytes: 2370,
+        role: 'config'
+      },
+      {
+        filename: 'tokenizer.json',
+        url: 'https://huggingface.co/Systran/faster-whisper-small/resolve/main/tokenizer.json',
+        sha256: 'fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab',
+        size_bytes: 2203239,
+        role: 'tokenizer'
+      },
+      {
+        filename: 'vocabulary.txt',
+        url: 'https://huggingface.co/Systran/faster-whisper-small/resolve/main/vocabulary.txt',
+        sha256: '34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913',
+        size_bytes: 459861,
+        role: 'vocab'
+      }
+    ]
+  },
+  {
+    id: 'neutts-mini-1',
+    display_name: 'NeuTTS Mini 1 (TTS)',
+    runtime: 'neutts',
+    size_bytes: 78536753,
+    hardware_tier: 'cpu',
+    requires_auth: true,
+    repo_id: 'neuphonic/neutts-mini-1',
+    description: 'On-device text-to-speech worker model for RACoN voice chat. Gated on Hugging Face: accept its license and set HF_TOKEN.',
+    files: [
+      {
+        filename: 'neutts-backbone-q8_0.gguf',
+        url: 'https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/neutts-backbone-q8_0.gguf',
+        size_bytes: 54083840,
+        role: 'model'
+      },
+      {
+        filename: 'neutts-decoder-q8_0.gguf',
+        url: 'https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/neutts-decoder-q8_0.gguf',
+        size_bytes: 24452704,
+        role: 'model'
+      },
+      {
+        filename: 'config.json',
+        url: 'https://huggingface.co/neuphonic/neutts-mini-1/resolve/main/config.json',
+        size_bytes: 209,
+        role: 'config'
+      }
+    ]
   }
 ];
 
@@ -204,6 +280,9 @@ function validateDownloadUrl(raw) {
 
 export function servingIdForEntry(entry) {
   if (!entry) return '';
+  if (isVoiceModelId(entry.id) || entry.runtime === 'faster_whisper' || entry.runtime === 'neutts') {
+    return String(entry.id || '').trim();
+  }
   const files = Array.isArray(entry.files) ? entry.files : [];
   const downloadable = files.filter(file => file && file.url);
   const main = downloadable.find(file => (file.role || 'model') === 'model') || downloadable[0];
@@ -225,7 +304,8 @@ export async function downloadModelFile(url, dest, {
   onProgress,
   signal,
   fetchImpl = globalThis.fetch,
-  label = ''
+  label = '',
+  headers = {}
 } = {}) {
   const target = String(url || '');
   validateDownloadUrl(target);
@@ -257,7 +337,7 @@ export async function downloadModelFile(url, dest, {
     method: 'GET',
     redirect: 'follow',
     signal,
-    headers: { Accept: 'application/octet-stream' }
+    headers: { Accept: 'application/octet-stream', ...(headers || {}) }
   }).catch(error => {
     if (signal?.aborted) throw error;
     throw new Error(`Could not reach model download URL: ${error.message}`);
@@ -325,17 +405,28 @@ export async function downloadCatalogEntry(entry, env = process.env, {
   const files = (entry.files || []).filter(file => file && file.url);
   if (!files.length) throw new Error(`Catalog entry ${entry.id} has no downloadable files.`);
   const dir = localModelDir(env);
-  mkdirSync(dir, { recursive: true });
+  const voiceEntry = isVoiceModelId(entry.id) || entry.runtime === 'faster_whisper' || entry.runtime === 'neutts';
+  const targetDir = voiceEntry ? join(dir, safeModelFilename(entry.id)) : dir;
+  const token = String(env.HF_TOKEN || env.HUGGING_FACE_HUB_TOKEN || env.HUGGINGFACE_HUB_TOKEN || '').trim();
+  if (entry.requires_auth && !token) {
+    const label = entry.display_name || entry.id;
+    throw new Error(
+      `${label} is gated on Hugging Face. Accept its license on huggingface.co and set HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) before pulling.`
+    );
+  }
+  mkdirSync(targetDir, { recursive: true });
+  const headers = entry.requires_auth && token ? { Authorization: `Bearer ${token}` } : {};
   const total = files.reduce((sum, file) => sum + Number(file.size_bytes || 0), 0);
   let completed = 0;
   const results = [];
   for (const file of files) {
     const name = safeModelFilename(file.filename || entry.filename || `${entry.id}.gguf`);
-    const dest = join(dir, name);
+    const dest = join(targetDir, name);
     const result = await downloadModelFile(file.url, dest, {
       sha256: file.sha256 || entry.sha256 || '',
       sizeBytes: file.size_bytes || 0,
       label: name,
+      headers,
       fetchImpl,
       signal,
       onProgress: progress => {
@@ -347,7 +438,12 @@ export async function downloadCatalogEntry(entry, env = process.env, {
     completed += Number(result.sizeBytes || 0);
     results.push({ filename: name, path: dest, ...result });
   }
-  return { directory: dir, files: results, modelId: servingIdForEntry(entry) };
+  return {
+    directory: dir,
+    ...(voiceEntry ? { modelDir: targetDir } : {}),
+    files: results,
+    modelId: servingIdForEntry(entry)
+  };
 }
 
 export function ollamaBaseUrl(env = process.env) {
@@ -449,8 +545,9 @@ export function findCatalogEntry(entries, modelId) {
 }
 
 export function defaultCatalogEntry(entries) {
-  const downloadable = (entries || []).filter(entry => (entry.files || []).some(file => file && file.url));
-  const pool = downloadable.length ? downloadable : (entries || []);
+  const chatEntries = (entries || []).filter(entry => !isVoiceModelId(entry.id));
+  const downloadable = chatEntries.filter(entry => (entry.files || []).some(file => file && file.url));
+  const pool = downloadable.length ? downloadable : chatEntries;
   return [...pool].sort((left, right) => {
     const leftSize = Number(left.size_bytes || left.total_size_bytes || Number.MAX_SAFE_INTEGER);
     const rightSize = Number(right.size_bytes || right.total_size_bytes || Number.MAX_SAFE_INTEGER);
@@ -495,10 +592,20 @@ export async function pullCatalogModel({
   }
   const modelIdUsed = result.modelId || servingIdForEntry(entry);
   if (markServing && modelIdUsed) setServingModels([modelIdUsed], env);
+  let voiceRuntime = null;
+  if (isVoiceModelId(modelIdUsed) && env.RACON_VOICE_SKIP_SETUP !== '1') {
+    try {
+      onStatus?.('Preparing Python voice runtime...');
+      voiceRuntime = await ensureVoiceRuntime(env, { onStatus, signal });
+    } catch (error) {
+      onStatus?.(`Voice runtime setup failed: ${error.message}. Run "racon-cli voice setup" and retry.`);
+    }
+  }
   return {
     entry,
     modelId: modelIdUsed,
     serving: markServing ? [modelIdUsed] : servingModelIds(env),
+    ...(voiceRuntime ? { voiceRuntime } : {}),
     ...result
   };
 }
@@ -508,6 +615,7 @@ export function localModelStatus(env = process.env) {
     dataDir: resolveWorkerDataDir(env),
     modelDir: localModelDir(env),
     models: discoverLocalGgufModels(env),
+    voiceModels: discoverLocalVoiceModels(env),
     serving: servingModelIds(env),
     config: readWorkerConfig(env),
     llamaServer: findLlamaServer(env),

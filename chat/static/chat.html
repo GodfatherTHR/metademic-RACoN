@@ -11,7 +11,7 @@
   <title>RACoN Chat</title>
   <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
   <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.19">
+  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.20">
   <link rel="preload" href="/chat/assets/mesh-bg-1024.webp" as="image" type="image/webp">
   <link rel="preload" href="/chat/assets/racon-avatar-64.webp" as="image" type="image/webp">
 </head>
@@ -100,6 +100,13 @@
             </svg>
             <span>Knowledge base</span>
           </a>
+          <button class="web-toggle" id="voice-output-toggle" type="button" aria-pressed="false" title="Speak assistant replies">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 10v4h3l4 4V6L8 10z"/>
+              <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
+            </svg>
+            <span id="voice-output-label">Speak: Off</span>
+          </button>
           <button class="web-toggle" id="memory-open" type="button" title="Persistent memory">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 4a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6 4 4 0 0 0 8 0 3 3 0 0 0 0-6V8a4 4 0 0 0-4-4z"/>
@@ -111,6 +118,12 @@
         <div class="composer-row">
           <textarea id="input" rows="1" maxlength="8000" placeholder="Ask RACoN anything…"
                     aria-label="Message" autocomplete="off"></textarea>
+          <button class="mic-btn" id="voice-input-btn" type="button" aria-label="Record voice message" title="Record voice message">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3"/>
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>
+            </svg>
+          </button>
           <button class="stop-btn" id="stop" type="button" aria-label="Stop generating" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             <span>Stop</span>
@@ -194,6 +207,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/chat/assets/chat.js?v=1.19" defer></script>
+  <script src="/chat/assets/chat.js?v=1.20" defer></script>
 </body>
 </html>
