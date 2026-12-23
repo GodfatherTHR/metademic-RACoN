@@ -78,6 +78,11 @@ check "public world map" "200" "$(http http://127.0.0.1:8765/api/v1/public/world
 check "admin page" "200" "$(http http://127.0.0.1:8765/admin)"
 check "DemicDB page" "200" "$(http http://127.0.0.1:8765/demicdb)"
 check "website /" "200" "$(http "http://127.0.0.1:${SITE_PORT}/")"
+if curl -sS --max-time 10 "http://127.0.0.1:${SITE_PORT}/" 2>/dev/null | grep -q 'id="voice"'; then
+    check "website voice setup section" "present" "present"
+else
+    check "website voice setup section" "present" "missing"
+fi
 check "website /health (proxy)" "200" "$(http "http://127.0.0.1:${SITE_PORT}/health")"
 check "website /downloads/manifest.json" "200" "$(http "http://127.0.0.1:${SITE_PORT}/downloads/manifest.json")"
 check "web chat /chat/api/health" "200" "$(http http://172.17.0.1:8080/chat/api/health)"

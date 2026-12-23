@@ -272,7 +272,7 @@ npm pack ./apps/cli --pack-destination downloads
 npm publish ./apps/cli --access public
 ```
 
-This produces `downloads/metademic-racon-<version>.tgz` (1.7.3 currently). Update the Homebrew
+This produces `downloads/metademic-racon-<version>.tgz` (1.8.0 currently). Update the Homebrew
 formula SHA-256 and the website CLI install command when the version bumps. Verify the tarball
 installs cleanly before publishing. Never include `chat.env`, `client.json`, or API keys in the
 package. Publishing to npm requires access to the `@metademic` scope plus either account 2FA

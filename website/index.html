@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1f4a7a">
   <title>RACoN: your PCs, one private AI network</title>
-  <meta name="description" content="RACoN pools Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference and a terminal dashboard.">
+  <meta name="description" content="RACoN pools Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference, voice chat, and a terminal dashboard.">
   <link rel="preload" href="/assets/fonts/chakra-petch-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/racon-banner.jpg" as="image" fetchpriority="high">
@@ -13,11 +13,11 @@
   <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
   <meta property="og:type" content="website">
   <meta property="og:title" content="RACoN: your PCs, one private AI network">
-  <meta property="og:description" content="Pool Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference.">
+  <meta property="og:description" content="Pool Windows and Ubuntu machines behind one OpenAI-compatible endpoint with local-first inference and browser voice chat.">
   <meta property="og:image" content="https://racon.metademic.org/assets/racon-og.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <script src="/js-flag.js"></script>
-  <link rel="stylesheet" href="/style.css?v=2.0">
+  <link rel="stylesheet" href="/style.css?v=2.1">
   <link rel="stylesheet" href="/world-map.css?v=2">
 </head>
 <body>
@@ -38,6 +38,7 @@
         <a href="#platforms">Platforms</a>
         <a href="#world-map">World map</a>
         <a href="#views">Views</a>
+        <a href="#voice">Voice</a>
         <a href="#network">Network</a>
         <a href="/chat">Chat</a>
         <a href="/api.html">API</a>
@@ -108,6 +109,11 @@
               <td data-label="Surface">Worker runtime</td>
               <td data-label="Needs">Ollama or a GGUF with llama.cpp</td>
               <td data-label="Get it"><a href="#network">How placement works</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">Voice worker</td>
+              <td data-label="Needs">Python + faster-whisper-small + NeuTTS Mini 1</td>
+              <td data-label="Get it"><a href="#voice">Voice setup</a></td>
             </tr>
             <tr>
               <td data-label="Surface">Phone worker</td>
@@ -196,7 +202,7 @@
               <div class="view-panel" id="panel-chat">
                 <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
                 <pre class="term"><b>$ racon-cli</b>
-RACoN 1.7.3  network  racon  tools on
+RACoN 1.8.0  network  racon  tools on
 you&gt; plan a todo app with tests
 RACoN  routing to 2 workers
   task 1  scaffold   node-cpu  done
@@ -241,6 +247,52 @@ log         worker-service.log</pre>
       </div>
     </section>
 
+    <section class="section section--voice" id="voice" aria-labelledby="voice-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="voice-title">Voice chat, on your network.</h2>
+          <p>Speak to the browser chat and hear the answer back — worker first, server fallback.</p>
+        </header>
+
+        <div class="voice-layout">
+          <article class="voice-card">
+            <div class="artifact-top">
+              <h3>Use it in web chat</h3>
+              <span class="artifact-badge">STT + TTS</span>
+            </div>
+            <ul class="voice-list">
+              <li>Tap the microphone in <a href="/chat">/chat</a> to record. <code>faster-whisper-small</code> transcribes your voice, fills the message, and sends it.</li>
+              <li>Turn on <b>Speak: On</b> to hear assistant replies synthesized by <code>neutts-mini-1</code> (NeuTTS Mini 1). Every answer also has a <b>Speak</b> button.</li>
+              <li>If no voice worker is active, chat falls back to the RACoN server. If server TTS is unavailable, the browser’s built-in voice is the last resort.</li>
+            </ul>
+          </article>
+
+          <article class="voice-card voice-card--setup">
+            <div class="artifact-top">
+              <h3>Serve voice from a worker</h3>
+              <span class="artifact-badge">CLI 1.8.0+</span>
+            </div>
+            <p class="artifact-meta">Workers download both models locally and advertise <code>voice_stt</code> / <code>voice_tts</code> to the coordinator. The coordinator routes voice tasks to an active, free voice worker.</p>
+            <div class="code-well">
+              <div class="code-head">
+                <span>terminal</span>
+                <button class="copy-btn" type="button" data-copy-target="voice-setup">Copy</button>
+              </div>
+              <pre><code id="voice-setup">npm install -g @metademic/racon@1.8.0
+racon-cli voice setup
+racon-cli models pull faster-whisper-small
+# accept NeuTTS Mini 1 license on Hugging Face and set HF_TOKEN first
+racon-cli models pull neutts-mini-1
+racon-cli models serve faster-whisper-small neutts-mini-1
+racon-cli service restart
+racon-cli voice status</code></pre>
+            </div>
+            <p class="note voice-note">NeuTTS Mini 1 is gated on Hugging Face: accept its license, then set <code>HF_TOKEN</code> for the pull (Linux/macOS: <code>export HF_TOKEN=hf_...</code>; Windows PowerShell: <code>$env:HF_TOKEN = "hf_..."</code>). Its CPU runtime needs AVX2 on Intel/AMD. Docs: <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/docs/WEB_CHAT.md">voice chat &amp; worker setup</a>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section section--network" id="network" aria-labelledby="network-title">
       <div class="container">
         <header class="section-head">
@@ -272,8 +324,8 @@ log         worker-service.log</pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 1.7.3.</h2>
-          <p>Adaptive low-memory llama.cpp startup, TUI theme fix, and clearer worker counts.</p>
+          <h2 id="release-title">Release 1.8.0.</h2>
+          <p>Browser voice chat with worker-served STT/TTS, server fallback, and CLI voice model setup.</p>
         </header>
 
         <table class="register register--release">
@@ -284,6 +336,10 @@ log         worker-service.log</pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">1.8.0 CLI</td>
+              <td data-label="What changed">Web-chat voice input/output with faster-whisper-small and NeuTTS Mini 1; worker voice model setup, coordinator routing, and server fallback.</td>
+            </tr>
             <tr>
               <td class="num">1.7.3 CLI</td>
               <td data-label="What changed">Adaptive llama.cpp context fallback for low-memory workers (fixes failed GGUF starts on node-afa).</td>
