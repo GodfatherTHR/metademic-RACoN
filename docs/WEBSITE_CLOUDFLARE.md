@@ -35,10 +35,10 @@ The landing page (`/`) shows a live **World map** section directly after the “
 
 ## 2. Website pages and assets (`website/`)
 
-- `/` — product/landing page, install/download cards, CLI install snippet (1.8.0 tarball,
+- `/` — product/landing page, install/download cards, CLI install snippet (1.8.1 tarball,
   login/setup commands), **Voice** section (`#voice`) with web-chat usage and worker setup
   (`voice setup`, faster-whisper-small + NeuTTS Mini 1 pull/serve commands), API/release links.
-  Release table and landing copy track CLI 1.8.0.
+  Release table and landing copy track CLI 1.8.1.
 - `/api.html` — API guide; points to `/chat/profile` for API keys (one active key per
   account, one device at a time).
 - `/join` — phone join / browser worker landing + downloads.

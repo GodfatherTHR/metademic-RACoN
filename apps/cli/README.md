@@ -1,4 +1,4 @@
-# RACoN CLI (Current — 1.8.0)
+# RACoN CLI (Current — 1.8.1)
 
 **Updated:** 2026-12-16
 For research agents: [`../../AGENTS.md`](../../AGENTS.md), [`../../COLLABORATOR.md`](../../COLLABORATOR.md),
