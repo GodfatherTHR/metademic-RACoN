@@ -26,7 +26,8 @@
     "service.mjs",
     "models.mjs",
     "ui.mjs",
-    "scripts/"
+    "scripts/postinstall.mjs",
+    "scripts/voice_runtime.py"
   ],
   "keywords": [
     "racon",
