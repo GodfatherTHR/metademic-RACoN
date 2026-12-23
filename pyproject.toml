@@ -29,7 +29,7 @@ dependencies = [
 [project.optional-dependencies]
 laya = ["laya>=0.4.12"]
 fallback = ["mistralrs>=0.9.5,<0.10"]
-dev = ["pytest>=7.0", "numpy>=1.26"]
+dev = ["pytest>=7.0", "numpy>=1.26", "pypdf>=5.0.0", "python-multipart>=0.0.9"]
 gpu = ["nvidia-ml-py>=12.0"]
 build = ["pyinstaller>=6.0"]
 

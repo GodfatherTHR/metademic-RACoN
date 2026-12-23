@@ -8,8 +8,9 @@
 
 | Route | Purpose |
 |---|---|
-| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.17`) |
+| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.19`) |
 | `GET /chat/profile` | Profile page: account + API keys + CLI instructions (`profile.html/css/js`) |
+| `GET /chat/rag` | Per-user RAG knowledge base: PDF upload, document list, document Q&A (`rag.html/css/js`) |
 | `GET /chat/api/health` | Chat service liveness + configured server model |
 | `GET /chat/api/network` | Coordinator reachability / free + online worker summary (rendered together in the chat sidebar) |
 | `GET /chat/api/bootstrap` | Auth state, feature flags (Google enabled), allowance |
@@ -17,8 +18,11 @@
 | `GET /chat/api/auth/google/start`, `/callback` | Google OAuth 2.0 Authorization Code + PKCE |
 | `GET/POST /chat/api/profile/keys`, `DELETE /chat/api/profile/keys/{id}` | Per-user inference API keys |
 | `GET/POST/DELETE /chat/api/memory` | Per-user persistent memory |
+| `GET /chat/api/rag/status` | Private RAG status: embedding model, limits, document/chunk counts |
+| `GET/POST /chat/api/rag/documents`, `DELETE /chat/api/rag/documents/{id}` | Per-user PDF upload, listing, deletion |
+| `POST /chat/api/rag/query` | Streaming RAG answer over the signed-in user's PDFs with page citations (SSE) |
 | `GET/POST /chat/api/conversations`, `GET/DELETE /conversations/{id}`, `GET /conversations/{id}/messages` | Conversation history |
-| `POST /chat/api/messages` | Chat completion streaming (SSE) with cache/search/memory injection |
+| `POST /chat/api/messages` | Chat completion streaming (SSE) with cache/search/memory/RAG injection |
 
 All browser API requests use same-origin session cookies; static chat pages have no CDN and no
 inline script/style (CSP-compatible). Login screen shows “Continue with Google” only when
@@ -88,6 +92,34 @@ heartbeat cannot keep a free node marked busy.
   `RACON_CHAT_MEMORY_CONTEXT_CHARS` / `MAX_ITEMS`.
 - Users can view/add/delete/clear own memory via `/chat/api/memory`.
 
+## Private per-user RAG / PDF knowledge base
+
+- Separate page `/chat/rag` plus composer controls in `/chat`: **Docs: Auto / On / Off** and
+  **Upload PDF**.
+- Signed-in users only. Documents live in `web_chat_rag_documents`; embedded chunks live in
+  `web_chat_rag_chunks`, both keyed by `user_id` with cascade delete. Every retrieval joins
+  and filters on the authenticated `user_id`, so users cannot search another user's PDFs.
+- Upload endpoint `POST /chat/api/rag/documents` accepts multipart `file` (`.pdf`) and optional
+  `title`. PDFs are parsed with `pypdf`, split into page-numbered overlapping chunks
+  (default 1200 chars / 150 overlap), embedded locally with the same fastembed model as the
+  semantic cache, and stored in PostgreSQL. The original binary is not stored.
+- Limits: default max upload 15 MB, max 200 pages, max 1200 chunks/document; scanned/image-only
+  PDFs without text are rejected (OCR not supported). nginx allows 20 MB for `/chat`.
+- Chat integration: signed-in `/chat/api/messages` requests may include `rag_mode`
+  (`auto` default, `on`, `off`). Auto retrieves when similarity passes `RACON_CHAT_RAG_MIN_SCORE`;
+  `on` always retrieves top passages; `off` skips RAG. RAG-grounded answers bypass the shared
+  semantic cache and web search, cite `[1]`, `[2]` in the prompt, and return `rag_used` /
+  `rag_sources` in the SSE `meta` frame. Sources are saved in `web_chat_messages.rag_sources`
+  and rendered in the chat UI as a **docs** badge and Sources list (title + filename + page).
+- `/chat/rag` streams document-grounded answers via `/chat/api/rag/query`; thread history is
+  kept client-side for context, and citations show document title/filename/page/snippet.
+- Documents are deleted by the owner via `/chat/api/rag/documents/{id}` or cascade when the
+  web-chat user is deleted.
+- Configuration: `RACON_CHAT_RAG_ENABLED`, `RACON_CHAT_RAG_MAX_UPLOAD_MB`,
+  `RACON_CHAT_RAG_MAX_PAGES`, `RACON_CHAT_RAG_MAX_CHUNKS_PER_DOCUMENT`,
+  `RACON_CHAT_RAG_CHUNK_CHARS`, `RACON_CHAT_RAG_CHUNK_OVERLAP_CHARS`, `RACON_CHAT_RAG_TOP_K`,
+  `RACON_CHAT_RAG_MIN_SCORE`, `RACON_CHAT_RAG_CONTEXT_CHARS`.
+
 ## Profile API keys
 
 - Keys live in coordinator PostgreSQL table `api_keys` with `user_id` FK to
@@ -105,8 +137,8 @@ heartbeat cannot keep a free node marked busy.
 
 Same PostgreSQL database as coordinator; chat writes only `web_chat_*` tables plus
 `api_keys` for profile key management. Tables: `web_chat_users`, `web_chat_sessions`,
-`web_chat_conversations`, `web_chat_messages`, `web_chat_semantic_cache`,
-`web_chat_web_cache`, `web_chat_user_memory`.
+`web_chat_conversations`, `web_chat_messages` (`rag_sources` JSON), `web_chat_semantic_cache`,
+`web_chat_web_cache`, `web_chat_user_memory`, `web_chat_rag_documents`, `web_chat_rag_chunks`.
 
 Host resolution: PostgreSQL has no published host port; chat resolves `racn-postgres`
 container address via Docker inspect at startup and re-resolves on connection failure.
@@ -116,12 +148,13 @@ container address via Docker inspect at startup and re-resolves on connection fa
 `RACON_CHAT_COORDINATOR_URL`, `RACON_CHAT_COORDINATOR_TOKEN` (server-side only),
 `RACON_CHAT_OLLAMA_URL`, `RACON_CHAT_SERVER_MODEL`, `RACON_CHAT_HOST/PORT`,
 `RACON_CHAT_FREE_PROMPTS`, `RACON_CHAT_SEMANTIC_*`, `RACON_CHAT_WEB_SEARCH_*`,
-`RACON_CHAT_MEMORY_*`, optional `RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`,
-`POSTGRES_USER/PASSWORD/DB`.
+`RACON_CHAT_MEMORY_*`, `RACON_CHAT_RAG_*`, optional `RACON_CHAT_GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`,
+`POSTGRES_USER/PASSWORD/DB`. Chat dependencies include `pypdf` and `python-multipart` for PDF
+uploads (see `chat/requirements.txt`).
 
 ## Testing
 
 Run from repo root (see [`docs/TESTING.md`](TESTING.md)):
 Python tests include `tests/test_chat_*.py` (auth/Google resolution, streaming fallback,
-panel, memory, semantic cache, web search, backend resolution). No real credentials or
-production Google tokens are needed; tests inject local test config.
+panel, memory, semantic cache, web search, RAG PDF helpers/API wiring, backend resolution).
+No real credentials or production Google tokens are needed; tests inject local test config.

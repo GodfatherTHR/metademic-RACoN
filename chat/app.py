@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -30,6 +30,7 @@ import apikeys
 import engine
 import google_auth
 import memory
+import rag
 import semantic_cache
 import web_search
 from config import settings
@@ -64,11 +65,15 @@ logger = logging.getLogger("racon.chat")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SEND_LIMIT_PER_MINUTE = 20
 AUTH_LIMIT_PER_MINUTE = 10
+RAG_UPLOAD_LIMIT_PER_MINUTE = 10
+RAG_QUERY_LIMIT_PER_MINUTE = 30
 _BUCKET_CAP = 5000
 
 _send_hits: dict[str, deque] = defaultdict(deque)
 _auth_hits: dict[str, deque] = defaultdict(deque)
 _key_hits: dict[str, deque] = defaultdict(deque)
+_rag_upload_hits: dict[str, deque] = defaultdict(deque)
+_rag_query_hits: dict[str, deque] = defaultdict(deque)
 _oauth_states: dict[str, dict[str, Any]] = {}
 _OAUTH_STATE_LIMIT = 1000
 
@@ -279,6 +284,13 @@ class SendMessage(BaseModel):
     conversation_id: Optional[str] = Field(default=None, max_length=36)
     content: str = Field(..., min_length=1, max_length=settings.max_message_chars)
     web_search: Optional[str] = Field(default="auto", max_length=16)
+    rag_mode: Optional[str] = Field(default="auto", max_length=16)
+
+
+class RagQueryPayload(BaseModel):
+    question: str = Field(..., min_length=1, max_length=settings.max_message_chars)
+    history: list[dict[str, Any]] = Field(default_factory=list)
+    top_k: Optional[int] = Field(default=None, ge=1, le=12)
 
 
 class MemoryPayload(BaseModel):
@@ -301,6 +313,12 @@ async def chat_page() -> FileResponse:
 @app.api_route("/chat/profile", methods=["GET", "HEAD"], include_in_schema=False)
 async def chat_profile_page() -> FileResponse:
     return FileResponse(str(STATIC_DIR / "profile.html"))
+
+
+@app.api_route("/chat/rag", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/chat/rag/", methods=["GET", "HEAD"], include_in_schema=False)
+async def chat_rag_page() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "rag.html"))
 
 
 @app.get("/chat/api/health")
@@ -353,6 +371,7 @@ async def bootstrap(request: Request) -> dict[str, Any]:
         "server_model": settings.server_model,
         "network": network,
         "google_auth_enabled": google_auth.configured(),
+        "rag_enabled": settings.rag_enabled,
     }
 
 
@@ -694,6 +713,269 @@ async def clear_memory(request: Request):
     return {"deleted": count, "memories": []}
 
 
+# --------------------------------------------------------------------------- RAG
+
+
+def _rag_user_id(request: Request) -> tuple[Optional[WebChatSession], Optional[str]]:
+    row = _load_session(request)
+    if row is None or not row.user_id:
+        return row, None
+    return row, row.user_id
+
+
+async def _rag_status_payload(user_id: str) -> dict[str, Any]:
+    model_name, dims = await asyncio.to_thread(semantic_cache.embedding_model_info)
+    stats = await asyncio.to_thread(rag.user_stats, user_id)
+    return {
+        "enabled": settings.rag_enabled,
+        "embedding_model": model_name,
+        "embedding_dims": dims,
+        "max_upload_mb": settings.rag_max_upload_mb,
+        "max_pages": settings.rag_max_pages,
+        "top_k": settings.rag_top_k,
+        **stats,
+    }
+
+
+@app.get("/chat/api/rag/status")
+async def rag_status(request: Request):
+    if not settings.rag_enabled:
+        return _error(503, "rag_disabled", "The PDF knowledge base is disabled on this server.")
+    _, user_id = _rag_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use your private knowledge base.")
+    return await _rag_status_payload(user_id)
+
+
+@app.get("/chat/api/rag/documents")
+async def list_rag_documents(request: Request):
+    if not settings.rag_enabled:
+        return _error(503, "rag_disabled", "The PDF knowledge base is disabled on this server.")
+    _, user_id = _rag_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to use your private knowledge base.")
+    documents = await asyncio.to_thread(rag.list_documents, user_id)
+    return {"documents": documents}
+
+
+@app.post("/chat/api/rag/documents")
+async def upload_rag_document(
+    request: Request,
+    file: UploadFile = File(...),
+    title: Optional[str] = Form(None),
+):
+    if not settings.rag_enabled:
+        return _error(503, "rag_disabled", "The PDF knowledge base is disabled on this server.")
+    _, user_id = _rag_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to upload PDFs to your knowledge base.")
+    if _rate_limited(_rag_upload_hits, user_id, RAG_UPLOAD_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "Too many PDF uploads. Try again in a minute.")
+
+    filename = (file.filename or "document.pdf").strip()
+    if not filename.lower().endswith(".pdf"):
+        await file.close()
+        return _error(400, "invalid_file", "Only PDF files (.pdf) are supported.")
+    max_bytes = settings.rag_max_upload_mb * 1024 * 1024
+    try:
+        data = await file.read(max_bytes + 1)
+    finally:
+        await file.close()
+    if not data:
+        return _error(400, "empty_file", "Choose a non-empty PDF file.")
+    if len(data) > max_bytes:
+        return _error(
+            413,
+            "file_too_large",
+            f"PDF is too large; maximum size is {settings.rag_max_upload_mb} MB.",
+        )
+    try:
+        document = await asyncio.to_thread(rag.ingest_pdf, user_id, filename, data, title)
+    except rag.RagError as exc:
+        return _error(400, "invalid_pdf", str(exc))
+    except Exception as exc:  # noqa: BLE001 - keep user-facing errors clean
+        logger.exception("PDF ingestion failed for user %s", user_id)
+        return _error(500, "rag_failed", "Could not process that PDF. Please try again.")
+    documents = await asyncio.to_thread(rag.list_documents, user_id)
+    return {
+        "document": document,
+        "documents": documents,
+        "status": await _rag_status_payload(user_id),
+    }
+
+
+@app.delete("/chat/api/rag/documents/{document_id}")
+async def delete_rag_document(document_id: str, request: Request):
+    if not settings.rag_enabled:
+        return _error(503, "rag_disabled", "The PDF knowledge base is disabled on this server.")
+    _, user_id = _rag_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to manage your knowledge base.")
+    deleted = await asyncio.to_thread(rag.delete_document, user_id, document_id)
+    if not deleted:
+        return _error(404, "not_found", "That document does not exist.")
+    documents = await asyncio.to_thread(rag.list_documents, user_id)
+    return {
+        "deleted": document_id,
+        "documents": documents,
+        "status": await _rag_status_payload(user_id),
+    }
+
+
+def _sanitize_rag_history(items: Any) -> list[dict[str, str]]:
+    history: list[dict[str, str]] = []
+    if not isinstance(items, list):
+        return history
+    for item in items[-8:]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "").strip().lower()
+        content = str(item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            history.append({"role": role, "content": content[:4000]})
+    return history
+
+
+async def _rag_query_stream(
+    user_id: str,
+    question: str,
+    history: list[dict[str, str]],
+    top_k: Optional[int],
+    caller: Optional[dict[str, Any]] = None,
+) -> AsyncIterator[bytes]:
+    context = ""
+    sources: list[dict[str, Any]] = []
+    try:
+        hits = await asyncio.to_thread(
+            rag.retrieve,
+            user_id,
+            question,
+            top_k=top_k,
+            min_score=0.0,
+        )
+        if hits:
+            context, sources = rag.format_rag_context(hits)
+    except Exception as exc:  # noqa: BLE001 - retrieval failure reports cleanly
+        logger.warning("RAG retrieval failed: %s", exc)
+        context, sources = "", []
+
+    if not context:
+        yield _frame(
+            {
+                "type": "meta",
+                "source": "server",
+                "node_id": "",
+                "model": settings.server_model,
+                "fallback": False,
+                "web_used": False,
+                "web_sources": [],
+                "rag_used": False,
+                "rag_sources": [],
+            }
+        )
+        yield _frame(
+            {
+                "type": "delta",
+                "content": "No relevant passages were found in your uploaded PDFs. "
+                "Try uploading more documents or asking a question that matches their content.",
+            }
+        )
+        yield _frame({"type": "done", "rag_used": False, "rag_sources": []})
+        yield b"data: [DONE]\n\n"
+        return
+
+    messages = engine.build_messages(history, question, rag_context=context)
+    source = "server"
+    node_id = ""
+    model = settings.server_model
+    sent_meta = False
+    try:
+        async with aclosing(engine.stream_answer(messages, caller=caller)) as stream:
+            async for event in stream:
+                kind = event.get("type")
+                if kind == "meta":
+                    source = str(event.get("source") or source)
+                    node_id = str(event.get("node_id") or "")
+                    model = str(event.get("model") or model)
+                    sent_meta = True
+                    yield _frame(
+                        {
+                            "type": "meta",
+                            "source": source,
+                            "node_id": node_id,
+                            "model": model,
+                            "fallback": bool(event.get("fallback")),
+                            "web_used": False,
+                            "web_search": "off",
+                            "web_sources": [],
+                            "rag_used": True,
+                            "rag_sources": sources,
+                        }
+                    )
+                elif kind == "delta":
+                    if not sent_meta:
+                        sent_meta = True
+                        yield _frame(
+                            {
+                                "type": "meta",
+                                "source": source,
+                                "node_id": node_id,
+                                "model": model,
+                                "fallback": False,
+                                "web_used": False,
+                                "web_search": "off",
+                                "web_sources": [],
+                                "rag_used": True,
+                                "rag_sources": sources,
+                            }
+                        )
+                    text = str(event.get("content") or "")
+                    if text:
+                        yield _frame({"type": "delta", "content": text})
+                elif kind == "error":
+                    yield _frame(
+                        {
+                            "type": "error",
+                            "message": str(event.get("message") or "The answer failed."),
+                        }
+                    )
+    except Exception as exc:  # noqa: BLE001 - stream always terminates
+        logger.exception("RAG answer stream failed")
+        yield _frame({"type": "error", "message": f"The answer failed: {exc}"})
+    yield _frame(
+        {
+            "type": "done",
+            "source": source,
+            "node_id": node_id,
+            "model": model,
+            "rag_used": True,
+            "rag_sources": sources,
+        }
+    )
+    yield b"data: [DONE]\n\n"
+
+
+@app.post("/chat/api/rag/query")
+async def rag_query(payload: RagQueryPayload, request: Request):
+    if not settings.rag_enabled:
+        return _error(503, "rag_disabled", "The PDF knowledge base is disabled on this server.")
+    row, user_id = _rag_user_id(request)
+    if not user_id:
+        return _error(401, "login_required", "Sign in to query your private knowledge base.")
+    if _rate_limited(_rag_query_hits, user_id, RAG_QUERY_LIMIT_PER_MINUTE):
+        return _error(429, "rate_limited", "Too many questions. Try again in a minute.")
+    question = payload.question.strip()
+    if not question:
+        return _error(400, "empty_question", "Write a question first.")
+    history = _sanitize_rag_history(payload.history)
+    caller = _caller_identity(request, row) if row is not None else None
+    return StreamingResponse(
+        _rag_query_stream(user_id, question, history, payload.top_k, caller=caller),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 # --------------------------------------------------------------------------- chats
 
 
@@ -815,6 +1097,7 @@ async def _answer_stream(
     prompt: str,
     web_mode: str = "auto",
     saved_memories: Optional[list[dict[str, Any]]] = None,
+    rag_mode: str = "auto",
 ) -> AsyncIterator[bytes]:
     started = time.monotonic()
     parts: list[str] = []
@@ -838,6 +1121,20 @@ async def _answer_stream(
         except Exception as exc:  # noqa: BLE001 - memory must never break chat
             logger.warning("Memory context load failed: %s", exc)
 
+    rag_context = ""
+    rag_sources: list[dict[str, Any]] = []
+    rag_used = False
+    if row.user_id and settings.rag_enabled and rag_mode != "off":
+        try:
+            rag_context, rag_sources, rag_used = await asyncio.to_thread(
+                rag.context_for_query, row.user_id, prompt, rag_mode
+            )
+            if not rag_used:
+                rag_context, rag_sources = "", []
+        except Exception as exc:  # noqa: BLE001 - RAG must never break chat
+            logger.warning("RAG context load failed: %s", exc)
+            rag_context, rag_sources, rag_used = "", [], False
+
     def persist() -> int:
         nonlocal persisted
         content = "".join(parts).strip()
@@ -856,6 +1153,7 @@ async def _answer_stream(
                         node_id=node_id,
                         duration_ms=duration_ms,
                         sources=web_sources or None,
+                        rag_sources=(rag_sources if rag_used else None),
                     )
                 )
                 conversation = db.get(WebChatConversation, conversation_id)
@@ -867,8 +1165,8 @@ async def _answer_stream(
     # module itself rejects generic follow-ups and context-dependent prompts (e.g.
     # "tell me more", "this article", "how does it work") so answers are never
     # replayed across unrelated context.
-    allow_lookup = settings.semantic_cache_enabled and not memory_used
-    allow_store = settings.semantic_cache_enabled and not memory_used
+    allow_lookup = settings.semantic_cache_enabled and not memory_used and not rag_used
+    allow_store = settings.semantic_cache_enabled and not memory_used and not rag_used
     cached: Optional[dict[str, Any]] = None
     if allow_lookup and web_mode != "on":
         try:
@@ -905,6 +1203,8 @@ async def _answer_stream(
                 "web_sources": [],
                 "memory_used": False,
                 "saved_memories": [],
+                "rag_used": False,
+                "rag_sources": [],
             }
         )
         chunks = _chunk_text(content, settings.semantic_cache_stream_chunk_chars)
@@ -931,7 +1231,12 @@ async def _answer_stream(
         yield b"data: [DONE]\n\n"
         return
 
-    if settings.web_search_enabled and web_search.should_search(prompt, web_mode):
+    if (
+        not rag_used
+        and rag_mode != "on"
+        and settings.web_search_enabled
+        and web_search.should_search(prompt, web_mode)
+    ):
         try:
             yield b": web-search\n\n"
             result = await web_search.search_web(prompt)
@@ -965,6 +1270,7 @@ async def _answer_stream(
                         prompt,
                         web_context=web_context,
                         memory_context=memory_context,
+                        rag_context=rag_context if rag_used else None,
                     ),
                     caller=_caller_identity(request, row),
                 )
@@ -1012,6 +1318,8 @@ async def _answer_stream(
                         "web_sources": web_sources if web_used else [],
                         "memory_used": memory_used,
                         "saved_memories": saved_memory_items,
+                        "rag_used": rag_used,
+                        "rag_sources": rag_sources if rag_used else [],
                     }
                 )
             elif kind == "delta":
@@ -1043,6 +1351,7 @@ async def _answer_stream(
             and allow_store
             and not web_used
             and not memory_used
+            and not rag_used
         ):
             try:
                 await asyncio.to_thread(
@@ -1060,6 +1369,8 @@ async def _answer_stream(
                 "model": model,
                 "duration_ms": duration_ms,
                 "allowance": _allowance(row),
+                "rag_used": rag_used,
+                "rag_sources": rag_sources if rag_used else [],
             }
         )
     yield b"data: [DONE]\n\n"
@@ -1091,6 +1402,9 @@ async def send_message(payload: SendMessage, request: Request):
     web_mode = str(payload.web_search or "auto").strip().lower()
     if web_mode not in ("auto", "on", "off"):
         web_mode = "auto"
+    rag_mode = str(payload.rag_mode or "auto").strip().lower()
+    if rag_mode not in ("auto", "on", "off"):
+        rag_mode = "auto"
 
     saved_memories: list[dict[str, Any]] = []
     if row.user_id and settings.memory_enabled:
@@ -1154,6 +1468,7 @@ async def send_message(payload: SendMessage, request: Request):
             content,
             web_mode=web_mode,
             saved_memories=saved_memories,
+            rag_mode=rag_mode,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

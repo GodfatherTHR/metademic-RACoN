@@ -628,6 +628,16 @@ a.account-name:hover {
   border-color: oklch(82% 0.11 235 / 0.45);
 }
 
+.badge--rag {
+  color: oklch(82% 0.15 160);
+  border-color: oklch(82% 0.15 160 / 0.45);
+}
+
+.source-item strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
 .msg-sources {
   margin-top: 10px;
   padding: 10px 12px;
@@ -1022,6 +1032,7 @@ a.account-name:hover {
 .composer-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -1036,6 +1047,7 @@ a.account-name:hover {
   background: transparent;
   color: var(--muted);
   font-size: 0.78rem;
+  text-decoration: none;
   transition: background var(--ease) 140ms, border-color var(--ease) 140ms, color var(--ease) 140ms;
 }
 

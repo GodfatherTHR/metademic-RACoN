@@ -114,6 +114,15 @@ class Settings:
     memory_enabled: bool
     memory_max_items: int
     memory_max_context_chars: int
+    rag_enabled: bool
+    rag_max_upload_mb: int
+    rag_max_pages: int
+    rag_max_chunks_per_document: int
+    rag_chunk_chars: int
+    rag_chunk_overlap_chars: int
+    rag_top_k: int
+    rag_min_score: float
+    rag_max_context_chars: int
     google_client_id: str
     google_client_secret: str
     google_redirect_uri: str
@@ -208,6 +217,25 @@ def load_settings() -> Settings:
         memory_max_items=max(1, min(500, _int("RACON_CHAT_MEMORY_MAX_ITEMS", 100))),
         memory_max_context_chars=max(
             200, _int("RACON_CHAT_MEMORY_CONTEXT_CHARS", 3000)
+        ),
+        rag_enabled=_bool("RACON_CHAT_RAG_ENABLED", True),
+        rag_max_upload_mb=max(
+            1, min(50, _int("RACON_CHAT_RAG_MAX_UPLOAD_MB", 15))
+        ),
+        rag_max_pages=max(1, min(1000, _int("RACON_CHAT_RAG_MAX_PAGES", 200))),
+        rag_max_chunks_per_document=max(
+            10, min(5000, _int("RACON_CHAT_RAG_MAX_CHUNKS_PER_DOCUMENT", 1200))
+        ),
+        rag_chunk_chars=max(300, min(4000, _int("RACON_CHAT_RAG_CHUNK_CHARS", 1200))),
+        rag_chunk_overlap_chars=max(
+            0, min(1000, _int("RACON_CHAT_RAG_CHUNK_OVERLAP_CHARS", 150))
+        ),
+        rag_top_k=max(1, min(12, _int("RACON_CHAT_RAG_TOP_K", 5))),
+        rag_min_score=max(
+            0.0, min(0.99, _float("RACON_CHAT_RAG_MIN_SCORE", 0.30))
+        ),
+        rag_max_context_chars=max(
+            1000, min(20000, _int("RACON_CHAT_RAG_CONTEXT_CHARS", 6000))
         ),
         google_client_id=_text("RACON_CHAT_GOOGLE_CLIENT_ID", ""),
         google_client_secret=_text("RACON_CHAT_GOOGLE_CLIENT_SECRET", ""),

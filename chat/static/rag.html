@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4a7a">
+  <meta name="description" content="RACoN private RAG knowledge base: upload PDFs and ask questions grounded in your documents.">
+  <title>Knowledge Base · RACoN</title>
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.19">
+  <link rel="stylesheet" href="/chat/assets/rag.css?v=1">
+</head>
+<body class="rag-page">
+  <a class="skip-link" href="#rag-main">Skip to knowledge base</a>
+
+  <header class="rag-top">
+    <div class="rag-top-inner">
+      <a class="brand" href="/chat" aria-label="RACoN Chat">
+        <img src="/assets/racon-mark.jpg" alt="" width="28" height="28">
+        <span>RACoN</span>
+      </a>
+      <nav class="rag-nav" aria-label="Quick links">
+        <a href="/chat">Back to chat</a>
+        <a href="/chat/profile">Profile</a>
+        <a href="/">Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="rag-main" id="rag-main">
+    <section class="rag-head">
+      <p class="rag-kicker">Private knowledge base</p>
+      <h1>Your RAG workspace</h1>
+      <p class="rag-lead">Upload PDFs and ask questions grounded in your own documents. Every document, chunk and answer is scoped to your account and never shared with other users.</p>
+    </section>
+
+    <section class="rag-card guest-gate" id="rag-gate" hidden>
+      <h2>Sign in required</h2>
+      <p class="rag-note">Your PDF knowledge base belongs to your RACoN account. Sign in to chat first, then come back here to upload documents.</p>
+      <a class="primary-btn rag-gate-link" href="/chat">Go to chat to sign in</a>
+    </section>
+
+    <div id="rag-content" hidden>
+      <section class="rag-stats" id="rag-stats" aria-live="polite"></section>
+
+      <div class="rag-grid">
+        <section class="rag-card" aria-labelledby="rag-upload-title">
+          <div class="rag-card-head">
+            <div>
+              <h2 id="rag-upload-title">Upload a PDF</h2>
+              <p class="rag-note">Text-based PDFs only. Scanned/image-only PDFs need OCR and are not supported yet.</p>
+            </div>
+          </div>
+
+          <div class="rag-drop" id="rag-drop" role="button" tabindex="0" aria-label="Choose or drop a PDF file">
+            <input id="rag-file" type="file" accept="application/pdf,.pdf" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+            </svg>
+            <div class="rag-drop-title">Drop a PDF here or click to browse</div>
+            <div class="rag-drop-hint" id="rag-drop-hint">PDF up to 15 MB</div>
+            <div class="rag-drop-file" id="rag-file-name" hidden></div>
+          </div>
+
+          <label class="rag-field">
+            <span>Document title <em>(optional)</em></span>
+            <input id="rag-title" type="text" maxlength="120" placeholder="e.g. Machine Learning Lecture Notes" autocomplete="off">
+          </label>
+
+          <div class="rag-upload-row">
+            <button class="primary-btn" id="rag-upload-btn" type="button" disabled>Upload &amp; index PDF</button>
+            <span class="rag-upload-status" id="rag-upload-status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <section class="rag-card" aria-labelledby="rag-docs-title">
+          <div class="rag-card-head">
+            <div>
+              <h2 id="rag-docs-title">Your documents</h2>
+              <p class="rag-note">Only your account can search or delete these documents.</p>
+            </div>
+            <button class="ghost-btn small" id="rag-refresh-docs" type="button">Refresh</button>
+          </div>
+          <div class="rag-docs" id="rag-docs" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <section class="rag-card rag-ask-card" aria-labelledby="rag-ask-title">
+        <div class="rag-card-head">
+          <div>
+            <h2 id="rag-ask-title">Ask your documents</h2>
+            <p class="rag-note">Answers are generated from the most relevant PDF passages, with page citations below each answer.</p>
+          </div>
+          <button class="ghost-btn small" id="rag-clear" type="button">Clear thread</button>
+        </div>
+
+        <div class="rag-thread" id="rag-thread" aria-live="polite">
+          <div class="rag-thread-empty" id="rag-thread-empty">
+            Upload a PDF, then ask a question about it. Example: “Summarize chapter 2” or “What does the document say about billing?”
+          </div>
+        </div>
+
+        <form class="rag-ask-form" id="rag-ask-form">
+          <textarea id="rag-question" rows="2" maxlength="8000" placeholder="Ask a question about your PDFs…" aria-label="Question about your documents"></textarea>
+          <button class="primary-btn rag-ask-btn" id="rag-ask" type="submit">Ask</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="rag-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/chat/assets/rag.js?v=1" defer></script>
+</body>
+</html>

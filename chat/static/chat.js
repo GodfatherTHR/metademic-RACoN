@@ -20,6 +20,9 @@
     sending: false,
     abortController: null,
     webMode: "auto",
+    ragMode: "auto",
+    ragEnabled: true,
+    uploadingPdf: false,
     authMode: "login",
     googleAuthEnabled: false
   };
@@ -45,6 +48,11 @@
     stop: document.getElementById("stop"),
     webToggle: document.getElementById("web-toggle"),
     webToggleLabel: document.getElementById("web-toggle-label"),
+    ragToggle: document.getElementById("rag-toggle"),
+    ragToggleLabel: document.getElementById("rag-toggle-label"),
+    pdfUploadBtn: document.getElementById("pdf-upload-btn"),
+    pdfUploadLabel: document.getElementById("pdf-upload-label"),
+    pdfUploadInput: document.getElementById("pdf-upload-input"),
     memoryOpen: document.getElementById("memory-open"),
     memoryModal: document.getElementById("memory-modal"),
     memoryClose: document.getElementById("memory-close"),
@@ -534,6 +542,9 @@
       var webBadge = make("span", "badge badge--web", "web");
       meta.appendChild(webBadge);
     }
+    if (role === "assistant" && message.rag_sources && message.rag_sources.length) {
+      meta.appendChild(make("span", "badge badge--rag", "docs"));
+    }
     if (role === "assistant") {
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
@@ -551,7 +562,8 @@
     }
     bubble.appendChild(meta);
 
-    var sourcesNode = sourcesElement(message.sources);
+    var combinedSources = (message.rag_sources || []).concat(message.sources || []);
+    var sourcesNode = sourcesElement(combinedSources);
     if (sourcesNode) bubble.appendChild(sourcesNode);
 
     row.appendChild(avatar);
@@ -566,6 +578,24 @@
     var list = make("ol", "sources-list");
     sources.forEach(function (source) {
       var item = make("li", "source-item");
+      var isRag = !!(source && (source.type === "rag" || source.document_id || source.filename));
+      if (isRag) {
+        var label = make("strong", null,
+          (source.index ? "[" + source.index + "] " : "") +
+          String(source.title || source.filename || "Document"));
+        item.appendChild(label);
+        var ragDetail = [];
+        if (source.filename) ragDetail.push(String(source.filename));
+        if (source.page) ragDetail.push(String(source.page));
+        if (ragDetail.length) {
+          item.appendChild(make("span", "source-snippet", " " + ragDetail.join(" · ")));
+        }
+        if (source.snippet) {
+          item.appendChild(make("span", "source-snippet", " " + String(source.snippet).slice(0, 180)));
+        }
+        list.appendChild(item);
+        return;
+      }
       var url = String((source && source.url) || "");
       var link = document.createElement("a");
       link.textContent = String((source && source.title) || url || "Source");
@@ -823,6 +853,9 @@
       meta.appendChild(name);
       meta.appendChild(make("div", "account-sub", state.user.email));
       var links = make("div", "account-links");
+      var knowledge = make("a", "link-btn", "Knowledge base");
+      knowledge.href = "/chat/rag";
+      links.appendChild(knowledge);
       var profile = make("a", "link-btn", "Profile · API keys");
       profile.href = "/chat/profile";
       links.appendChild(profile);
@@ -1013,7 +1046,10 @@
     el.inner.appendChild(messageElement(userMessage));
     scrollToBottom(true);
 
-    var pending = { role: "assistant", content: "", source: "", node_id: "", sources: [], webUsed: false };
+    var pending = {
+      role: "assistant", content: "", source: "", node_id: "",
+      sources: [], ragSources: [], webUsed: false, ragUsed: false
+    };
     var row = messageElement(pending);
     var bubble = row.querySelector(".bubble");
     var body = row.querySelector(".msg-body");
@@ -1022,7 +1058,7 @@
     bubble.appendChild(sourcesHost);
     function updateSources() {
       sourcesHost.innerHTML = "";
-      var node = sourcesElement(pending.sources);
+      var node = sourcesElement((pending.ragSources || []).concat(pending.sources || []));
       if (node) sourcesHost.appendChild(node);
     }
     var typing = make("div", "typing");
@@ -1052,6 +1088,9 @@
       var badge = sourceBadge(pending);
       if (badge) meta.appendChild(badge);
       if (pending.webUsed) meta.appendChild(make("span", "badge badge--web", "web"));
+      if (pending.ragUsed || (pending.ragSources && pending.ragSources.length)) {
+        meta.appendChild(make("span", "badge badge--rag", "docs"));
+      }
       var copy = make("button", "copy-btn", "Copy");
       copy.type = "button";
       copy.addEventListener("click", function () {
@@ -1075,7 +1114,8 @@
         body: JSON.stringify({
           conversation_id: state.activeId,
           content: content,
-          web_search: state.webMode
+          web_search: state.webMode,
+          rag_mode: state.ragMode
         })
       });
 
@@ -1123,6 +1163,10 @@
               pending.webUsed = !!event.web_used;
               if (event.web_sources && event.web_sources.length) {
                 pending.sources = event.web_sources;
+              }
+              pending.ragUsed = !!event.rag_used;
+              if (event.rag_sources && event.rag_sources.length) {
+                pending.ragSources = event.rag_sources;
               }
               if (event.saved_memories && event.saved_memories.length) {
                 toast("Memory saved: " + String(event.saved_memories[0].content || "").slice(0, 80));
@@ -1409,7 +1453,10 @@
       state.user = data.user;
       state.allowance = data.allowance;
       state.network = data.network;
+      state.ragEnabled = data.rag_enabled !== false;
       applyGoogleAuth(data.google_auth_enabled);
+      if (el.ragToggle) el.ragToggle.hidden = !state.ragEnabled;
+      if (el.pdfUploadBtn) el.pdfUploadBtn.hidden = !state.ragEnabled;
     } catch (err) {
       state.network = null;
       applyGoogleAuth(false);
@@ -1523,6 +1570,106 @@
     applyWebMode(window.localStorage.getItem("racon_web_mode") || "auto");
   } catch (err) {
     applyWebMode("auto");
+  }
+
+  var RAG_MODES = ["auto", "on", "off"];
+  var RAG_LABELS = { auto: "Docs: Auto", on: "Docs: On", off: "Docs: Off" };
+  var RAG_TITLES = {
+    auto: "PDF knowledge base: Auto — use your documents when relevant",
+    on: "PDF knowledge base: On — always ground answers in your documents",
+    off: "PDF knowledge base: Off — never use your documents"
+  };
+
+  function applyRagMode(mode) {
+    if (RAG_MODES.indexOf(mode) === -1) mode = "auto";
+    state.ragMode = mode;
+    if (el.ragToggleLabel) el.ragToggleLabel.textContent = RAG_LABELS[mode];
+    if (el.ragToggle) {
+      el.ragToggle.classList.toggle("is-on", mode === "on");
+      el.ragToggle.classList.toggle("is-off", mode === "off");
+      el.ragToggle.setAttribute("aria-pressed", mode === "off" ? "false" : "true");
+      el.ragToggle.title = RAG_TITLES[mode];
+    }
+    try {
+      window.localStorage.setItem("racon_rag_mode", mode);
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  if (el.ragToggle) {
+    el.ragToggle.addEventListener("click", function () {
+      var index = RAG_MODES.indexOf(state.ragMode);
+      applyRagMode(RAG_MODES[(index + 1) % RAG_MODES.length]);
+    });
+  }
+  try {
+    applyRagMode(window.localStorage.getItem("racon_rag_mode") || "auto");
+  } catch (err) {
+    applyRagMode("auto");
+  }
+
+  async function uploadPdfFile(file) {
+    if (!file) return;
+    if (!state.user) {
+      if (el.pdfUploadInput) el.pdfUploadInput.value = "";
+      openAuth("login", "Sign in to upload PDFs to your private knowledge base.");
+      return;
+    }
+    if (!/\.pdf$/i.test(file.name || "")) {
+      if (el.pdfUploadInput) el.pdfUploadInput.value = "";
+      toast("Choose a PDF file (.pdf)");
+      return;
+    }
+    if (state.uploadingPdf) return;
+    state.uploadingPdf = true;
+    if (el.pdfUploadBtn) el.pdfUploadBtn.disabled = true;
+    if (el.pdfUploadLabel) el.pdfUploadLabel.textContent = "Uploading…";
+    var form = new FormData();
+    form.append("file", file, file.name);
+    try {
+      var response = await fetch("/chat/api/rag/documents", {
+        method: "POST",
+        credentials: "same-origin",
+        body: form
+      });
+      var data = null;
+      try { data = await response.json(); } catch (err) { data = null; }
+      if (response.status === 401) {
+        openAuth("login", "Sign in to upload PDFs to your private knowledge base.");
+        return;
+      }
+      if (!response.ok) {
+        throw new Error((data && data.error && data.error.message) || "PDF upload failed.");
+      }
+      var doc = data.document || {};
+      toast(
+        "Indexed " + (doc.title || file.name) + " · " +
+        (doc.page_count || 0) + (doc.page_count === 1 ? " page" : " pages") + " · " +
+        (doc.chunk_count || 0) + " chunks"
+      );
+    } catch (err) {
+      toast(err.message || "PDF upload failed.");
+    } finally {
+      state.uploadingPdf = false;
+      if (el.pdfUploadBtn) el.pdfUploadBtn.disabled = false;
+      if (el.pdfUploadLabel) el.pdfUploadLabel.textContent = "Upload PDF";
+      if (el.pdfUploadInput) el.pdfUploadInput.value = "";
+    }
+  }
+
+  if (el.pdfUploadBtn && el.pdfUploadInput) {
+    el.pdfUploadBtn.addEventListener("click", function () {
+      if (!state.user) {
+        openAuth("login", "Sign in to upload PDFs to your private knowledge base.");
+        return;
+      }
+      el.pdfUploadInput.click();
+    });
+    el.pdfUploadInput.addEventListener("change", function () {
+      var files = el.pdfUploadInput.files;
+      if (files && files.length) uploadPdfFile(files[0]);
+    });
   }
 
   el.newChat.addEventListener("click", function () {

@@ -157,6 +157,59 @@ class WebChatMessage(Base):
     node_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    rag_sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class WebChatRagDocument(Base):
+    """One private PDF uploaded by a web-chat user for their knowledge base."""
+
+    __tablename__ = "web_chat_rag_documents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class WebChatRagChunk(Base):
+    """One embedded passage from a user's private PDF, scoped to that user."""
+
+    __tablename__ = "web_chat_rag_chunks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    document_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("web_chat_rag_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    page_start: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    page_end: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list] = mapped_column(JSON, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -294,6 +347,12 @@ def init_db() -> Engine:
             )
             conn.execute(
                 text(
+                    "ALTER TABLE web_chat_messages "
+                    "ADD COLUMN IF NOT EXISTS rag_sources JSON"
+                )
+            )
+            conn.execute(
+                text(
                     "ALTER TABLE web_chat_users "
                     "ADD COLUMN IF NOT EXISTS google_sub VARCHAR(255)"
                 )
@@ -396,6 +455,7 @@ def message_to_dict(message: WebChatMessage) -> dict[str, Any]:
         "node_id": message.node_id,
         "duration_ms": message.duration_ms,
         "sources": message.sources or [],
+        "rag_sources": message.rag_sources or [],
         "created_at": message.created_at.isoformat() if message.created_at else None,
     }
 
@@ -413,6 +473,8 @@ __all__ = [
     "Base",
     "WebChatConversation",
     "WebChatMessage",
+    "WebChatRagChunk",
+    "WebChatRagDocument",
     "WebChatSemanticCache",
     "WebChatWebCache",
     "WebChatSession",

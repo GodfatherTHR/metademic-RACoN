@@ -1,6 +1,6 @@
 # RACoN web chat (Current)
 
-**Updated:** 2026-12-16 — app 1.5.3 / chat assets `v=1.17`
+**Updated:** 2026-12-21 — app 1.5.3 / chat assets `v=1.19`
 For research agents: [`../AGENTS.md`](../AGENTS.md), [`../COLLABORATOR.md`](../COLLABORATOR.md),
 and [`../docs/WEB_CHAT.md`](../docs/WEB_CHAT.md). No credentials are included in the repo;
 local research can use placeholder `chat.env` values and email/password login (Google OAuth
@@ -150,6 +150,33 @@ Configuration: `RACON_CHAT_WEB_SEARCH_ENABLED`, `RACON_CHAT_SEARXNG_URL`,
 `RACON_CHAT_WEB_SEARCH_CONTEXT_CHARS`, `RACON_CHAT_WEB_SEARCH_SNIPPET_CHARS`,
 `RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES`.
 
+## Private per-user RAG (PDF knowledge base)
+
+Each signed-in user has an isolated RAG workspace at `/chat/rag` (also linked from the chat
+topbar, sidebar account links, and composer). Upload PDFs there or with the **Upload PDF**
+button in the chat composer; choose **Docs: Auto / On / Off** to control whether `/chat`
+answers use your documents.
+
+- PDFs are parsed with `pypdf` into page-numbered overlapping chunks, embedded locally with the
+  same fastembed model as the semantic cache, and stored per user in
+  `web_chat_rag_documents` / `web_chat_rag_chunks` (original files are not stored).
+- Retrieval always filters by the authenticated `user_id`, so documents and answers are private
+  to each account. Guest users must sign in.
+- `/chat/rag` lists documents with page/chunk counts, supports deleting documents, and streams
+  document-grounded Q&A with page citations. In `/chat`, answers that used documents get a
+  **docs** badge and a Sources list (title, filename, page, snippet).
+- Defaults: 15 MB PDF limit, 200 pages, 1200 chunks/document, 5 passages retrieved, embedding
+  similarity threshold 0.30. Scanned/image-only PDFs need OCR and are rejected with a clear
+  message. nginx allows 20 MB bodies on `/chat`.
+- RAG-grounded chat answers bypass the shared semantic cache and web search so personal
+  document context is never leaked or cached globally.
+- API: `GET /chat/api/rag/status`, `GET/POST /chat/api/rag/documents`,
+  `DELETE /chat/api/rag/documents/{id}`, `POST /chat/api/rag/query` (SSE).
+- Configuration in `chat.env`: `RACON_CHAT_RAG_ENABLED`, `RACON_CHAT_RAG_MAX_UPLOAD_MB`,
+  `RACON_CHAT_RAG_MAX_PAGES`, `RACON_CHAT_RAG_MAX_CHUNKS_PER_DOCUMENT`,
+  `RACON_CHAT_RAG_CHUNK_CHARS`, `RACON_CHAT_RAG_CHUNK_OVERLAP_CHARS`, `RACON_CHAT_RAG_TOP_K`,
+  `RACON_CHAT_RAG_MIN_SCORE`, `RACON_CHAT_RAG_CONTEXT_CHARS`.
+
 ## Persistent per-user memory
 
 Signed-in users get durable memory stored in `web_chat_user_memory` (guest sessions do
@@ -171,7 +198,8 @@ user has no memories, normal shared semantic caching still applies. Configuratio
 Separate tables in the same PostgreSQL database as the coordinator, prefixed
 `web_chat_`: `web_chat_users`, `web_chat_sessions`, `web_chat_conversations`,
 `web_chat_messages`, `web_chat_semantic_cache`, `web_chat_web_cache`,
-`web_chat_user_memory`. The chat never writes to any other table.
+`web_chat_user_memory`, `web_chat_rag_documents`, `web_chat_rag_chunks`. The chat never writes
+to any other table.
 
 PostgreSQL publishes no host port, so the chat resolves the `racn-postgres` container
 address with `docker inspect` at startup and re-resolves it if a connection fails.
@@ -197,6 +225,8 @@ through `host.docker.internal` while the LAN cannot reach it directly.
 | `semantic_cache.py` | Prompt embeddings, PostgreSQL lookup/store, cache CLI |
 | `web_search.py` | SearXNG JSON search, trigger rules, snippet context, web cache |
 | `memory.py` | Per-user persistent memory extraction, storage and context formatting |
+| `rag.py` | Per-user PDF extraction, chunking, local embeddings, private retrieval and citations |
+| `static/rag.html`, `rag.css`, `rag.js` | Private knowledge-base page (`/chat/rag`) |
 | `db.py` | `web_chat_*` models and the PostgreSQL connection |
 | `security.py` | Password hashing and session tokens |
 | `config.py` | Settings and the `chat.env` loader |
