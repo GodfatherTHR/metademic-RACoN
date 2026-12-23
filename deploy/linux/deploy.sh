@@ -180,6 +180,24 @@ wait_url() {
     return 1
 }
 
+wait_container_healthy() {
+    local name="$1" seconds="${2:-90}" waited=0 status=""
+    while [ "$waited" -lt "$seconds" ]; do
+        status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)"
+        if [ "$status" = "healthy" ]; then
+            return 0
+        fi
+        if [ "$status" = "unhealthy" ]; then
+            warn "Container $name reported unhealthy"
+            return 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    warn "Container $name was not healthy after ${seconds}s (last status: ${status:-unknown})"
+    return 1
+}
+
 sync_source() {
     local source="$1" extra=()
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -411,6 +429,16 @@ if [ "$NEED_BACKEND" -eq 1 ] || [ "$NEED_REGISTRY" -eq 1 ] || [ "$NEED_LLAMA" -e
             warn "Backend container start failed"
             DEPLOY_OK=0
         fi
+        if [ "$DEPLOY_OK" -eq 1 ]; then
+            for service in "${build_services[@]}"; do
+                container="$service"
+                [ "$service" = "racn-site" ] && container="racon-site"
+                if ! wait_container_healthy "$container" 120; then
+                    DEPLOY_OK=0
+                    break
+                fi
+            done
+        fi
     fi
     if [ "$DEPLOY_OK" -eq 1 ] && ! wait_url "http://127.0.0.1:8765/health" 120; then
         warn "Coordinator health check failed"
@@ -426,6 +454,10 @@ if [ "$NEED_SITE" -eq 1 ]; then
     fi
     if [ "$DEPLOY_OK" -eq 1 ] && ! compose up -d --no-deps racn-site; then
         warn "Website container start failed"
+        DEPLOY_OK=0
+    fi
+    if [ "$DEPLOY_OK" -eq 1 ] && ! wait_container_healthy racon-site 90; then
+        warn "Website container did not become healthy"
         DEPLOY_OK=0
     fi
     if [ "$DEPLOY_OK" -eq 1 ] && ! wait_url "http://127.0.0.1:$(site_port)/" 60; then

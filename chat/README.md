@@ -1,6 +1,6 @@
 # RACoN web chat (Current)
 
-**Updated:** 2026-12-24 — app 1.5.3 / chat assets `v=1.20`
+**Updated:** 2026-12-24 — app 1.5.3 / chat assets `v=1.21`
 For research agents: [`../AGENTS.md`](../AGENTS.md), [`../COLLABORATOR.md`](../COLLABORATOR.md),
 and [`../docs/WEB_CHAT.md`](../docs/WEB_CHAT.md). No credentials are included in the repo;
 local research can use placeholder `chat.env` values and email/password login (Google OAuth
@@ -129,7 +129,8 @@ with `RACON_CHAT_SEMANTIC_CACHE_ENABLED=false`.
 
 The chat can ground answers with live web results using a **self-hosted SearXNG** JSON API
 (`127.0.0.1:8888`) — no external API key and no page crawler. Small models do not need
-reliable tool-calling: the composer has a **Web: Auto / On / Off** toggle.
+reliable tool-calling: the composer has a **Web: Off / On** toggle, defaulting to **Off**
+and enabling only when clicked.
 
 - `Off`: never search.
 - `On`: always search for the current message.
@@ -154,7 +155,7 @@ Configuration: `RACON_CHAT_WEB_SEARCH_ENABLED`, `RACON_CHAT_SEARXNG_URL`,
 
 Each signed-in user has an isolated RAG workspace at `/chat/rag` (also linked from the chat
 topbar, sidebar account links, and composer). Upload PDFs there or with the **Upload PDF**
-button in the chat composer; choose **Docs: Auto / On / Off** to control whether `/chat`
+button in the chat composer; **Docs** defaults to **Off** and toggles **Off / On** when clicked to control whether `/chat`
 answers use your documents.
 
 - PDFs are parsed with `pypdf` into page-numbered overlapping chunks, embedded locally with the
@@ -180,7 +181,8 @@ answers use your documents.
 ## Voice chat (STT + TTS)
 
 The chat composer has a microphone button for voice input and a **Speak: On / Off**
-toggle (plus a **Speak** button on assistant messages).
+toggle that always starts **Off** on page load (plus a manual **Speak** button on assistant
+messages).
 
 - **STT:** browser records an audio clip and posts it to `/chat/api/voice/transcribe`;
   the transcript fills the composer and sends as the next chat message.

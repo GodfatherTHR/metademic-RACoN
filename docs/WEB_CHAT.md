@@ -8,7 +8,7 @@
 
 | Route | Purpose |
 |---|---|
-| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.20`) |
+| `GET /chat`, `/chat/` | Chat UI (`chat.html`, `chat.css`, `chat.js`; asset version `v=1.21`) |
 | `GET /chat/profile` | Profile page: account + API keys + CLI instructions (`profile.html/css/js`) |
 | `GET /chat/rag` | Per-user RAG knowledge base: PDF upload, document list, document Q&A (`rag.html/css/js`) |
 | `GET /chat/api/health` | Chat service liveness + configured server model |
@@ -82,8 +82,10 @@ heartbeat cannot keep a free node marked busy.
 ## Web search (self-hosted SearXNG)
 
 - `chat/web_search.py` calls SearXNG JSON API (`127.0.0.1:8888`) — no external API key/crawler.
-- Composer toggle: **Web: Auto / On / Off**; Auto triggers on time-sensitive/informational
-  self-contained prompts; skips code/creative/greeting/follow-up; cache first.
+- Composer toggle: **Web: Off / On**, defaulting to **Off** on every page load and enabling
+  only when pressed; On always searches the web for that turn (no localStorage persistence).
+  The backend API still accepts `auto` for non-UI clients; `self-contained prompts; skips
+  code/creative/greeting/follow-up; cache first` applies when auto mode is used.
 - Bounded snippets injected with citation instructions `[1]`, `[2]`; sources sent in SSE
   `meta`, saved in `web_chat_messages.sources`, rendered in UI. Search failures fail open.
 - Results cached in `web_chat_web_cache` (`RACON_CHAT_WEB_SEARCH_CACHE_TTL_MINUTES`).
@@ -97,7 +99,8 @@ heartbeat cannot keep a free node marked busy.
 
 ## Private per-user RAG / PDF knowledge base
 
-- Separate page `/chat/rag` plus composer controls in `/chat`: **Docs: Auto / On / Off** and
+- Separate page `/chat/rag` plus composer controls in `/chat`: **Docs: Off / On** (defaults to
+  **Off**, enables only when pressed) and
   **Upload PDF**.
 - Signed-in users only. Documents live in `web_chat_rag_documents`; embedded chunks live in
   `web_chat_rag_chunks`, both keyed by `user_id` with cascade delete. Every retrieval joins
@@ -128,7 +131,8 @@ heartbeat cannot keep a free node marked busy.
 - Composer microphone records via `MediaRecorder` and posts multipart audio to
   `/chat/api/voice/transcribe`; transcript fills the composer and sends automatically.
   Reply reading uses `/chat/api/voice/speak` (WAV playback), a per-message **Speak**
-  button, and a persistent **Speak: On / Off** auto-speak toggle.
+  button, and a **Speak: On / Off** auto-speak toggle that always starts **Off** on page
+  load and enables only when pressed (no persisted auto-on state).
 - Models: STT `faster-whisper-small` (Systran/faster-whisper-small), TTS `neutts-mini-1`
   (neuphonic/neutts-mini-1).
 - **Worker-first routing:** chat calls coordinator `/api/v1/network/voice/transcribe`

@@ -19,8 +19,8 @@
     activeId: null,
     sending: false,
     abortController: null,
-    webMode: "auto",
-    ragMode: "auto",
+    webMode: "off",
+    ragMode: "off",
     ragEnabled: true,
     uploadingPdf: false,
     voiceEnabled: true,
@@ -1567,79 +1567,57 @@
     });
   }
 
-  var WEB_MODES = ["auto", "on", "off"];
-  var WEB_LABELS = { auto: "Web: Auto", on: "Web: On", off: "Web: Off" };
+  var WEB_MODES = ["off", "on"];
+  var WEB_LABELS = { on: "Web: On", off: "Web: Off" };
   var WEB_TITLES = {
-    auto: "Web search: Auto — search when the question needs fresh info",
     on: "Web search: On — always search the web",
     off: "Web search: Off — never search the web"
   };
 
   function applyWebMode(mode) {
-    if (WEB_MODES.indexOf(mode) === -1) mode = "auto";
+    if (WEB_MODES.indexOf(mode) === -1) mode = "off";
     state.webMode = mode;
     if (el.webToggleLabel) el.webToggleLabel.textContent = WEB_LABELS[mode];
     if (el.webToggle) {
       el.webToggle.classList.toggle("is-on", mode === "on");
       el.webToggle.classList.toggle("is-off", mode === "off");
-      el.webToggle.setAttribute("aria-pressed", mode === "off" ? "false" : "true");
+      el.webToggle.setAttribute("aria-pressed", mode === "on" ? "true" : "false");
       el.webToggle.title = WEB_TITLES[mode];
-    }
-    try {
-      window.localStorage.setItem("racon_web_mode", mode);
-    } catch (err) {
-      /* storage unavailable */
     }
   }
 
   if (el.webToggle) {
     el.webToggle.addEventListener("click", function () {
-      var index = WEB_MODES.indexOf(state.webMode);
-      applyWebMode(WEB_MODES[(index + 1) % WEB_MODES.length]);
+      applyWebMode(state.webMode === "on" ? "off" : "on");
     });
   }
-  try {
-    applyWebMode(window.localStorage.getItem("racon_web_mode") || "auto");
-  } catch (err) {
-    applyWebMode("auto");
-  }
+  applyWebMode("off");
 
-  var RAG_MODES = ["auto", "on", "off"];
-  var RAG_LABELS = { auto: "Docs: Auto", on: "Docs: On", off: "Docs: Off" };
+  var RAG_MODES = ["off", "on"];
+  var RAG_LABELS = { on: "Docs: On", off: "Docs: Off" };
   var RAG_TITLES = {
-    auto: "PDF knowledge base: Auto — use your documents when relevant",
     on: "PDF knowledge base: On — always ground answers in your documents",
     off: "PDF knowledge base: Off — never use your documents"
   };
 
   function applyRagMode(mode) {
-    if (RAG_MODES.indexOf(mode) === -1) mode = "auto";
+    if (RAG_MODES.indexOf(mode) === -1) mode = "off";
     state.ragMode = mode;
     if (el.ragToggleLabel) el.ragToggleLabel.textContent = RAG_LABELS[mode];
     if (el.ragToggle) {
       el.ragToggle.classList.toggle("is-on", mode === "on");
       el.ragToggle.classList.toggle("is-off", mode === "off");
-      el.ragToggle.setAttribute("aria-pressed", mode === "off" ? "false" : "true");
+      el.ragToggle.setAttribute("aria-pressed", mode === "on" ? "true" : "false");
       el.ragToggle.title = RAG_TITLES[mode];
-    }
-    try {
-      window.localStorage.setItem("racon_rag_mode", mode);
-    } catch (err) {
-      /* storage unavailable */
     }
   }
 
   if (el.ragToggle) {
     el.ragToggle.addEventListener("click", function () {
-      var index = RAG_MODES.indexOf(state.ragMode);
-      applyRagMode(RAG_MODES[(index + 1) % RAG_MODES.length]);
+      applyRagMode(state.ragMode === "on" ? "off" : "on");
     });
   }
-  try {
-    applyRagMode(window.localStorage.getItem("racon_rag_mode") || "auto");
-  } catch (err) {
-    applyRagMode("auto");
-  }
+  applyRagMode("off");
 
   async function uploadPdfFile(file) {
     if (!file) return;
@@ -1719,11 +1697,6 @@
         : "Speak assistant replies";
     }
     if (!state.voiceAutoSpeak) stopSpeaking();
-    try {
-      window.localStorage.setItem("racon_voice_output", state.voiceAutoSpeak ? "1" : "0");
-    } catch (err) {
-      /* storage unavailable */
-    }
   }
 
   function stopSpeaking() {
@@ -1965,11 +1938,7 @@
       applyVoiceOutputMode(!state.voiceAutoSpeak);
     });
   }
-  try {
-    applyVoiceOutputMode(window.localStorage.getItem("racon_voice_output") === "1");
-  } catch (err) {
-    applyVoiceOutputMode(false);
-  }
+  applyVoiceOutputMode(false);
   window.addEventListener("beforeunload", function () {
     stopVoiceTracks();
     stopSpeaking();
