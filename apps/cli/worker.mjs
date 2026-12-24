@@ -285,6 +285,15 @@ export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThi
   async function tryStart(model, ctx, port, mmproj) {
     const args = ['-m', model.path, '--host', '127.0.0.1', '--port', String(port),
       '-c', String(ctx), '--parallel', '1', '-ngl', '99', '--jinja'];
+    const gpu = probeGpu(env);
+    const flashRaw = String(env.RACON_LLAMA_FLASH_ATTENTION || 'auto').trim().toLowerCase();
+    const useFlash = ['1', 'true', 'yes', 'on'].includes(flashRaw)
+      || (flashRaw === 'auto' && Boolean(gpu.gpu_name));
+    if (useFlash) args.push('-fa', 'on');
+    const cacheReuse = Number(env.RACON_LLAMA_CACHE_REUSE || 0);
+    if (Number.isFinite(cacheReuse) && cacheReuse > 0) {
+      args.push('--cache-reuse', String(Math.floor(cacheReuse)));
+    }
     if (mmproj) args.push('--mmproj', mmproj);
     const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true });
     child = proc;

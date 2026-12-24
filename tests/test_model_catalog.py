@@ -12,10 +12,40 @@ from racon.models.catalog import HARDWARE_TIERS, build_catalog, find_entry
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 EXPECTED = {
-    "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M": {
+    "Qwen3.5-9B-Q4_K_M": {
         "tier": "medium_gpu",
-        "size": 6979975392,
-        "sha256": "d7eb4fac9389d53fa576f64a6ff53e914a00bc7705dc354d1065887565147320",
+        "size": 5680522464,
+        "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        "files": 1,
+    },
+    "Qwen3.5-4B-Q4_K_M": {
+        "tier": "low_gpu",
+        "size": 2740937888,
+        "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        "files": 1,
+    },
+    "Qwen3.5-35B-A3B-Q4_K_M": {
+        "tier": "high_gpu",
+        "size": 22016023168,
+        "sha256": "3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375",
+        "files": 1,
+    },
+    "Muse-Glimmer-1.5-30B-Q4_K": {
+        "tier": "high_gpu",
+        "size": 15686273440,
+        "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+        "files": 1,
+    },
+    "Inkling-2-Mini-UD-Q4_K_M": {
+        "tier": "high_gpu",
+        "size": 16610544608,
+        "sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+        "files": 1,
+    },
+    "LFM3-1.7B-Q4_K_M": {
+        "tier": "cpu",
+        "size": 1099627808,
+        "sha256": "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
         "files": 1,
     },
     "Qwen3.8-27B-UD-Q4_K_M": {

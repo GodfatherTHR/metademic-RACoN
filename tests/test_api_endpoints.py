@@ -79,9 +79,9 @@ def test_network_tier_models_appear_in_the_catalog(client):
     r = client.get("/api/v1/models/catalog")
     data = r.json()
     by_id = {item["id"]: item for item in data["catalog"]}
-    entry = by_id["Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M"]
+    entry = by_id["Qwen3.5-9B-Q4_K_M"]
     assert entry["hardware_tier"] == "medium_gpu"
-    assert entry["min_vram_mb"] == 8192.0
+    assert entry["min_vram_mb"] == 7168.0
     assert entry["filename"].endswith(".gguf")
     assert entry["sha256"]
     assert entry["files"][0]["url"].startswith("https://huggingface.co/")

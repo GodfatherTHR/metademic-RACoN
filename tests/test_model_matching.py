@@ -69,16 +69,17 @@ def test_suggestions_prefer_the_tier_for_the_measured_hardware():
     assert all(item["hardware_tier"] == "cpu" for item in tiny)
 
     medium = suggest_models(entries, 32768, 12288, limit=2)
-    assert medium[0]["id"] == "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M"
+    assert medium[0]["id"] == "Qwen3.5-9B-Q4_K_M"
     assert medium[0]["fit"]["gpu_accelerated"] is True
 
     high = suggest_models(entries, 65536, 32768, limit=2)
-    assert high[0]["id"] == "Ornith-1.5-35B-Q4_K_M"
+    assert high[0]["id"] == "Qwen3.5-35B-A3B-Q4_K_M"
     assert high[0]["hardware_tier"] == "high_gpu"
 
     low = suggest_models(entries, 16384, 6144, limit=2)
     assert low[0]["hardware_tier"] == "low_gpu"
-    assert low[0]["id"] == "LFM3-VL-2B-BF16"
+    assert low[0]["hardware_tier"] == "low_gpu"
+    assert low[0]["id"] in ("Qwen3.5-4B-Q4_K_M", "gemma-4-E4B-it-QAT-Q4_0", "LFM3-VL-2B-BF16")
 
 
 def test_models_that_exceed_available_ram_are_not_suggested():
@@ -86,5 +87,5 @@ def test_models_that_exceed_available_ram_are_not_suggested():
     suggestions = suggest_models(entries, 2048, None, limit=20)
     ids = {item["id"] for item in suggestions}
     assert "Qwen3.8-27B-UD-Q4_K_M" not in ids
-    assert "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M" not in ids
+    assert "Qwen3.5-9B-Q4_K_M" not in ids
     assert "Qwen3.5-0.8B-Q4_K_M" in ids

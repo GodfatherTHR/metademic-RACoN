@@ -194,3 +194,33 @@ def test_missing_capability_falls_back_to_all():
 
 def test_auto_models_constant():
     assert "auto" in AUTO_MODELS
+
+
+def test_2026_model_family_capabilities():
+    qwen = infer_capabilities("Qwen3.5-4B-Q4_K_M", family="qwen3.5")
+    assert {"tool_use", "reasoning", "vision"}.issubset(qwen)
+    gemma = infer_capabilities("gemma-4-12B-it-QAT-Q4_0", family="gemma4")
+    assert {"tool_use", "reasoning", "vision"}.issubset(gemma)
+    lfm = infer_capabilities("LFM3-1.7B-Q4_K_M", family="lfm3")
+    assert {"tool_use", "reasoning"}.issubset(lfm)
+    for name in ("Muse-Glimmer-1.5-30B-Q4_K", "Inkling-2-Mini-UD-Q4_K_M"):
+        caps = infer_capabilities(name)
+        assert {"tool_use", "reasoning"}.issubset(caps)
+
+
+def test_catalog_profile_uses_active_params_and_thinking_metadata():
+    from backend.racon.orchestration.model_router import profile_from_catalog
+    from racon.models.catalog import build_catalog, find_entry
+
+    entries = build_catalog()
+    qwen = profile_from_catalog(find_entry(entries, "Qwen3.5-9B-Q4_K_M"))
+    assert qwen.active_parameter_count_b == 9.65
+    assert qwen.thinking_default is True
+    assert "reasoning" in qwen.capabilities
+    assert "vision" not in qwen.capabilities  # text-only GGUF without mmproj
+    small = profile_from_catalog(find_entry(entries, "Qwen3.5-0.8B-Q4_K_M"))
+    assert small.thinking_default is False
+    assert "vision" in small.capabilities
+    moe = profile_from_catalog(find_entry(entries, "Qwen3.5-35B-A3B-Q4_K_M"))
+    assert moe.parameter_count_b == 35.0
+    assert moe.active_parameter_count_b == 3.0

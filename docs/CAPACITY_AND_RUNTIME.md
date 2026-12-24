@@ -54,6 +54,9 @@ models and returns explicit failure for tasks rather than fake output. `worker-c
 `RACON_RUNTIME`/`RACON_SERVER_RUNTIME` (llama_cpp default; compose pins llama_cpp),
 `RACON_FALLBACK_RUNTIME` (mistralrs optional), `OLLAMA_URL`, `RACON_CONTEXT_SIZE`,
 `RACON_SERVER_CONTEXT_SIZE`, `RACON_KV_CACHE_TYPE`, `RACON_REASONING`,
+`RACON_FLASH_ATTENTION` (`auto|on|off`, default `auto`: on for GPU tiers),
+`RACON_CACHE_REUSE` (optional chunk size for llama.cpp `--cache-reuse`),
+`RACON_LLAMA_FLASH_ATTENTION` / `RACON_LLAMA_CACHE_REUSE` (CLI worker equivalents),
 `RACON_AUTO_GPU_LAYERS`, `RACON_WORKER_PRELOAD*`, `RACON_WORKER_WATCH_SECONDS`,
 `RACON_MODEL_INVENTORY_SECONDS`, `RACON_GPU_SAMPLE_SECONDS`, `RACON_LLAMA_DIR`,
 `RACON_MODEL_DIR`, `RACON_SERVER_RUNTIME`, runtime cluster flags.

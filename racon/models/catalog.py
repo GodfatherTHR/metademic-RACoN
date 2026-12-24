@@ -74,6 +74,9 @@ class CatalogEntry:
     description: str = ""
     source: str = "builtin"
     ollama_tag: Optional[str] = None
+    active_parameter_count_b: Optional[float] = None
+    thinking_default: Optional[bool] = None
+    preferred: bool = False
 
     @property
     def download_url(self) -> Optional[str]:
@@ -108,6 +111,9 @@ class CatalogEntry:
             "description": self.description,
             "source": self.source,
             "ollama_tag": self.ollama_tag,
+            "active_parameter_count_b": self.active_parameter_count_b,
+            "thinking_default": self.thinking_default,
+            "preferred": self.preferred,
             "total_size_bytes": self.total_size_bytes,
         }
 
@@ -211,38 +217,6 @@ BUILTIN_MODELS: list[CatalogEntry] = [
     # ``scripts/verify_model_links.py``.
     # ------------------------------------------------------------------
     CatalogEntry(
-        id="Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M",
-        display_name="Qwen3.5 9B Defiant Fable Heretic NEO MAX MTP (Q4_K_M)",
-        runtime="llama_cpp",
-        files=[
-            ModelFile(
-                filename="Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M.gguf",
-                url=(
-                    "https://huggingface.co/DavidAU/"
-                    "Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF/"
-                    "resolve/main/"
-                    "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q4_K_M.gguf"
-                ),
-                sha256="d7eb4fac9389d53fa576f64a6ff53e914a00bc7705dc354d1065887565147320",
-                size_bytes=6979975392,
-            )
-        ],
-        family="qwen3.5",
-        parameter_size="9B",
-        quantization="Q4_K_M",
-        context_length=32768,
-        min_ram_mb=12288.0,
-        min_vram_mb=8192.0,
-        hardware_tier="medium_gpu",
-        repo_id="DavidAU/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF",
-        license="See the model card on Hugging Face",
-        description=(
-            "9B community fine-tune for medium GPU workers (8-16 GB VRAM). "
-            "Runs with partial CPU offload when VRAM is tight."
-        ),
-        source="huggingface",
-    ),
-    CatalogEntry(
         id="Qwen3.8-27B-UD-Q4_K_M",
         display_name="Qwen3.8 27B (UD-Q4_K_M)",
         runtime="llama_cpp",
@@ -260,16 +234,18 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         family="qwen3.8",
         parameter_size="27B",
         quantization="UD-Q4_K_M",
-        context_length=32768,
+        context_length=262144,
         min_ram_mb=22528.0,
         min_vram_mb=18432.0,
         hardware_tier="high_gpu",
         repo_id="unsloth/Qwen3.8-27B-GGUF",
-        license="See the model card on Hugging Face",
+        license="Apache-2.0",
         description=(
             "27B high-quality model for high GPU workers. Needs about 18 GB of VRAM "
             "for full offload; a 24 GB card leaves useful KV-cache headroom."
         ),
+        active_parameter_count_b=27.78,
+        thinking_default=True,
         source="huggingface",
     ),
     CatalogEntry(
@@ -330,17 +306,19 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         family="lfm3",
         parameter_size="2B",
         quantization="BF16",
-        context_length=32768,
+        context_length=262144,
         min_ram_mb=6144.0,
-        min_vram_mb=4096.0,
+        min_vram_mb=6144.0,
         hardware_tier="low_gpu",
         multimodal=True,
         repo_id="LiquidAI/LFM3-VL-2B-GGUF",
-        license="See the model card on Hugging Face",
+        license="LFM Open License v1.0",
         description=(
             "2B vision-language model for low GPU workers. The F16 vision projector is "
             "downloaded automatically and passed to llama.cpp as --mmproj."
         ),
+        active_parameter_count_b=2.0,
+        thinking_default=True,
         source="huggingface",
     ),
     CatalogEntry(
@@ -402,12 +380,15 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         family="qwen3.5",
         parameter_size="2B",
         quantization="Q4_K_M",
-        context_length=32768,
-        min_ram_mb=2048.0,
+        context_length=262144,
+        min_ram_mb=2560.0,
         hardware_tier="cpu",
         repo_id="unsloth/Qwen3.5-2B-GGUF",
-        license="See the model card on Hugging Face",
+        license="Apache-2.0",
         description="2B CPU baseline with strong instruction following at a small memory cost.",
+        active_parameter_count_b=2.27,
+        thinking_default=False,
+        preferred=True,
         source="huggingface",
     ),
     CatalogEntry(
@@ -455,7 +436,7 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         parameter_size="4B",
         quantization="PQ2_0",
         context_length=4096,
-        min_ram_mb=2048.0,
+        min_ram_mb=2560.0,
         hardware_tier="cpu",
         repo_id="prism-ml/Ternary-Bonsai-2-4B-gguf",
         license="See the model card on Hugging Face",
@@ -493,16 +474,323 @@ BUILTIN_MODELS: list[CatalogEntry] = [
         family="qwen3.5",
         parameter_size="0.8B",
         quantization="Q4_K_M",
-        context_length=32768,
-        min_ram_mb=1024.0,
+        context_length=262144,
+        min_ram_mb=1536.0,
         hardware_tier="cpu",
         multimodal=True,
         repo_id="unsloth/Qwen3.5-0.8B-GGUF",
-        license="See the model card on Hugging Face",
+        license="Apache-2.0",
         description=(
             "Smallest CPU/vision option. The F16 vision projector is downloaded with the "
             "model and passed to llama.cpp as --mmproj."
         ),
+        active_parameter_count_b=0.87,
+        thinking_default=False,
+        preferred=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3.5-4B-Q4_K_M",
+        display_name="Qwen3.5 4B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3.5-4B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+                ),
+                sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+                size_bytes=2740937888,
+            )
+        ],
+        family="qwen3.5",
+        parameter_size="4B",
+        quantization="Q4_K_M",
+        context_length=262144,
+        min_ram_mb=4096.0,
+        min_vram_mb=4096.0,
+        hardware_tier="low_gpu",
+        repo_id="unsloth/Qwen3.5-4B-GGUF",
+        license="Apache-2.0",
+        description=(
+            "Medium-A tier default: 8 GB RAM / 4 GB VRAM. Hybrid Gated DeltaNet + gated attention, 262K context, tools; thinking by default so workers disable it for chat."
+        ),
+        active_parameter_count_b=4.66,
+        thinking_default=True,
+        preferred=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3.5-9B-Q4_K_M",
+        display_name="Qwen3.5 9B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3.5-9B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+                ),
+                sha256="03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+                size_bytes=5680522464,
+            )
+        ],
+        family="qwen3.5",
+        parameter_size="9B",
+        quantization="Q4_K_M",
+        context_length=262144,
+        min_ram_mb=8192.0,
+        min_vram_mb=7168.0,
+        hardware_tier="medium_gpu",
+        repo_id="unsloth/Qwen3.5-9B-GGUF",
+        license="Apache-2.0",
+        description=(
+            "Medium-B tier default: 16 GB RAM / 8 GB VRAM. Official Qwen3.5 GGUF, 262K context, tools; thinking by default so disable for low-latency chat."
+        ),
+        active_parameter_count_b=9.65,
+        thinking_default=True,
+        preferred=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3.5-27B-Q4_K_M",
+        display_name="Qwen3.5 27B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3.5-27B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Qwen3.5-27B-GGUF/resolve/main/Qwen3.5-27B-Q4_K_M.gguf"
+                ),
+                sha256="84b5f7f112156d63836a01a69dc3f11a6ba63b10a23b8ca7a7efaf52d5a2d806",
+                size_bytes=16740812704,
+            )
+        ],
+        family="qwen3.5",
+        parameter_size="27B",
+        quantization="Q4_K_M",
+        context_length=262144,
+        min_ram_mb=22528.0,
+        min_vram_mb=18432.0,
+        hardware_tier="high_gpu",
+        repo_id="unsloth/Qwen3.5-27B-GGUF",
+        license="Apache-2.0",
+        description=(
+            "High-B dense quality tier: 24 GB VRAM / 32 GB RAM. Same Qwen3.5 family/template; strong reasoning and coding, slower than 35B-A3B for chat."
+        ),
+        active_parameter_count_b=27.78,
+        thinking_default=True,
+        preferred=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Qwen3.5-35B-A3B-Q4_K_M",
+        display_name="Qwen3.5 35B-A3B (Q4_K_M, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Qwen3.5-35B-A3B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/main/Qwen3.5-35B-A3B-Q4_K_M.gguf"
+                ),
+                sha256="3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375",
+                size_bytes=22016023168,
+            )
+        ],
+        family="qwen3.5",
+        parameter_size="35B (3B active)",
+        quantization="Q4_K_M",
+        context_length=262144,
+        min_ram_mb=24576.0,
+        min_vram_mb=24576.0,
+        hardware_tier="high_gpu",
+        repo_id="unsloth/Qwen3.5-35B-A3B-GGUF",
+        license="Apache-2.0",
+        description=(
+            "High-A speed/quality tier: 35B MoE with 3B active parameters (256 experts, 8 routed + 1 shared). Best high-tier throughput; needs 24 GB VRAM / 32 GB RAM."
+        ),
+        active_parameter_count_b=3.0,
+        thinking_default=True,
+        preferred=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="gemma-4-E4B-it-QAT-Q4_0",
+        display_name="Gemma 4 E4B IT (QAT Q4_0, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="gemma-4-E4B_q4_0-it.gguf",
+                url=(
+                    "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf"
+                ),
+                sha256="676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+                size_bytes=5154941280,
+            )
+        ],
+        family="gemma4",
+        parameter_size="4.5B",
+        quantization="QAT-Q4_0",
+        context_length=131072,
+        min_ram_mb=6144.0,
+        min_vram_mb=5120.0,
+        hardware_tier="low_gpu",
+        repo_id="google/gemma-4-E4B-it-qat-q4_0-gguf",
+        license="Apache-2.0",
+        description=(
+            "Alternative laptop tier (Apache-2.0, configurable thinking, native function calling). Total weights are 8B with per-layer embeddings; text-only QAT GGUF; requires recent llama.cpp Gemma 4 support."
+        ),
+        active_parameter_count_b=4.5,
+        thinking_default=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="gemma-4-12B-it-QAT-Q4_0",
+        display_name="Gemma 4 12B IT (QAT Q4_0, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="gemma-4-12b-it-qat-q4_0.gguf",
+                url=(
+                    "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/main/gemma-4-12b-it-qat-q4_0.gguf"
+                ),
+                sha256="93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+                size_bytes=6975879296,
+            )
+        ],
+        family="gemma4",
+        parameter_size="12B",
+        quantization="QAT-Q4_0",
+        context_length=262144,
+        min_ram_mb=10240.0,
+        min_vram_mb=8192.0,
+        hardware_tier="medium_gpu",
+        repo_id="google/gemma-4-12B-it-qat-q4_0-gguf",
+        license="Apache-2.0",
+        description=(
+            "Alternative medium tier (Apache-2.0, 256K context, configurable thinking, native tool calling). QAT q4_0 official text-only GGUF; requires recent llama.cpp Gemma 4 support."
+        ),
+        active_parameter_count_b=11.95,
+        thinking_default=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="gemma-4-26B-A4B-it-QAT-Q4_0",
+        display_name="Gemma 4 26B-A4B IT (QAT Q4_0, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="gemma-4-26B_q4_0-it.gguf",
+                url=(
+                    "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf"
+                ),
+                sha256="3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+                size_bytes=14439363584,
+            )
+        ],
+        family="gemma4",
+        parameter_size="25.2B (3.8B active)",
+        quantization="QAT-Q4_0",
+        context_length=262144,
+        min_ram_mb=20480.0,
+        min_vram_mb=18432.0,
+        hardware_tier="high_gpu",
+        repo_id="google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
+        license="Apache-2.0",
+        description=(
+            "Alternative high-tier MoE (25.2B total / 3.8B active, 128 experts) with Apache-2.0 and configurable thinking; faster than its total size suggests. Requires recent llama.cpp Gemma 4 support."
+        ),
+        active_parameter_count_b=3.8,
+        thinking_default=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="LFM3-1.7B-Q4_K_M",
+        display_name="LFM3 1.7B (Q4_K_M, edge/agentic)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="LFM3-1.7B-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf"
+                ),
+                sha256="3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
+                size_bytes=1099627808,
+            )
+        ],
+        family="lfm3",
+        parameter_size="1.7B",
+        quantization="Q4_K_M",
+        context_length=262144,
+        min_ram_mb=1536.0,
+        min_vram_mb=0.0,
+        hardware_tier="cpu",
+        repo_id="LiquidAI/LFM3-1.7B-GGUF",
+        license="LFM Open License v1.0",
+        description=(
+            "Speed-first edge/agentic option: tri-hybrid architecture, 256K context, about 1 GB at 4-bit. Opt-in license (LFM Open License v1.0); not for knowledge-heavy tasks without RAG."
+        ),
+        active_parameter_count_b=1.73,
+        thinking_default=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Muse-Glimmer-1.5-30B-Q4_K",
+        display_name="Muse Glimmer 1.5 30B (INT4-Q4_K, official)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                url=(
+                    "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/main/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+                ),
+                sha256="ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+                size_bytes=15686273440,
+            )
+        ],
+        family="muse-glimmer",
+        parameter_size="30B",
+        quantization="INT4-Q4_K",
+        context_length=1048576,
+        min_ram_mb=24576.0,
+        min_vram_mb=18432.0,
+        hardware_tier="high_gpu",
+        repo_id="meta-models/Muse-Glimmer-1.5-30B-GGUF",
+        license="Apache-2.0",
+        description=(
+            "High-tier dense model (29.6B) from Meta 2026: 1M+ context, agentic/coding focus, tool use; text-only Q4_K GGUF (vision projector is a separate mmproj file). Requires a recent llama.cpp build with muse-glimmer support."
+        ),
+        active_parameter_count_b=29.6,
+        thinking_default=True,
+        source="huggingface",
+    ),
+    CatalogEntry(
+        id="Inkling-2-Mini-UD-Q4_K_M",
+        display_name="Inkling 2 Mini (UD-Q4_K_M, high-tier)",
+        runtime="llama_cpp",
+        files=[
+            ModelFile(
+                filename="Inkling-2-Mini-UD-Q4_K_M.gguf",
+                url=(
+                    "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-UD-Q4_K_M.gguf"
+                ),
+                sha256="78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+                size_bytes=16610544608,
+            )
+        ],
+        family="inkling2",
+        parameter_size="26.4B (3.4B active)",
+        quantization="UD-Q4_K_M",
+        context_length=1048576,
+        min_ram_mb=24576.0,
+        min_vram_mb=24576.0,
+        hardware_tier="high_gpu",
+        repo_id="unsloth/Inkling-2-Mini-GGUF",
+        license="Apache-2.0",
+        description=(
+            "High-tier practical Inkling 2: 26.4B looped MoE, 3.4B active (5.4B effective over 3 passes), 1M context, strong agentic/coding benchmarks. 32GB+ VRAM recommended; reasoning cannot be fully disabled, so cap output tokens. Text-only GGUF; requires a recent llama.cpp build with Inkling 2 support."
+        ),
+        active_parameter_count_b=5.4,
+        thinking_default=True,
         source="huggingface",
     ),
     # ------------------------------------------------------------------

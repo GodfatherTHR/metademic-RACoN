@@ -58,6 +58,25 @@ def _kv_cache_type() -> Optional[str]:
     return os.environ.get("RACON_KV_CACHE_TYPE", "").strip().lower() or None
 
 
+def _flash_attention_enabled(n_gpu_layers: int) -> bool:
+    """Flash attention on GPU tiers unless explicitly disabled; CPU keeps its default."""
+    raw = os.environ.get("RACON_FLASH_ATTENTION", "auto").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return int(n_gpu_layers or 0) > 0
+
+
+def _cache_reuse_chunk() -> Optional[int]:
+    raw = os.environ.get("RACON_CACHE_REUSE", "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 class LlamaCppProcessError(RuntimeUnavailableError):
     """llama-server exited or failed to start."""
 
@@ -97,6 +116,8 @@ def build_server_command(
     mmproj_path: Optional[str] = None,
     reasoning: Optional[str] = None,
     kv_cache_type: Optional[str] = None,
+    flash_attention: bool = False,
+    cache_reuse: Optional[int] = None,
     extra_args: Optional[list[str]] = None,
 ) -> list[str]:
     """Build the llama-server argument list. Kept separate so it can be unit tested."""
@@ -123,6 +144,10 @@ def build_server_command(
         cmd.extend(["--reasoning", reasoning])
     if kv_cache_type:
         cmd.extend(["-ctk", kv_cache_type, "-ctv", kv_cache_type])
+    if flash_attention:
+        cmd.extend(["-fa", "on"])
+    if cache_reuse:
+        cmd.extend(["--cache-reuse", str(int(cache_reuse))])
     if extra_args:
         cmd.extend(extra_args)
     return cmd
@@ -473,6 +498,8 @@ class LlamaCppRuntime(InferenceRuntime):
             mmproj_path=self._mmproj_path,
             reasoning=self._reasoning,
             kv_cache_type=_kv_cache_type(),
+            flash_attention=_flash_attention_enabled(n_gpu_layers),
+            cache_reuse=_cache_reuse_chunk(),
             extra_args=self.extra_args,
         )
         logger.info("Starting llama-server for %s on port %d", path.name, self.port)

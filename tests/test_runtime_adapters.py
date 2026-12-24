@@ -110,6 +110,22 @@ def test_build_server_command_applies_quantized_kv_cache():
     assert "-ctk" not in plain
 
 
+def test_build_server_command_supports_flash_attention_and_cache_reuse():
+    cmd = build_server_command(
+        "llama-server",
+        "model.gguf",
+        "127.0.0.1",
+        9999,
+        flash_attention=True,
+        cache_reuse=256,
+    )
+    assert "-fa" in cmd and cmd[cmd.index("-fa") + 1] == "on"
+    assert "--cache-reuse" in cmd and cmd[cmd.index("--cache-reuse") + 1] == "256"
+    plain = build_server_command("llama-server", "model.gguf", "127.0.0.1", 9999)
+    assert "-fa" not in plain
+    assert "--cache-reuse" not in plain
+
+
 def test_generation_options_accept_a_262k_output_budget():
     assert GenerationOptions(model="m", max_tokens=262_144).normalised().max_tokens == 262_144
     assert GenerationOptions(model="m", max_tokens=262_145).normalised().max_tokens == 262_144

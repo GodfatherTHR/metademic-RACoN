@@ -64,8 +64,10 @@ class ModelProfile:
     runtime: str = "llama_cpp"
     size_bytes: Optional[int] = None
     parameter_count_b: Optional[float] = None
+    active_parameter_count_b: Optional[float] = None
     context_length: Optional[int] = None
     min_ram_mb: Optional[float] = None
+    thinking_default: Optional[bool] = None
     capabilities: frozenset[str] = frozenset({"text_generation", "chat", "info", "creative"})
     loaded: bool = False
     source: str = "installed"
@@ -88,8 +90,10 @@ class ModelProfile:
             "runtime": self.runtime,
             "size_bytes": self.size_bytes,
             "parameter_count_b": self.parameter_count_b,
+            "active_parameter_count_b": self.active_parameter_count_b,
             "context_length": self.context_length,
             "min_ram_mb": self.min_ram_mb,
+            "thinking_default": self.thinking_default,
             "capabilities": sorted(self.capabilities),
             "loaded": self.loaded,
             "source": self.source,
@@ -335,15 +339,22 @@ _CODE_MODEL_HINTS = (
 )
 _REASONING_MODEL_HINTS = (
     "reason", "r1", "think", "qwq", "o1", "o3", "math", "logic",
+    "gemma-4", "gemma4", "lfm3", "smollm3", "qwen3.5", "qwen3.6",
+    "qwen3.8", "qwen4", "muse-glimmer", "muse_glimmer", "inkling",
 )
 _TOOL_MODEL_HINTS = (
-    "qwen2.5", "qwen3", "qwen3.5", "llama-3.1", "llama-3.2", "llama-3.3",
+    "qwen2.5", "qwen3", "qwen3.5", "qwen3.6", "qwen3.8", "qwen4",
+    "llama-3.1", "llama-3.2", "llama-3.3",
     "llama3.1", "llama3.2", "llama3.3", "mistral", "mixtral", "hermes",
     "deepseek", "command-r", "granite", "functionary", "gorilla", "tool",
+    "lfm3", "lfm2.5", "gemma-4", "gemma4", "smollm3", "nemotron-3.5",
+    "muse-glimmer", "muse_glimmer", "inkling",
 )
 _VISION_MODEL_HINTS = (
     "vl", "vision", "llava", "minicpm-v", "pixtral", "gemma3", "gemma-3",
-    "qwen2-vl", "qwen3-vl", "multimodal",
+    "gemma-4", "gemma4", "qwen2-vl", "qwen3-vl", "qwen3.5", "qwen3.6",
+    "qwen3.8", "qwen4", "lfm3-vl", "muse-glimmer", "muse_glimmer",
+    "inkling", "multimodal",
 )
 _AUDIO_MODEL_HINTS = ("audio", "whisper", "tts", "speech")
 
@@ -420,8 +431,10 @@ def profile_from_installed(model: Any) -> ModelProfile:
         runtime=str(getattr(model, "runtime", "llama_cpp") or "llama_cpp"),
         size_bytes=getattr(model, "size_bytes", None),
         parameter_count_b=parse_parameter_count(parameter_size or name),
+        active_parameter_count_b=getattr(model, "active_parameter_count_b", None),
         context_length=getattr(model, "context_length", None),
         min_ram_mb=getattr(model, "min_ram_mb", None),
+        thinking_default=getattr(model, "thinking_default", None),
         capabilities=infer_capabilities(name, family=family, parameter_size=parameter_size),
         loaded=bool(getattr(model, "loaded", False)),
         source="installed",
@@ -437,7 +450,10 @@ def profile_from_runtime(model: Any) -> ModelProfile:
         runtime=str(getattr(model, "runtime", "ollama") or "ollama"),
         size_bytes=getattr(model, "size_bytes", None),
         parameter_count_b=parse_parameter_count(parameter_size or name),
+        active_parameter_count_b=getattr(model, "active_parameter_count_b", None),
         context_length=getattr(model, "context_length", None),
+        min_ram_mb=getattr(model, "min_ram_mb", None),
+        thinking_default=getattr(model, "thinking_default", None),
         capabilities=infer_capabilities(name, family=family, parameter_size=parameter_size),
         loaded=bool(getattr(model, "loaded", False)),
         source="runtime",
@@ -448,14 +464,25 @@ def profile_from_catalog(entry: Any) -> ModelProfile:
     name = str(getattr(entry, "id", "") or "")
     description = str(getattr(entry, "description", "") or "")
     parameter_size = str(getattr(entry, "parameter_size", "") or "")
+    thinking_default = getattr(entry, "thinking_default", None)
+    capabilities = set(
+        infer_capabilities(name, description=description, parameter_size=parameter_size)
+    )
+    if getattr(entry, "multimodal", None) is False:
+        capabilities.discard("vision")
+        capabilities.discard("multimodal")
+    if thinking_default is True:
+        capabilities.add("reasoning")
     return ModelProfile(
         name=name,
         runtime=str(getattr(entry, "runtime", "llama_cpp") or "llama_cpp"),
         size_bytes=getattr(entry, "total_size_bytes", None),
         parameter_count_b=parse_parameter_count(parameter_size or name),
+        active_parameter_count_b=getattr(entry, "active_parameter_count_b", None),
         context_length=getattr(entry, "context_length", None),
         min_ram_mb=getattr(entry, "min_ram_mb", None),
-        capabilities=infer_capabilities(name, description=description, parameter_size=parameter_size),
+        thinking_default=thinking_default,
+        capabilities=frozenset(capabilities),
         loaded=False,
         source="catalog",
     )
@@ -478,8 +505,14 @@ def merge_profiles(profiles: Iterable[ModelProfile]) -> list[ModelProfile]:
                 runtime=current.runtime,
                 size_bytes=current.size_bytes or profile.size_bytes,
                 parameter_count_b=current.parameter_count_b or profile.parameter_count_b,
+                active_parameter_count_b=current.active_parameter_count_b or profile.active_parameter_count_b,
                 context_length=current.context_length or profile.context_length,
                 min_ram_mb=current.min_ram_mb or profile.min_ram_mb,
+                thinking_default=(
+                    current.thinking_default
+                    if current.thinking_default is not None
+                    else profile.thinking_default
+                ),
                 capabilities=current.capabilities | profile.capabilities,
                 loaded=current.loaded or profile.loaded,
                 source=current.source,

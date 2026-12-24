@@ -169,6 +169,7 @@ def suggest_models(
             item["fit"]["fits"] is not True,
             item["_affinity"],
             item["fit"]["gpu_accelerated"] is not True,
+            not bool(item.get("preferred")),
             -(item.get("total_size_bytes") or 0),
         )
     )
