@@ -212,10 +212,10 @@ messages).
   `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,
   `RACON_CHAT_VOICE_TTS_VOICE`, `RACON_CHAT_VOICE_TTS_LANGUAGE`,
   `RACON_CHAT_VOICE_WORKER_TIMEOUT`, `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
-- CLI workers can install both models and serve them:
-  `racon-cli voice setup`, `racon-cli models pull faster-whisper-small`,
-  `racon-cli models pull neutts-mini-1` (HF_TOKEN + accepted license), then
-  `racon-cli models serve faster-whisper-small neutts-mini-1`.
+- CLI workers can install everything with one command: `racon-cli voice setup` downloads
+  portable Python (no system Python needed), packages, and both voice models, selects them
+  for serving, and restarts the worker. After accepting the NeuTTS license, provide a read
+  token when prompted or set `HF_TOKEN`. `racon-cli voice status` verifies it.
 
 ## Persistent per-user memory
 

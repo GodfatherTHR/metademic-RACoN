@@ -150,12 +150,12 @@ heartbeat cannot keep a free node marked busy.
   license; Intel/AMD AVX2 required). If server TTS is unavailable and
   `RACON_CHAT_VOICE_BROWSER_FALLBACK=true`, the browser speechSynthesis API is the
   last-resort voice and shows a notice.
-- CLI workers install/serve voice models with `racon-cli voice setup`,
-  `racon-cli models pull faster-whisper-small`, `racon-cli models pull neutts-mini-1`
-  (needs `HF_TOKEN` + accepted license), and
-  `racon-cli models serve faster-whisper-small neutts-mini-1`. Worker enrollment
-  advertises `voice_stt` / `voice_tts` features plus model IDs; voice models are excluded
-  from chat/OpenAI model lists.
+- CLI workers install everything with one command: `racon-cli voice setup` installs a
+  portable Python environment (no system Python required), packages, downloads both voice
+  models, adds them to the worker serving selection, and restarts the worker. NeuTTS Mini 1
+  is HF-gated: accept its license, then paste a read token when prompted or set `HF_TOKEN`.
+  `racon-cli voice status` shows runtime/models. Worker enrollment advertises `voice_stt` /
+  `voice_tts` features plus model IDs; voice models are excluded from chat/OpenAI model lists.
 - Configuration: `RACON_CHAT_VOICE_ENABLED`, `RACON_CHAT_VOICE_STT_MODEL`,
   `RACON_CHAT_VOICE_TTS_MODEL`, `RACON_CHAT_VOICE_MODEL_DIR`,
   `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,

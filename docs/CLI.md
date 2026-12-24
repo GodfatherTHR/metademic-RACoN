@@ -1,4 +1,4 @@
-# RACoN terminal CLI (Current — 1.8.1)
+# RACoN terminal CLI (Current — 1.8.2)
 
 **Updated:** 2026-12-16
 **Research collaborators:** start with [`../AGENTS.md`](../AGENTS.md) and
@@ -141,9 +141,14 @@ voice runtime (`apps/cli/scripts/voice_runtime.py`):
   `https://huggingface.co/neuphonic/neutts-mini-1`, export `HF_TOKEN`, then
   `racon-cli models pull neutts-mini-1`
 
-`racon-cli voice setup` creates a voice venv under the RACoN data dir and installs
-`faster-whisper`, `neutts`, and `soundfile`; `models pull` invokes it automatically unless
-`RACON_VOICE_SKIP_SETUP=1`. Set `RACON_VOICE_PYTHON` to use a custom interpreter/venv.
+`racon-cli voice setup` is the one-command setup and requires no system Python: it downloads
+portable `uv` and managed Python 3.12 into the RACoN data dir, installs `faster-whisper`,
+`neutts`, and `soundfile` into a built-in voice venv, downloads both voice models, adds
+them to the worker's serving selection, and restarts the worker service when installed.
+For gated `neutts-mini-1`, accept the HF license first and paste a read token when prompted
+(or set `HF_TOKEN`). `models pull` still invokes runtime setup automatically unless
+`RACON_VOICE_SKIP_SETUP=1`. Set `RACON_VOICE_PYTHON` to use a custom interpreter/venv;
+`RACON_VOICE_USE_SYSTEM_PYTHON=1` forces the legacy system-Python venv path.
 Serving voice models advertises `voice_stt` / `voice_tts` features so the coordinator routes
 web-chat voice tasks to active voice-capable workers; the chat server falls back to its own
 local models when no voice worker is active/free. Voice models are excluded from chat/OpenAI
@@ -272,7 +277,7 @@ npm pack ./apps/cli --pack-destination downloads
 npm publish ./apps/cli --access public
 ```
 
-This produces `downloads/metademic-racon-<version>.tgz` (1.8.1 currently). Update the Homebrew
+This produces `downloads/metademic-racon-<version>.tgz` (1.8.2 currently). Update the Homebrew
 formula SHA-256 and the website CLI install command when the version bumps. Verify the tarball
 installs cleanly before publishing. Never include `chat.env`, `client.json`, or API keys in the
 package. Publishing to npm requires access to the `@metademic` scope plus either account 2FA

@@ -1,4 +1,4 @@
-# RACoN CLI (Current — 1.8.1)
+# RACoN CLI (Current — 1.8.2)
 
 **Updated:** 2026-12-16
 For research agents: [`../../AGENTS.md`](../../AGENTS.md), [`../../COLLABORATOR.md`](../../COLLABORATOR.md),
@@ -94,16 +94,21 @@ voice tasks to an active free voice worker and falls back to the RACoN chat serv
 is available.
 
 ```sh
-racon-cli voice setup                         # creates ~/.local/share/RACoN/voice-venv and installs deps
-racon-cli models pull faster-whisper-small    # public model download + selects for serving
-HF_TOKEN=hf_... racon-cli models pull neutts-mini-1   # accept NeuTTS Mini 1 license on HF first
-racon-cli models serve faster-whisper-small neutts-mini-1
-racon-cli service restart
+racon-cli voice setup     # portable Python + packages + both models + serving + worker restart
+racon-cli voice status
 ```
 
-`models pull` prepares the Python voice runtime automatically unless
-`RACON_VOICE_SKIP_SETUP=1`; `racon-cli voice setup` does it explicitly. Voice models are
-stored in `<model-dir>/<model-id>/` and are excluded from chat/OpenAI model lists.
+`voice setup` is self-contained and needs **no system Python**: it downloads portable `uv`,
+installs managed Python 3.12 + `faster-whisper`/`neutts`/`soundfile` under the RACoN data
+dir, downloads both voice models (`faster-whisper-small` public, `neutts-mini-1` gated),
+adds them to the worker's serving selection, and restarts the worker service if installed.
+For NeuTTS Mini 1, accept its Hugging Face license first and paste a read token when
+prompted (or set `HF_TOKEN` in the environment). Its CPU runtime needs AVX2 on Intel/AMD.
+
+`RACON_VOICE_PYTHON` overrides the interpreter; `RACON_VOICE_USE_SYSTEM_PYTHON=1` forces
+the old system-Python venv path. `models pull` still works separately and auto-prepares
+the runtime unless `RACON_VOICE_SKIP_SETUP=1`. Voice models are stored in
+`<model-dir>/<model-id>/` and are excluded from chat/OpenAI model lists.
 
 Tools: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`.
 Writes/edits/commands require approval; reads are automatic inside the workspace. `/task`

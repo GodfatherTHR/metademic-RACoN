@@ -202,7 +202,7 @@
               <div class="view-panel" id="panel-chat">
                 <div class="panel-head"><span>racon-cli</span><span>chat</span></div>
                 <pre class="term"><b>$ racon-cli</b>
-RACoN 1.8.1  network  racon  tools on
+RACoN 1.8.2  network  racon  tools on
 you&gt; plan a todo app with tests
 RACoN  routing to 2 workers
   task 1  scaffold   node-cpu  done
@@ -270,24 +270,19 @@ log         worker-service.log</pre>
           <article class="voice-card voice-card--setup">
             <div class="artifact-top">
               <h3>Serve voice from a worker</h3>
-              <span class="artifact-badge">CLI 1.8.1+</span>
+              <span class="artifact-badge">CLI 1.8.2+</span>
             </div>
-            <p class="artifact-meta">Workers download both models locally and advertise <code>voice_stt</code> / <code>voice_tts</code> to the coordinator. The coordinator routes voice tasks to an active, free voice worker.</p>
+            <p class="artifact-meta">One command installs a built-in portable Python (no system Python needed), the voice packages and both models, selects them for serving, and restarts the worker.</p>
             <div class="code-well">
               <div class="code-head">
                 <span>terminal</span>
                 <button class="copy-btn" type="button" data-copy-target="voice-setup">Copy</button>
               </div>
-              <pre><code id="voice-setup">npm install -g @metademic/racon@1.8.1
+              <pre><code id="voice-setup">npm install -g @metademic/racon@1.8.2
 racon-cli voice setup
-racon-cli models pull faster-whisper-small
-# accept NeuTTS Mini 1 license on Hugging Face and set HF_TOKEN first
-racon-cli models pull neutts-mini-1
-racon-cli models serve faster-whisper-small neutts-mini-1
-racon-cli service restart
 racon-cli voice status</code></pre>
             </div>
-            <p class="note voice-note">NeuTTS Mini 1 is gated on Hugging Face: accept its license, then set <code>HF_TOKEN</code> for the pull (Linux/macOS: <code>export HF_TOKEN=hf_...</code>; Windows PowerShell: <code>$env:HF_TOKEN = "hf_..."</code>). Its CPU runtime needs AVX2 on Intel/AMD. Docs: <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/docs/WEB_CHAT.md">voice chat &amp; worker setup</a>.</p>
+            <p class="note voice-note"><code>voice setup</code> prompts for your Hugging Face read token for gated NeuTTS Mini 1 after you accept its license (or set <code>HF_TOKEN</code> first: Linux/macOS <code>export HF_TOKEN=hf_...</code>; Windows PowerShell <code>$env:HF_TOKEN = "hf_..."</code>). NeuTTS’s CPU runtime needs AVX2 on Intel/AMD. Docs: <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/docs/WEB_CHAT.md">voice chat &amp; worker setup</a>.</p>
           </article>
         </div>
       </div>
@@ -324,8 +319,8 @@ racon-cli voice status</code></pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 1.8.1.</h2>
-          <p>Browser voice chat with worker-served STT/TTS, server fallback, and a fixed 1.8.1 npm package.</p>
+          <h2 id="release-title">Release 1.8.2.</h2>
+          <p>Self-contained one-command voice setup with portable Python, plus browser voice chat and server fallback.</p>
         </header>
 
         <table class="register register--release">
@@ -336,6 +331,10 @@ racon-cli voice status</code></pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">1.8.2 CLI</td>
+              <td data-label="What changed">Self-contained <code>racon-cli voice setup</code>: portable Python + packages + both voice models + serving selection + worker restart in one command; no system Python needed.</td>
+            </tr>
             <tr>
               <td class="num">1.8.1 CLI</td>
               <td data-label="What changed">Fixed the npm package missing <code>voice.mjs</code>, so worker installs and <code>racon-cli voice setup</code> work on Windows/Linux. 1.8.0 is deprecated.</td>

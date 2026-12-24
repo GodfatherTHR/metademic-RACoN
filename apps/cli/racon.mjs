@@ -613,21 +613,95 @@ async function runVoiceCommand(action, values, rest) {
   if (!action || action === 'status') {
     const status = voiceRuntimeStatus(env);
     const models = discoverLocalVoiceModels(env);
-    stdout.write(`Voice runtime: ${status.installed ? 'installed' : 'not installed'} (${status.python})\n`);
+    stdout.write(`Voice runtime: ${status.installed ? 'installed' : 'not installed'} (${status.managed ? 'built-in portable Python' : 'system Python'}; ${status.python})\n`);
     stdout.write(`Voice env dir: ${status.venv}\n`);
     stdout.write(`Voice models:  ${models.length ? models.map(model => `${model.id} (${formatBytes(model.sizeBytes)})`).join(', ') : 'none'}\n`);
-    stdout.write('\nInstall runtime: racon-cli voice setup\n');
-    stdout.write('Download models: racon-cli models pull faster-whisper-small\n');
-    stdout.write('                 racon-cli models pull neutts-mini-1  (needs HF_TOKEN + accepted license)\n');
-    stdout.write('Serve on this PC: racon-cli models serve faster-whisper-small neutts-mini-1\n');
+    stdout.write('\nOne-command setup: racon-cli voice setup\n');
+    stdout.write('  Installs portable Python + packages, downloads both voice models, selects them, restarts the worker.\n');
+    stdout.write('Models: faster-whisper-small (public), neutts-mini-1 (HF license + HF_TOKEN).\n');
     return;
   }
   if (action === 'setup' || action === 'install') {
-    const status = await ensureVoiceRuntime(env, {
-      onStatus: message => stdout.write(`${message}\n`)
-    });
-    stdout.write(`Voice runtime ready: ${status.python}\n`);
-    stdout.write(`Voice models installed: ${status.models.length ? status.models.join(', ') : 'none yet'}\n`);
+    const onStatus = message => stdout.write(`${message}\n`);
+    let status = await ensureVoiceRuntime(env, { onStatus });
+    stdout.write(`Voice runtime ready: ${status.python}${status.managed ? ' (built-in portable Python)' : ''}\n`);
+
+    const catalog = (await loadCatalog(null, { signal: AbortSignal.timeout(20000) })).catalog;
+    let hfToken = String(
+      env.HF_TOKEN || env.HUGGING_FACE_HUB_TOKEN || env.HUGGINGFACE_HUB_TOKEN || ''
+    ).trim();
+    const missing = [];
+    for (const modelId of Object.keys(VOICE_MODEL_SPECS)) {
+      const spec = VOICE_MODEL_SPECS[modelId];
+      if (discoverLocalVoiceModels(env).some(model => model.id === modelId)) {
+        stdout.write(`${spec.label} already installed.\n`);
+        continue;
+      }
+      if (modelId === 'neutts-mini-1' && !hfToken) {
+        stdout.write(
+          'NeuTTS Mini 1 is gated on Hugging Face. Accept the license at ' +
+          'https://huggingface.co/neuphonic/neutts-mini-1 first.\n'
+        );
+        if (stdin.isTTY) {
+          try {
+            hfToken = (await readSecretFromStdin(
+              'Paste HF read token (hf_..., blank to skip NeuTTS TTS): '
+            )).trim();
+          } catch (error) {
+            hfToken = '';
+          }
+        }
+        if (!hfToken) {
+          stderr.write(
+            `Skipping ${spec.label}: set HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) and rerun "racon-cli voice setup".\n`
+          );
+          missing.push(modelId);
+          continue;
+        }
+      }
+      const progress = formatProgress();
+      try {
+        await pullCatalogModel({
+          modelId,
+          env: hfToken ? { ...env, HF_TOKEN: hfToken } : env,
+          catalog,
+          markServing: false,
+          onStatus,
+          onProgress: event => progress.update(event),
+          signal: AbortSignal.timeout(45 * 60 * 1000)
+        });
+        progress.done();
+        stdout.write(`Downloaded ${spec.label}.\n`);
+      } catch (error) {
+        progress.done();
+        stderr.write(`Could not download ${modelId}: ${error.message}\n`);
+        missing.push(modelId);
+      }
+    }
+
+    const installed = discoverLocalVoiceModels(env).map(model => model.id);
+    if (installed.length) {
+      const current = servingModelIds(env);
+      if (current.length) {
+        const next = [...new Set([...current, ...installed])];
+        setServingModels(next, env);
+        stdout.write(`Serving model(s): ${next.join(', ')}\n`);
+      } else {
+        stdout.write('Serving selection: all local models (voice models included automatically).\n');
+      }
+    }
+    const restarted = await restartWorkerIfInstalled();
+    if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+    stdout.write(`Voice models installed: ${installed.length ? installed.join(', ') : 'none'}\n`);
+    if (missing.length) {
+      stderr.write(
+        `Voice setup incomplete; missing: ${missing.join(', ')}. ` +
+        'Install them, then run "racon-cli service restart".\n'
+      );
+      process.exitCode = 1;
+      return;
+    }
+    stdout.write('Voice setup complete. Open https://racon.metademic.org/chat and use the microphone / Speak toggle.\n');
     return;
   }
   throw new Error('Usage: racon-cli voice [setup|status]');

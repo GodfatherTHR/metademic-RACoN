@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,14 @@ export const VOICE_MODEL_SPECS = {
 export const VOICE_MODEL_IDS = Object.keys(VOICE_MODEL_SPECS);
 const RUNTIME_MARKER = '.racon-voice-runtime-v1';
 const SCRIPT_PATH = fileURLToPath(new URL('./scripts/voice_runtime.py', import.meta.url));
+const UV_VERSION = '0.14.0';
+const UV_RELEASE_BASE = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}`;
+const VOICE_PACKAGES = [
+  'faster-whisper>=1.2.0,<2.0.0',
+  'av>=11,<19',
+  'neutts>=2.0.0,<3.0.0',
+  'soundfile>=0.13.1'
+];
 
 export function isVoiceModelId(value) {
   return Object.prototype.hasOwnProperty.call(VOICE_MODEL_SPECS, String(value || '').trim().toLowerCase());
@@ -106,9 +115,219 @@ export function voiceRuntimeStatus(env = process.env) {
   return {
     venv,
     python,
+    managed: existsSync(join(voiceDataDir(env), 'voice-python')),
     installed: existsSync(join(venv, RUNTIME_MARKER)) && existsSync(python),
     models: discoverLocalVoiceModels(env).map(model => model.id)
   };
+}
+
+function uvAssetForPlatform() {
+  const platform = process.platform;
+  const arch = process.arch;
+  let target = '';
+  if (platform === 'win32') {
+    target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  } else if (platform === 'linux') {
+    target = arch === 'arm64' ? 'aarch64-unknown-linux-gnu' : 'x86_64-unknown-linux-gnu';
+  } else if (platform === 'darwin') {
+    target = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+  } else {
+    throw new Error(`Portable Python runtime is not available for ${platform}/${arch}.`);
+  }
+  const extension = platform === 'win32' ? 'zip' : 'tar.gz';
+  const name = `uv-${target}.${extension}`;
+  return {
+    name,
+    url: `${UV_RELEASE_BASE}/${name}`,
+    checksumUrl: `${UV_RELEASE_BASE}/${name}.sha256`,
+    archiveType: platform === 'win32' ? 'zip' : 'tar'
+  };
+}
+
+function findFileRecursive(directory, filename) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return '';
+  }
+  for (const entry of entries) {
+    const full = join(directory, entry.name);
+    if (entry.isFile() && entry.name === filename) return full;
+    if (entry.isDirectory()) {
+      const found = findFileRecursive(full, filename);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
+async function fetchBuffer(url, { signal, fetchImpl = globalThis.fetch } = {}) {
+  const timeout = AbortSignal.timeout(180000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetchImpl(url, { redirect: 'follow', signal: combined });
+  if (!response.ok) throw new Error(`Download failed: HTTP ${response.status} from ${url}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function fetchText(url, { signal, fetchImpl = globalThis.fetch } = {}) {
+  const timeout = AbortSignal.timeout(60000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetchImpl(url, { redirect: 'follow', signal: combined });
+  if (!response.ok) throw new Error(`Download failed: HTTP ${response.status} from ${url}`);
+  return await response.text();
+}
+
+async function ensureUv(env, { onStatus, signal, spawnImpl, fetchImpl } = {}) {
+  const toolRoot = join(voiceDataDir(env), 'tools', `uv-${UV_VERSION}`);
+  const binaryName = process.platform === 'win32' ? 'uv.exe' : 'uv';
+  const existing = existsSync(toolRoot) ? findFileRecursive(toolRoot, binaryName) : '';
+  if (existing) return existing;
+
+  const asset = uvAssetForPlatform();
+  mkdirSync(toolRoot, { recursive: true });
+  onStatus?.(`Downloading portable Python tooling (uv ${UV_VERSION})...`);
+  const checksumText = await fetchText(asset.checksumUrl, { signal, fetchImpl });
+  const expected = checksumText.trim().split(/\s+/)[0].toLowerCase();
+  const archive = await fetchBuffer(asset.url, { signal, fetchImpl });
+  const actual = createHash('sha256').update(archive).digest('hex');
+  if (expected && actual !== expected) {
+    rmSync(toolRoot, { recursive: true, force: true });
+    throw new Error(`uv download checksum mismatch (expected ${expected}, got ${actual}).`);
+  }
+  const archivePath = join(toolRoot, asset.name);
+  const extractDir = join(toolRoot, 'extracted');
+  writeFileSync(archivePath, archive, { mode: 0o600 });
+  mkdirSync(extractDir, { recursive: true });
+  if (asset.archiveType === 'zip') {
+    try {
+      await runProcess('tar', ['-xf', archivePath, '-C', extractDir], {
+        env,
+        signal,
+        spawnImpl,
+        timeoutMs: 120000
+      });
+    } catch {
+      const escapedArchive = archivePath.replace(/'/g, "''");
+      const escapedDest = extractDir.replace(/'/g, "''");
+      await runProcess(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedDest}' -Force`
+        ],
+        { env, signal, spawnImpl, timeoutMs: 120000 }
+      );
+    }
+  } else {
+    await runProcess('tar', ['-xzf', archivePath, '-C', extractDir], {
+      env,
+      signal,
+      spawnImpl,
+      timeoutMs: 120000
+    });
+  }
+  rmSync(archivePath, { force: true });
+  const binary = findFileRecursive(extractDir, binaryName);
+  if (!binary) {
+    rmSync(toolRoot, { recursive: true, force: true });
+    throw new Error('uv binary was not found after extracting the portable toolchain.');
+  }
+  if (process.platform !== 'win32') {
+    try { chmodSync(binary, 0o755); } catch { /* ignore */ }
+  }
+  return binary;
+}
+
+function managedPythonEnvironment(env) {
+  const base = voiceDataDir(env);
+  const pythonDir = join(base, 'voice-python');
+  return {
+    ...env,
+    UV_PYTHON_INSTALL_DIR: pythonDir,
+    UV_PYTHON_BIN_DIR: join(pythonDir, 'bin'),
+    UV_CACHE_DIR: join(base, 'voice-uv-cache'),
+    UV_NO_CONFIG: '1',
+    UV_NO_MODIFY_PATH: '1'
+  };
+}
+
+async function ensureManagedVoiceRuntime(env, { onStatus, signal, spawnImpl, fetchImpl } = {}) {
+  const uv = await ensureUv(env, { onStatus, signal, spawnImpl, fetchImpl });
+  const uvEnv = managedPythonEnvironment(env);
+  onStatus?.('Installing portable Python 3.12 (no system Python required)...');
+  await runProcess(uv, ['python', 'install', '3.12'], {
+    env: uvEnv,
+    signal,
+    spawnImpl,
+    timeoutMs: 600000
+  });
+  const found = await runProcess(uv, ['python', 'find', '3.12'], {
+    env: uvEnv,
+    signal,
+    spawnImpl,
+    timeoutMs: 120000
+  });
+  const managedPython = found.stdout.trim().split(/\r?\n/).filter(Boolean).pop() || '';
+  if (!managedPython || !existsSync(managedPython)) {
+    throw new Error('Portable Python 3.12 could not be resolved after installation.');
+  }
+  const venv = voiceVenvDirectory(env);
+  rmSync(venv, { recursive: true, force: true });
+  onStatus?.(`Creating portable voice Python environment at ${venv}...`);
+  await runProcess(uv, ['venv', '--python', managedPython, venv], {
+    env: uvEnv,
+    signal,
+    spawnImpl,
+    timeoutMs: 180000
+  });
+  const venvPython = process.platform === 'win32'
+    ? join(venv, 'Scripts', 'python.exe')
+    : join(venv, 'bin', 'python');
+  if (!existsSync(venvPython)) {
+    throw new Error(`Portable Python env was created but ${venvPython} is missing.`);
+  }
+  onStatus?.('Installing faster-whisper, NeutTTS and soundfile into the built-in voice environment...');
+  await runProcess(
+    uv,
+    ['pip', 'install', '--python', venvPython, ...VOICE_PACKAGES],
+    { env: uvEnv, signal, spawnImpl, timeoutMs: 900000 }
+  );
+  writeFileSync(
+    join(venv, RUNTIME_MARKER),
+    `${new Date().toISOString()}\nmanaged-python=${managedPython}\nuv=${UV_VERSION}\n`
+  );
+  onStatus?.('Built-in voice runtime installed.');
+  return voiceRuntimeStatus(env);
+}
+
+async function ensureSystemVoiceRuntime(env, { onStatus, signal, spawnImpl } = {}) {
+  const venv = voiceVenvDirectory(env);
+  const bootstrap = env.RACON_VOICE_BOOTSTRAP_PYTHON
+    || (process.platform === 'win32' ? 'python' : 'python3');
+  onStatus?.(`Creating voice Python environment with system Python at ${venv}...`);
+  await runProcess(bootstrap, ['-m', 'venv', venv], { env, signal, spawnImpl, timeoutMs: 180000 });
+  const venvPython = process.platform === 'win32'
+    ? join(venv, 'Scripts', 'python.exe')
+    : join(venv, 'bin', 'python');
+  onStatus?.('Installing faster-whisper, NeutTTS and soundfile (this can take a few minutes)...');
+  await runProcess(
+    venvPython,
+    ['-m', 'pip', 'install', '--upgrade', 'pip'],
+    { env, signal, spawnImpl, timeoutMs: 180000 }
+  );
+  await runProcess(
+    venvPython,
+    ['-m', 'pip', 'install', ...VOICE_PACKAGES],
+    { env, signal, spawnImpl, timeoutMs: 900000 }
+  );
+  writeFileSync(join(venv, RUNTIME_MARKER), `${new Date().toISOString()}\nsystem-python\n`);
+  onStatus?.('Voice runtime installed.');
+  return voiceRuntimeStatus(env);
 }
 
 function runProcess(command, args, { env = process.env, signal, spawnImpl = nodeSpawn, timeoutMs = 300000 } = {}) {
@@ -153,7 +372,10 @@ function runProcess(command, args, { env = process.env, signal, spawnImpl = node
   });
 }
 
-export async function ensureVoiceRuntime(env = process.env, { onStatus, signal, spawnImpl = nodeSpawn } = {}) {
+export async function ensureVoiceRuntime(
+  env = process.env,
+  { onStatus, signal, spawnImpl = nodeSpawn, fetchImpl = globalThis.fetch } = {}
+) {
   const venv = voiceVenvDirectory(env);
   const python = voicePythonPath(env);
   const marker = join(venv, RUNTIME_MARKER);
@@ -161,34 +383,25 @@ export async function ensureVoiceRuntime(env = process.env, { onStatus, signal, 
     onStatus?.('Voice runtime already installed.');
     return voiceRuntimeStatus(env);
   }
-  const bootstrap = env.RACON_VOICE_BOOTSTRAP_PYTHON
-    || (process.platform === 'win32' ? 'python' : 'python3');
   mkdirSync(voiceDataDir(env), { recursive: true });
-  onStatus?.(`Creating voice Python environment at ${venv}...`);
-  await runProcess(bootstrap, ['-m', 'venv', venv], { env, signal, spawnImpl, timeoutMs: 180000 });
-  const venvPython = process.platform === 'win32'
-    ? join(venv, 'Scripts', 'python.exe')
-    : join(venv, 'bin', 'python');
-  onStatus?.('Installing faster-whisper, neutts and soundfile (this can take a few minutes)...');
-  await runProcess(
-    venvPython,
-    ['-m', 'pip', 'install', '--upgrade', 'pip'],
-    { env, signal, spawnImpl, timeoutMs: 180000 }
-  );
-  await runProcess(
-    venvPython,
-    [
-      '-m', 'pip', 'install',
-      'faster-whisper>=1.2.0,<2.0.0',
-      'av>=11,<19',
-      'neutts>=2.0.0,<3.0.0',
-      'soundfile>=0.13.1'
-    ],
-    { env, signal, spawnImpl, timeoutMs: 900000 }
-  );
-  writeFileSync(marker, `${new Date().toISOString()}\n`);
-  onStatus?.('Voice runtime installed.');
-  return voiceRuntimeStatus(env);
+  const explicitSystem = Boolean(env.RACON_VOICE_BOOTSTRAP_PYTHON)
+    || ['1', 'true', 'yes'].includes(String(env.RACON_VOICE_USE_SYSTEM_PYTHON || '').toLowerCase());
+  if (explicitSystem) {
+    return ensureSystemVoiceRuntime(env, { onStatus, signal, spawnImpl });
+  }
+  try {
+    return await ensureManagedVoiceRuntime(env, { onStatus, signal, spawnImpl, fetchImpl });
+  } catch (managedError) {
+    onStatus?.(`Portable Python setup failed (${managedError.message}); trying system Python...`);
+    try {
+      return await ensureSystemVoiceRuntime(env, { onStatus, signal, spawnImpl });
+    } catch (systemError) {
+      throw new Error(
+        `Could not set up the built-in voice runtime: ${managedError.message}. ` +
+        `System Python fallback also failed: ${systemError.message}`
+      );
+    }
+  }
 }
 
 function extensionForMime(mime) {

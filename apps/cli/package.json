@@ -1,6 +1,6 @@
 {
   "name": "@metademic/racon",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "RACoN terminal coding agent, streaming inference client, and distributed worker",
   "license": "Apache-2.0",
   "type": "module",
