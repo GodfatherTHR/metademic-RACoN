@@ -57,6 +57,30 @@ login stays available, and pre-login guest chats are carried into the account.
 The Google button only appears when both client ID and secret are configured. Routes:
 `/chat/api/auth/google/start` and `/chat/api/auth/google/callback`.
 
+### Desktop app sign-in (Google device authorization)
+
+RACoN Desktop reuses the same Google OAuth web client — no extra Google Cloud redirect URI
+is needed. The app calls `POST /chat/api/auth/device/start` with its device name/platform,
+then opens the returned `https://racon.metademic.org/chat/device?code=...` page in the system
+browser. That page uses the existing Google flow (with a validated same-origin `next` path)
+and asks the signed-in user to approve the computer. The app polls
+`POST /chat/api/auth/device/poll` with the secret `device_code`; on approval the server issues
+a new `rk_...` API key (replacing any active key on the account), records a desktop device,
+and the app saves `cli-auth.json` + `desktop-auth.json`. `POST /chat/api/auth/device/revoke`
+(authenticated by that API key) revokes it on sign-out.
+
+PostgreSQL adds `web_chat_device_auth` (hashed device codes, user codes, status, expiry,
+approval/consume timestamps, device metadata) and `web_chat_desktop_devices` (account-linked
+installs). Workers include the saved `rk_` key as `account_token` during enrollment; the
+coordinator verifies it against `api_keys` + `web_chat_users` and stores verified owner
+identity on `nodes` (`owner_user_id`, `owner_email`, `owner_display_name`, `owner_avatar_url`,
+`owner_provider`, `owner_linked_at`). Admin APIs show the owner on workers and the admin
+world map; public world-map payloads strip it.
+
+Routes: `POST /chat/api/auth/device/start`, `GET /chat/api/auth/device/info`,
+`POST /chat/api/auth/device/approve`, `POST /chat/api/auth/device/poll`,
+`POST /chat/api/auth/device/revoke`, and page `GET /chat/device`.
+
 ## Profile API keys (`/chat/profile`)
 
 Signed-in users manage `racon-cli` inference keys at `/chat/profile` (also linked from the
@@ -185,9 +209,19 @@ toggle that always starts **Off** on page load (plus a manual **Speak** button o
 messages).
 
 - **STT:** browser records an audio clip and posts it to `/chat/api/voice/transcribe`;
-  the transcript fills the composer and sends as the next chat message.
+  the composer shows a clear voice stage (listening with timer, Stop & send / Cancel,
+  transcribing, then thinking), fills the composer, and sends as the next chat message.
+- **Mic replies auto-speak:** any message sent from the microphone automatically plays
+  the assistant reply aloud, even when **Speak: On / Off** is Off. The toggle still starts
+  Off and only enables auto-speak for typed replies when pressed.
 - **TTS:** `/chat/api/voice/speak` returns WAV audio for the assistant reply, played in
-  the browser.
+  the browser. Generated audio is cached twice: server memory+disk LRU
+  (`RACON_CHAT_VOICE_CACHE_DIR`) keyed by normalized text/voice/language/model, and
+  browser-side per answer. Replaying an answer never re-runs speech synthesis; the
+  message button becomes **Replay**, and concurrent identical requests are deduplicated.
+  Responses include `X-RACoN-Voice-Cache: hit|miss` and `Cache-Control: private, max-age=86400`.
+- **Voice UI:** the thinking indicator includes motion and the mobile voice stage has
+  larger touch controls and animated waveform/sheen states (reduced-motion respected).
 - **Worker-first routing:** the chat calls the coordinator voice bridge
   (`/api/v1/network/voice/transcribe` and `/speak`). Coordinator picks an active, free
   worker advertising `voice_stt` + `faster-whisper-small` or `voice_tts` +
@@ -209,9 +243,10 @@ messages).
   `audio`), `POST /chat/api/voice/speak` (`{"text": ...}`).
 - Configuration: `RACON_CHAT_VOICE_ENABLED`, `RACON_CHAT_VOICE_STT_MODEL`,
   `RACON_CHAT_VOICE_TTS_MODEL`, `RACON_CHAT_VOICE_MODEL_DIR`,
-  `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,
-  `RACON_CHAT_VOICE_TTS_VOICE`, `RACON_CHAT_VOICE_TTS_LANGUAGE`,
-  `RACON_CHAT_VOICE_WORKER_TIMEOUT`, `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
+  `RACON_CHAT_VOICE_CACHE_DIR`, `RACON_CHAT_VOICE_MAX_AUDIO_MB`,
+  `RACON_CHAT_VOICE_MAX_TEXT_CHARS`, `RACON_CHAT_VOICE_TTS_VOICE`,
+  `RACON_CHAT_VOICE_TTS_LANGUAGE`, `RACON_CHAT_VOICE_WORKER_TIMEOUT`,
+  `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
 - CLI workers can install everything with one command: `racon-cli voice setup` downloads
   portable Python (no system Python needed), packages, and both voice models, selects them
   for serving, and restarts the worker. After accepting the NeuTTS license, provide a read

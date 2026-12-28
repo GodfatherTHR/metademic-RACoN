@@ -49,36 +49,38 @@ def _mirror_node(
     caps: Any,
     models: Optional[list[str]] = None,
     features: Optional[list[str]] = None,
+    owner: Optional[dict[str, Any]] = None,
 ) -> None:
     """Persist the enrolled node so the admin dashboard survives coordinator restarts."""
     try:
         db = get_database()
-        db.upsert_node(
-            {
-                "id": node_id,
-                "name": f"{caps.os_name or 'Worker'} · {node_id[:12]}",
-                "is_local": False,
-                "status": status_value,
-                "host": _client_host(request),
-                "port": 8765,
+        payload: dict[str, Any] = {
+            "id": node_id,
+            "name": f"{caps.os_name or 'Worker'} · {node_id[:12]}",
+            "is_local": False,
+            "status": status_value,
+            "host": _client_host(request),
+            "port": 8765,
+            "ram_total_mb": float(caps.ram_total_mb or 0),
+            "ram_available_mb": float(caps.ram_available_mb or 0),
+            "capabilities": {
+                "cpu_name": caps.cpu_name,
+                "cpu_logical_count": caps.cpu_cores,
                 "ram_total_mb": float(caps.ram_total_mb or 0),
                 "ram_available_mb": float(caps.ram_available_mb or 0),
-                "capabilities": {
-                    "cpu_name": caps.cpu_name,
-                    "cpu_logical_count": caps.cpu_cores,
-                    "ram_total_mb": float(caps.ram_total_mb or 0),
-                    "ram_available_mb": float(caps.ram_available_mb or 0),
-                    "gpu": {"name": caps.gpu_name} if caps.gpu_name else {},
-                    "gpu_name": caps.gpu_name,
-                    "gpu_vram_mb": caps.gpu_vram_mb,
-                    "runtimes": list(caps.runtimes or []),
-                    "rpc_endpoint": caps.rpc_endpoint,
-                    "os": caps.os_name,
-                    "models": list(models or []),
-                    "features": list(features or []),
-                },
-            }
-        )
+                "gpu": {"name": caps.gpu_name} if caps.gpu_name else {},
+                "gpu_name": caps.gpu_name,
+                "gpu_vram_mb": caps.gpu_vram_mb,
+                "runtimes": list(caps.runtimes or []),
+                "rpc_endpoint": caps.rpc_endpoint,
+                "os": caps.os_name,
+                "models": list(models or []),
+                "features": list(features or []),
+            },
+        }
+        if owner:
+            payload["owner"] = owner
+        db.upsert_node(payload)
     except Exception as exc:  # a mirror failure must never reject a valid worker
         logger.warning("Could not mirror node %s into the database: %s", node_id, exc)
 
@@ -122,8 +124,20 @@ async def enroll_worker(req: EnrollmentRequest, request: Request) -> EnrollmentR
         is_valid = True
         used_join_code = True
 
+    owner: Optional[dict[str, Any]] = None
+    if req.account_token:
+        try:
+            from ..network.account_identity import resolve_account_token
+
+            owner = resolve_account_token(req.account_token)
+        except Exception as exc:  # identity linking must not reject a valid worker
+            logger.debug("Could not resolve worker account token: %s", exc)
+            owner = None
+    if req.account_token and owner is None:
+        logger.info("Enrollment for %s presented an unverified account token", req.node_id)
+
     resp = state.registry.register_node(
-        req, is_invite_valid=is_valid, auto_approve=state.auto_approve
+        req, is_invite_valid=is_valid, auto_approve=state.auto_approve, owner=owner
     )
 
     if used_join_code and resp.status == "approved":
@@ -152,6 +166,7 @@ async def enroll_worker(req: EnrollmentRequest, request: Request) -> EnrollmentR
         caps=req.capabilities,
         models=req.models,
         features=req.features,
+        owner=owner,
     )
 
     try:
@@ -174,6 +189,7 @@ async def enroll_worker(req: EnrollmentRequest, request: Request) -> EnrollmentR
                 "rpc_endpoint": req.capabilities.rpc_endpoint,
                 "models": list(req.models),
                 "features": list(req.features),
+                **({"owner_user_id": owner["user_id"]} if owner else {}),
             },
         )
     except Exception as exc:

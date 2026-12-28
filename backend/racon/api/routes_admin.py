@@ -82,6 +82,21 @@ def _short_os(value: Any) -> str:
     return text[:24] or "Unknown"
 
 
+def _record_owner(record: Any, fallback: Any = None) -> Optional[dict[str, Any]]:
+    user_id = getattr(record, "owner_user_id", None)
+    email = getattr(record, "owner_email", None)
+    if user_id or email:
+        return {
+            "user_id": user_id or "",
+            "email": email or "",
+            "display_name": getattr(record, "owner_display_name", "") or "",
+            "avatar_url": getattr(record, "owner_avatar_url", "") or "",
+            "provider": getattr(record, "owner_provider", "") or "",
+            "linked_at": _iso(getattr(record, "owner_linked_at", None)),
+        }
+    return fallback if isinstance(fallback, dict) else None
+
+
 def _merge_nodes() -> list[dict[str, Any]]:
     """Merge the live coordinator registry with the persisted node table."""
     state = get_coordinator_state()
@@ -154,6 +169,7 @@ def _merge_nodes() -> list[dict[str, Any]]:
             "model_swaps": int(getattr(record, "model_swaps", 0) or 0),
             "features": list(record.features or []),
             "active_tasks": list(record.active_tasks or []),
+            "owner": _record_owner(record, node.get("owner")),
             "simulated": bool(caps.is_simulated),
         }
 
@@ -199,6 +215,7 @@ def _merge_nodes() -> list[dict[str, Any]]:
             "models": caps.get("models", []),
             "features": caps.get("features", []),
             "active_tasks": [],
+            "owner": node.get("owner"),
             "simulated": False,
         }
 
@@ -245,6 +262,8 @@ def admin_overview() -> dict[str, Any]:
             "approved": sum(1 for node in workers if node.get("trust_state") == "approved"),
             "pending": sum(1 for node in workers if node.get("trust_state") == "pending"),
             "offline": sum(1 for node in workers if not node.get("online")),
+            "identified": sum(1 for node in workers if node.get("owner")),
+            "unidentified": sum(1 for node in workers if not node.get("owner")),
         },
         "scheduler": {
             "jobs_total": len(jobs),
@@ -386,6 +405,7 @@ async def build_world_map_payload(
             "active_tasks": len(node.get("active_tasks") or []),
             "last_heartbeat": node.get("last_heartbeat"),
             "heartbeat_age_s": node.get("heartbeat_age_s"),
+            "owner": node.get("owner"),
             "geo": geo_info.get("geo"),
             "geo_status": geo_info.get("status") or "unresolved",
         }

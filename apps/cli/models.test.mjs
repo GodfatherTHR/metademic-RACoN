@@ -178,7 +178,12 @@ test('racon-cli setup --import selects a local GGUF and skips service with --no-
   await writeFile(source, 'setup-gguf-bytes');
   const run = args => new Promise(resolve => {
     const child = spawn(process.execPath, [bin, ...args], {
-      env: { ...env, RACON_OLLAMA_URL: 'http://127.0.0.1:9', RACON_LLAMA_SERVER: '' },
+      env: {
+        ...env,
+        RACON_OLLAMA_URL: 'http://127.0.0.1:9',
+        RACON_LLAMA_SERVER: '',
+        RACON_LLAMA_SKIP_DOWNLOAD: '1'
+      },
       timeout: 12000
     });
     let stdout = '', stderr = '';
@@ -225,7 +230,8 @@ test('racon-cli setup prefers an installed Ollama tag over an unservable local G
         RACON_WORKER_ENGINE: 'ollama',
         RACON_WORKER_ENGINE_URL: ollamaUrl,
         RACON_OLLAMA_URL: ollamaUrl,
-        RACON_LLAMA_SERVER: ''
+        RACON_LLAMA_SERVER: '',
+        RACON_LLAMA_SKIP_DOWNLOAD: '1'
       },
       timeout: 12000
     });

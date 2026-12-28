@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -344,7 +345,24 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-RACON-TOKEN", "X-API-Token", "x-api-key"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Cache-Control",
+            "X-RACON-TOKEN",
+            "X-API-Token",
+            "X-API-Key",
+            "x-api-key",
+            "X-RACoN-Device",
+            "X-Request-Id",
+        ],
+        expose_headers=[
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "Retry-After",
+            "X-RACoN-Request-Id",
+        ],
     )
 
     # Health endpoint without authentication
@@ -502,6 +520,21 @@ def create_app() -> FastAPI:
 
         return await call_next(request)
 
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        incoming = (
+            request.headers.get("x-request-id")
+            or request.headers.get("x-correlation-id")
+            or ""
+        ).strip()
+        request_id = incoming[:64] if incoming else uuid.uuid4().hex[:16]
+        request.state.request_id = request_id
+        response = await call_next(request)
+        path = _normalise_api_path(request.url.path)
+        if path.startswith("/v1") or path.startswith("/api/v1"):
+            response.headers.setdefault("X-RACoN-Request-Id", request_id)
+        return response
+
     # Global Exception Handlers
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
@@ -585,7 +618,8 @@ def create_app() -> FastAPI:
     async def unknown_v1_endpoint(rest: str):
         return _openai_error(
             404,
-            f"Unknown OpenAI-compatible endpoint '/v1/{rest}'. Use POST /v1/chat/completions.",
+            f"Unknown OpenAI-compatible endpoint '/v1/{rest}'. Use POST /v1/chat/completions, "
+            "POST /v1/completions, GET /v1/models, or GET /v1/me.",
             error_type="invalid_request_error",
             code="unknown_endpoint",
         )

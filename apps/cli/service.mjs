@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 
 export const SERVICE_TASK_NAME = 'RACoN CLI Worker';
 export const SERVICE_LABEL = 'org.metademic.racon.worker';
-const SCRIPT_PATH = fileURLToPath(new URL('./racon.mjs', import.meta.url));
+const SCRIPT_PATH = fileURLToPath(new URL('./worker-service.mjs', import.meta.url));
 
 async function run(command, args, options = {}) {
   try {
@@ -43,8 +43,8 @@ function paths() {
   const appData = process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
   return {
     dataDir,
-    script: SCRIPT_PATH,
-    node: process.execPath,
+    script: process.env.RACON_SERVICE_SCRIPT || SCRIPT_PATH,
+    node: process.env.RACON_SERVICE_NODE || process.execPath,
     log: join(dataDir, 'worker-service.log'),
     vbs: join(dataDir, 'worker-service.vbs'),
     startup: join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'RACoN CLI Worker.vbs'),

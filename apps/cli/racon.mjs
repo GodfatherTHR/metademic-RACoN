@@ -44,6 +44,7 @@ import {
   servingModelIds,
   setServingModels
 } from './worker.mjs';
+import { ensureLlamaRuntime } from './llama.mjs';
 
 const help = `Usage: racon-cli [chat|ask|models|voice|worker|service|setup|login|logout] [prompt] [options]
 
@@ -590,6 +591,27 @@ async function restartWorkerIfInstalled() {
   }
 }
 
+async function prepareLlamaRuntime(env, { quiet = false } = {}) {
+  const existing = findLlamaServer(env);
+  if (existing) return { ok: true, installed: false, path: existing };
+  const progress = formatProgress();
+  if (!quiet) stdout.write('llama.cpp runtime not found — downloading built-in llama.cpp runtime...\n');
+  try {
+    const runtime = await ensureLlamaRuntime(env, {
+      onStatus: message => { if (!quiet) stdout.write(`${message}\n`); },
+      onProgress: event => progress.update(event)
+    });
+    progress.done();
+    if (!runtime.installed) return runtime;
+    if (!quiet) stdout.write(`Built-in llama.cpp runtime ready: ${runtime.path}\n`);
+    return runtime;
+  } catch (error) {
+    progress.done();
+    stderr.write(`Built-in llama.cpp runtime could not be installed: ${error.message}\n`);
+    return { ok: false, installed: false, path: null, error: error.message };
+  }
+}
+
 async function availableLocalIds(env = process.env) {
   const gguf = discoverLocalGgufModels(env).map(model => ({
     id: model.id,
@@ -756,11 +778,9 @@ async function runModelsCommand(action, values, rest) {
   if (action === 'import') {
     const source = rest[0];
     if (!source) throw new Error('Usage: racon-cli models import <path-to-gguf>');
-    if (!findLlamaServer(env)) {
-      stderr.write('Note: llama-server was not found. Install llama.cpp so this GGUF can actually serve inference.\n');
-    }
     const result = importLocalGgufModel(source, env);
     stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
+    await prepareLlamaRuntime(env);
     stdout.write(`Now serving: ${result.id}\n`);
     const restarted = await restartWorkerIfInstalled();
     if (restarted?.ok) stdout.write(`${restarted.message}\n`);
@@ -796,7 +816,10 @@ async function runModelsCommand(action, values, rest) {
     stdout.write(`Data dir:   ${status.dataDir}\n`);
     stdout.write(`Model dir:  ${status.modelDir}\n`);
     stdout.write(`Serving:    ${serving.length ? serving.join(', ') : 'all available models (none selected)'}\n`);
-    stdout.write(`llama.cpp:  ${status.llamaServer || 'llama-server not found'}\n`);
+    stdout.write(
+      `llama.cpp:  ${status.llamaServer || 'llama-server not found'}` +
+      `${status.llamaRuntime?.managed ? ` (built-in ${status.llamaRuntime.tag || 'runtime'})` : ''}\n`
+    );
     stdout.write(`Ollama:     ${status.ollamaUrl} (${tags.length ? `${tags.length} tag(s)` : (await ollamaReachable(env) ? 'running, no models' : 'not reachable')})\n`);
     if (status.models.length) {
       stdout.write('\nLocal GGUF models:\n');
@@ -878,11 +901,11 @@ async function runModelsCommand(action, values, rest) {
         await restartWorkerIfInstalled();
         return;
       }
-      if (!picked.toLowerCase().includes(':') && !findLlamaServer(env) && localOptions.some(item => item.id === picked && item.kind === 'gguf')) {
-        stderr.write(`Warning: ${picked} is a GGUF file but llama-server was not found. Install llama.cpp so the worker can serve it.\n`);
-      }
       const pickedLocal = discoverLocalGgufModels(env).find(model => model.id === picked);
-      if (pickedLocal) ensureLocalGgufInModelDir(pickedLocal.path, env);
+      if (pickedLocal) {
+        ensureLocalGgufInModelDir(pickedLocal.path, env);
+        if (!findLlamaServer(env)) await prepareLlamaRuntime(env);
+      }
       setServingModels([picked], env);
       stdout.write(`Serving model(s): ${picked}\n`);
       const restarted = await restartWorkerIfInstalled();
@@ -899,6 +922,9 @@ async function runModelsCommand(action, values, rest) {
       const pickedLocal = discoverLocalGgufModels(env).find(model => model.id === canonical);
       if (pickedLocal) ensureLocalGgufInModelDir(pickedLocal.path, env);
       if (!selected.includes(canonical)) selected.push(canonical);
+    }
+    if (selected.some(id => discoverLocalGgufModels(env).some(model => model.id === id)) && !findLlamaServer(env)) {
+      await prepareLlamaRuntime(env);
     }
     setServingModels(selected, env);
     stdout.write(`Serving model(s): ${selected.join(', ')}\n`);
@@ -958,7 +984,7 @@ async function runModelsCommand(action, values, rest) {
         stdout.write(`Serve with: racon-cli models serve ${result.modelId}\n`);
         stdout.write(`Task type: ${spec?.voiceKind === 'stt' ? 'STT (speech-to-text)' : 'TTS (text-to-speech)'}\n`);
       } else if (result.engine !== 'ollama' && !findLlamaServer(env) && !(await ollamaReachable(env))) {
-        stderr.write('Note: llama-server was not found. Install Ollama (https://ollama.com) or llama.cpp so this PC can serve inference.\n');
+        await prepareLlamaRuntime(env);
       }
       const restarted = await restartWorkerIfInstalled();
       if (restarted?.ok) stdout.write(`${restarted.message}\n`);
@@ -1049,9 +1075,13 @@ async function runLoginCommand(values) {
   const temp = `${target}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify({ url: candidate.base, api_key: key }, null, 2)}\n`, { mode: 0o600 });
   renameSync(temp, target);
+  const restarted = await restartWorkerIfInstalled();
   const shortDevice = String(candidate.deviceId || '').slice(0, 8) || 'this-device';
   stdout.write(`Saved API key for ${candidate.base}\n`);
   stdout.write(`This key is bound to device ${shortDevice} and one running CLI at a time.\n`);
+  if (restarted?.ok) {
+    stdout.write('Worker service restarted — this node will re-enroll under the signed-in account.\n');
+  }
 }
 
 async function runLogoutCommand() {
@@ -1070,7 +1100,7 @@ async function runSetupCommand(values) {
   const ui = createUi({ ascii: Boolean(values.ascii) });
   const progress = formatProgress();
   const local = discoverLocalGgufModels(env);
-  const llamaReady = Boolean(findLlamaServer(env));
+  let llamaReady = Boolean(findLlamaServer(env));
   const serving = servingModelIds(env);
   const requested = String(values['serve-model'] || values.model || '').trim();
   const importPath = String(values.import || '').trim();
@@ -1101,15 +1131,26 @@ async function runSetupCommand(values) {
     });
     progress.done();
     chosen = result.modelId;
+    if (!isVoiceModelId(result.modelId) && result.engine !== 'ollama' && !findLlamaServer(env)) {
+      const runtime = await prepareLlamaRuntime(env);
+      llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+    }
     return result;
   };
   let chosen = '';
   try {
     if (importPath) {
       const result = importLocalGgufModel(importPath, env);
+      if (!findLlamaServer(env)) {
+        const runtime = await prepareLlamaRuntime(env);
+        llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+      }
       chosen = result.id;
       stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
       stdout.write(`Selected local model: ${chosen}\n`);
+      if (!llamaReady) {
+        stderr.write(`Warning: ${chosen} is a GGUF file but llama-server is not available yet. Install llama.cpp or keep the built-in runtime available.\n`);
+      }
     } else if (interactive) {
       ui.banner('setup', 'Pick a model, import your own GGUF, or select the worker service.');
       const ollamaIds = await ollamaModels(env).catch(() => []);
@@ -1184,22 +1225,32 @@ async function runSetupCommand(values) {
           defaultIndex: fallbackIndex
         });
         const chosenLocal = local.find(model => model.id === chosen);
-        if (!llamaReady && chosenLocal) {
-          throw new Error(`llama-server was not found, so ${chosen} cannot be served yet. Install llama.cpp or choose an installed Ollama model.`);
+        if (chosenLocal) {
+          ensureLocalGgufInModelDir(chosenLocal.path, env);
+          if (!findLlamaServer(env)) {
+            const runtime = await prepareLlamaRuntime(env);
+            llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+          }
+          if (!llamaReady) {
+            stderr.write(`Warning: ${chosen} is selected, but llama-server is not available yet. Install llama.cpp or keep the built-in runtime available.\n`);
+          }
         }
-        if (chosenLocal) ensureLocalGgufInModelDir(chosenLocal.path, env);
         setServingModels([chosen], env);
         stdout.write(`Selected local model: ${chosen}\n`);
       } else if (action === 'import') {
         const source = await ui.ask('Path to GGUF file:');
         if (!source) throw new Error('No GGUF file path provided.');
-        if (!llamaReady) {
-          stderr.write('Note: llama-server was not found. Install llama.cpp so this imported GGUF can serve inference.\n');
-        }
         const result = importLocalGgufModel(source, env);
+        if (!findLlamaServer(env)) {
+          const runtime = await prepareLlamaRuntime(env);
+          llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+        }
         chosen = result.id;
         stdout.write(`Imported ${result.filename} (${formatBytes(result.sizeBytes)}) into ${result.directory}\n`);
         stdout.write(`Selected local model: ${chosen}\n`);
+        if (!llamaReady) {
+          stderr.write('Warning: llama-server is not available yet; install llama.cpp so this imported GGUF can serve inference.\n');
+        }
       } else if (action === 'download') {
         const catalog = await getCatalog();
         if (!catalog.length) throw new Error('No downloadable model found in the model catalog.');
@@ -1235,11 +1286,17 @@ async function runSetupCommand(values) {
       const existing = canonicalLocalId(requested, await availableLocalIds(env));
       if (existing) {
         chosen = existing;
-        if (!llamaReady && local.some(model => model.id === chosen)) {
-          stderr.write(`Warning: ${chosen} is a GGUF file but llama-server was not found. Install llama.cpp so the worker can serve it.\n`);
-        }
         const requestedLocal = local.find(model => model.id === chosen);
-        if (requestedLocal) ensureLocalGgufInModelDir(requestedLocal.path, env);
+        if (requestedLocal) {
+          ensureLocalGgufInModelDir(requestedLocal.path, env);
+          if (!findLlamaServer(env)) {
+            const runtime = await prepareLlamaRuntime(env);
+            llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+          }
+          if (!llamaReady) {
+            stderr.write(`Warning: ${chosen} is a GGUF file but llama-server is not available yet. Install llama.cpp or keep the built-in runtime available.\n`);
+          }
+        }
         setServingModels([chosen], env);
         stdout.write(`Selected local model: ${chosen}\n`);
       } else {
@@ -1252,6 +1309,10 @@ async function runSetupCommand(values) {
       const ollamaIds = await ollamaModels(env).catch(() => []);
       const servingLocal = serving.some(id => local.some(model => normaliseServingId(id) === normaliseServingId(model.id)));
       const servingOllama = serving.some(id => ollamaIds.some(tag => normaliseServingId(tag) === normaliseServingId(id)));
+      if (servingLocal && !findLlamaServer(env)) {
+        const runtime = await prepareLlamaRuntime(env);
+        llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+      }
       if (serving.length && servingOllama) {
         chosen = serving[0];
         stdout.write(`Using already selected Ollama serving model: ${chosen}\n`);
@@ -1275,9 +1336,15 @@ async function runSetupCommand(values) {
         await pullSetupModel('smollm2:360m');
       } else if (local.length) {
         chosen = local[0].id;
-        stderr.write(`Warning: llama-server was not found; ${chosen} cannot be served until llama.cpp is installed.\n`);
         ensureLocalGgufInModelDir(local[0].path, env);
         setServingModels([chosen], env);
+        if (!findLlamaServer(env)) {
+          const runtime = await prepareLlamaRuntime(env);
+          llamaReady = Boolean(runtime.ok) || Boolean(findLlamaServer(env));
+        }
+        if (!llamaReady) {
+          stderr.write(`Warning: ${chosen} is selected, but llama-server is not available yet. Install llama.cpp or keep the built-in runtime available.\n`);
+        }
         stdout.write(`Selected local model: ${chosen}\n`);
       } else {
         const catalog = await getCatalog();

@@ -96,12 +96,13 @@ export async function connect(options, env = process.env, signal) {
 
   const paths = [
     ...(text(env.RACON_CLIENT_CONFIG) ? [[text(env.RACON_CLIENT_CONFIG), false]] : []),
-    // cli-auth.json is written by `racon-cli login` (a pasted inference key) and
-    // takes priority. Otherwise keep client.json first: management commands need
-    // its client scope; gateway.json is the fallback inference key.
+    // Prefer client.json: management commands (catalog/pull/status) need its client
+    // scope, and the client token also works for inference. cli-auth.json is a
+    // pasted Google/CLI inference key (rk_) and gateway.json is a per-node fallback;
+    // both can only reach /v1/*, so they must come after the management credential.
     ...dirs.flatMap(dir => [
-      [join(dir, 'cli-auth.json'), true],
       [join(dir, 'client.json'), false],
+      [join(dir, 'cli-auth.json'), true],
       [join(dir, 'gateway.json'), true]
     ])
   ];

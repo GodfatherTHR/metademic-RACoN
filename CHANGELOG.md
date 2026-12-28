@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Historical entries are 
 below; current architecture/setup docs are in [`AGENTS.md`](AGENTS.md),
 [`ARCHITECTURE.md`](ARCHITECTURE.md), and [`docs/README.md`](docs/README.md).
 
+## [CLI 1.9.0 — 2026-12-27] Built-in llama.cpp runtime
+
+### Added
+- **Managed llama.cpp runtime:** `racon-cli` downloads, SHA-256-verifies, and extracts the
+  pinned official CPU llama.cpp release into `<data dir>/tools/llama.cpp/<release>/<platform>/`
+  when a GGUF needs serving and no `llama-server` exists. Wired into `setup`,
+  `setup --import`, `models import`, `models pull`, `models serve`, and worker startup with a
+  local GGUF; existing user-installed llama.cpp still takes precedence.
+  `RACON_LLAMA_SKIP_DOWNLOAD=1` / `RACON_LLAMA_AUTO_INSTALL=0` opt out.
+- Desktop bridge import/pull/serve provisions the managed runtime too and reports
+  progress/errors; the bundled worker runtime includes `llama.mjs`.
+
 ## [Current snapshot — 2026-12-16] App 1.5.3 / CLI 1.7.3
 
 ### Added

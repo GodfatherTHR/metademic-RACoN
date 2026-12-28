@@ -57,6 +57,13 @@ class NodeRecord(BaseModel):
     supervisor_restarts: int = 0
     model_swaps: int = 0
     runtime_reported_at: Optional[float] = None
+    #: Verified account owner linked at enrollment through an rk_ API key.
+    owner_user_id: Optional[str] = None
+    owner_email: Optional[str] = None
+    owner_display_name: Optional[str] = None
+    owner_avatar_url: Optional[str] = None
+    owner_provider: Optional[str] = None
+    owner_linked_at: Optional[float] = None
 
 
 class NodeRegistry:
@@ -70,6 +77,7 @@ class NodeRegistry:
         request: EnrollmentRequest,
         is_invite_valid: bool,
         auto_approve: bool = False,
+        owner: Optional[Dict[str, str]] = None,
     ) -> EnrollmentResponse:
         """Process an enrollment request. Verifies worker signature and assigns trust state."""
         # 1. Verify worker Ed25519 signature
@@ -140,6 +148,25 @@ class NodeRegistry:
                     or previous.session_token_expiry > now
                 )
             )
+            owner_fields: Dict[str, object] = {}
+            if owner and owner.get("user_id"):
+                owner_fields = {
+                    "owner_user_id": str(owner.get("user_id") or "")[:36],
+                    "owner_email": str(owner.get("email") or "")[:255],
+                    "owner_display_name": str(owner.get("display_name") or "")[:80],
+                    "owner_avatar_url": str(owner.get("avatar_url") or "")[:512],
+                    "owner_provider": str(owner.get("provider") or "api_key")[:32],
+                    "owner_linked_at": now,
+                }
+            elif previous is not None:
+                owner_fields = {
+                    "owner_user_id": previous.owner_user_id,
+                    "owner_email": previous.owner_email,
+                    "owner_display_name": previous.owner_display_name,
+                    "owner_avatar_url": previous.owner_avatar_url,
+                    "owner_provider": previous.owner_provider,
+                    "owner_linked_at": previous.owner_linked_at,
+                }
             if reuse_previous and previous is not None:
                 token = str(previous.session_token)
                 token_expiry = float(
@@ -167,6 +194,7 @@ class NodeRegistry:
                     supervisor_restarts=previous.supervisor_restarts,
                     model_swaps=previous.model_swaps,
                     runtime_reported_at=previous.runtime_reported_at,
+                    **owner_fields,
                 )
             else:
                 token = secrets.token_urlsafe(32)
@@ -184,6 +212,15 @@ class NodeRegistry:
                     ram_available_mb=request.capabilities.ram_available_mb,
                     models=list(request.models),
                     features=list(request.features),
+                    **owner_fields,
+                )
+            if owner and owner.get("user_id") and (
+                previous is None or previous.owner_user_id != owner_fields.get("owner_user_id")
+            ):
+                logger.info(
+                    "Node %s linked to account %s",
+                    request.node_id,
+                    owner_fields.get("owner_email") or owner_fields.get("owner_user_id"),
                 )
 
             self._nodes[request.node_id] = record

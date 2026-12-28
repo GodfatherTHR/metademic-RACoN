@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "racon_agents": {
+      "transport": "stdio",
+      "enabled": true,
+      "command": "node",
+      "args": ["apps/mcp/src/server.mjs"],
+      "env": {
+        "RACON_MCP_WORKSPACE": "."
+      }
+    }
+  }
+}

@@ -122,6 +122,7 @@ service binds `172.17.0.1:8080`, not a LAN/public interface.
 | `protocols/` | Pydantic protocol envelopes, Ed25519 signing/verification, canonical JSON |
 | `apps/cli/` | `racon-cli` Node.js/pi agent, TUI, tools, worker, model downloader, startup service |
 | `apps/desktop/` | React + Vite desktop UI and Tauri shell |
+| `apps/mcp/` | Role-agent MCP server: 12 RACoN specialist sessions, multi-role workflows, ECC skill loading |
 | `website/` | Static public website, join/serve pages, nginx config, Cloudflare config |
 | `researchmesh/` | Sibling research-workload service (separate FastAPI app, SQLite) |
 | `db/` | Published PostgreSQL DDL (`schema-postgres.sql`), DB notes |

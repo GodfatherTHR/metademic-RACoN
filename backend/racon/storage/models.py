@@ -47,6 +47,15 @@ class Node(Base):
     last_heartbeat: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False
     )
+    # Verified account owner linked through an rk_ API key during enrollment.
+    owner_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    owner_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    owner_display_name: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    owner_avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    owner_provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    owner_linked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Relationships
     capabilities: Mapped[Optional[NodeCapability]] = relationship(

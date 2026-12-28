@@ -835,7 +835,8 @@
       if (wanted && wanted !== "online" && wanted !== "offline" && n.trust_state !== wanted) return false;
       if (!filter) return true;
       const hay = [n.id, n.name, n.os, n.cpu && n.cpu.name, n.gpu && n.gpu.name,
-        ...(n.runtimes || []), n.rpc_endpoint].join(" ").toLowerCase();
+        ...(n.runtimes || []), n.rpc_endpoint,
+        n.owner && n.owner.email, n.owner && n.owner.display_name, n.owner && n.owner.provider].join(" ").toLowerCase();
       return hay.includes(filter);
     });
     if (!nodes.length) {
@@ -848,6 +849,8 @@
       const usedPct = total > 0 ? Math.max(0, Math.min(100, ((total - avail) / total) * 100)) : 0;
       const badge = n.online ? "b-online" : n.trust_state === "pending" ? "b-pending" : n.trust_state === "revoked" ? "b-revoked" : "b-offline";
       const gpu = n.gpu && n.gpu.name ? n.gpu.name + (n.gpu.vram_total_mb ? ` · ${Math.round(n.gpu.vram_total_mb)} MB` : "") : "none";
+      const owner = n.owner && (n.owner.email || n.owner.display_name) ? n.owner : null;
+      const ownerText = owner ? [owner.display_name, owner.email].filter(Boolean).join(" · ") + (owner.provider ? ` (${owner.provider})` : "") : "Not identified";
       return `<div class="worker ${n.online ? "online" : "offline"}">
         <div class="worker-head">
           <div style="flex:1">
@@ -857,6 +860,7 @@
           <span class="badge ${badge}">${esc(n.online ? "online" : n.trust_state)}</span>
         </div>
         <div class="kv">
+          <div class="k">Owner</div><div class="v">${esc(ownerText)}</div>
           <div class="k">Host</div><div class="v mono">${esc(n.host || "—")}</div>
           <div class="k">OS</div><div class="v">${esc(n.os || "—")}</div>
           <div class="k">CPU</div><div class="v">${esc((n.cpu && n.cpu.name) || "—")} · ${esc((n.cpu && n.cpu.cores) || "?")} cores · ${esc((n.cpu && n.cpu.utilization_pct) || 0)}%</div>
@@ -1235,12 +1239,14 @@
   function worldRowHtml(node) {
     const kind = worldKind(node);
     const selected = state.world.selected === node.worker_label ? " selected" : "";
+    const owner = node.owner && (node.owner.email || node.owner.display_name) ? node.owner : null;
+    const ownerText = owner ? [owner.display_name, owner.email].filter(Boolean).join(" · ") : "Unidentified";
     return `<div class="world-row${selected}" data-worker-label="${esc(node.worker_label)}" data-located="${node.geo ? "1" : "0"}" tabindex="0" role="button">
       <span class="world-row-dot ${kind}"></span>
       <div class="world-row-main">
         <div class="world-row-label">${esc(node.worker_label)}</div>
         <div class="world-row-place">${esc(worldLocationText(node))}</div>
-        <div class="world-row-meta">${esc(worldStatusText(node))} · ${esc(node.models_count || 0)} model(s) · ${esc(node.os || "Unknown")}</div>
+        <div class="world-row-meta">${esc(worldStatusText(node))} · ${esc(node.models_count || 0)} model(s) · ${esc(node.os || "Unknown")} · ${esc(ownerText)}</div>
       </div>
     </div>`;
   }

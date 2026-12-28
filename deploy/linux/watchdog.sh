@@ -17,7 +17,27 @@ if [ -f .env ]; then
 fi
 SITE_PORT="${SITE_PORT:-80}"
 
+check_http() {
+    local url="$1"
+    local attempts="${2:-3}"
+    local timeout="${3:-10}"
+    local delay="${4:-2}"
+    local attempt
+    for ((attempt = 1; attempt <= attempts; attempt++)); do
+        if curl -fsS --max-time "$timeout" "$url" >/dev/null 2>&1; then
+            return 0
+        fi
+        if (( attempt < attempts )); then
+            sleep "$delay"
+        fi
+    done
+    return 1
+}
+
 missing=0
+just_reconciled=0
+coordinator_restarted=0
+
 for container in "${CONTAINERS[@]}"; do
     state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || echo missing)"
     health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo none)"
@@ -25,6 +45,12 @@ for container in "${CONTAINERS[@]}"; do
     if [ "$state" != "running" ]; then
         logger -t racon-watchdog "container ${container} is ${state}; reconciling the stack"
         missing=1
+        continue
+    fi
+
+    # The coordinator gets extra verification below so a single slow health probe under
+    # host load never triggers a restart loop.
+    if [ "$container" = "racn-coordinator" ]; then
         continue
     fi
 
@@ -37,14 +63,43 @@ done
 if [ "$missing" -eq 1 ]; then
     "${COMPOSE[@]}" up -d --remove-orphans >/dev/null 2>&1 || \
         logger -t racon-watchdog "compose up failed"
+    just_reconciled=1
 fi
 
-if ! curl -fsS --max-time 8 http://127.0.0.1:8765/health >/dev/null 2>&1; then
-    logger -t racon-watchdog "coordinator health check failed; restarting racn-coordinator"
-    docker restart racn-coordinator >/dev/null 2>&1 || true
+if [ "$just_reconciled" -eq 0 ]; then
+    coord_state="$(docker inspect -f '{{.State.Status}}' racn-coordinator 2>/dev/null || echo missing)"
+    coord_health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' racn-coordinator 2>/dev/null || echo none)"
+    if [ "$coord_state" = "running" ]; then
+        case "$coord_health" in
+            healthy)
+                # Docker's own probe (10s interval, 6 retries) is already green.
+                coordinator_restarted=0
+                ;;
+            starting)
+                # Still inside the 20s start period; do not penalise a fresh start.
+                :
+                ;;
+            *)
+                # Unhealthy or no container healthcheck: require three failed HTTP probes
+                # (~30s) before restarting, so short load spikes do not cause an outage.
+                if ! check_http "http://127.0.0.1:8765/health" 3 10 2; then
+                    if [ "$coord_health" = "unhealthy" ] || [ "$coord_health" = "none" ]; then
+                        logger -t racon-watchdog "coordinator HTTP health check failed 3 times (container health=${coord_health}); restarting racn-coordinator"
+                        docker restart racn-coordinator >/dev/null 2>&1 || true
+                        coordinator_restarted=1
+                    fi
+                fi
+                ;;
+        esac
+    else
+        logger -t racon-watchdog "coordinator is ${coord_state}; reconciling the stack"
+        "${COMPOSE[@]}" up -d --remove-orphans >/dev/null 2>&1 || \
+            logger -t racon-watchdog "compose up failed"
+        coordinator_restarted=1
+    fi
 fi
 
-if ! curl -fsS --max-time 8 "http://127.0.0.1:${SITE_PORT}/" >/dev/null 2>&1; then
-    logger -t racon-watchdog "website health check failed on port ${SITE_PORT}; restarting racon-site"
+if [ "$coordinator_restarted" -eq 0 ] && ! check_http "http://127.0.0.1:${SITE_PORT}/" 3 8 1; then
+    logger -t racon-watchdog "website health check failed 3 times on port ${SITE_PORT}; restarting racon-site"
     docker restart racon-site >/dev/null 2>&1 || true
 fi

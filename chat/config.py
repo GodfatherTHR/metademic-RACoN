@@ -127,6 +127,7 @@ class Settings:
     voice_stt_model: str
     voice_tts_model: str
     voice_model_dir: str
+    voice_tts_cache_dir: str
     voice_max_audio_mb: int
     voice_max_text_chars: int
     voice_tts_voice: str
@@ -253,6 +254,10 @@ def load_settings() -> Settings:
         voice_model_dir=_text(
             "RACON_CHAT_VOICE_MODEL_DIR",
             str(Path(__file__).resolve().parent / "models" / "voice"),
+        ),
+        voice_tts_cache_dir=_text(
+            "RACON_CHAT_VOICE_CACHE_DIR",
+            str(Path(__file__).resolve().parent / "models" / "tts-cache"),
         ),
         voice_max_audio_mb=max(1, min(50, _int("RACON_CHAT_VOICE_MAX_AUDIO_MB", 15))),
         voice_max_text_chars=max(

@@ -1,25 +1,26 @@
 {
   "name": "racon-desktop",
-  "version": "1.5.1",
-  "description": "RACoN Desktop - Production Distributed AI Compute Platform",
+  "version": "2.1.1",
+  "description": "RACoN Desktop - production Tauri 2 interface for the RACoN CLI",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "prepare:runtime": "node scripts/prepare-runtime.mjs",
+    "dev": "node scripts/prepare-runtime.mjs && vite",
+    "build": "node scripts/prepare-runtime.mjs && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "~2.13.0",
+    "@tauri-apps/plugin-dialog": "~2.9.0",
     "lucide-react": "^1.16.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "recharts": "^2.15.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@tauri-apps/api": "^2.2.0",
-    "@tauri-apps/cli": "^2.2.0",
+    "@tauri-apps/cli": "~2.13.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

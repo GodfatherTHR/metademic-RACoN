@@ -26,6 +26,8 @@ MAX_NAME_CHARS = 100
 def _iso(value: Optional[datetime]) -> Optional[str]:
     if value is None:
         return None
+    if isinstance(value, str):
+        return value
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.isoformat()
@@ -67,14 +69,16 @@ def create_key(user_id: str, name: str = "") -> dict[str, Any]:
     clean_name = " ".join(str(name or "").split())[:MAX_NAME_CHARS] or "racon-cli"
     now = utcnow()
     with session_scope() as db:
+        lock = "" if db.get_bind().dialect.name == "sqlite" else " FOR UPDATE"
         # Serialize key rotation for this account.
         db.execute(
-            text("SELECT id FROM web_chat_users WHERE id = :user_id FOR UPDATE"),
+            text(f"SELECT id FROM web_chat_users WHERE id = :user_id{lock}"),
             {"user_id": user_id},
         )
         active = db.execute(
             text(
-                "SELECT id FROM api_keys WHERE user_id = :user_id AND revoked_at IS NULL FOR UPDATE"
+                "SELECT id FROM api_keys WHERE user_id = :user_id AND revoked_at IS NULL"
+                + lock
             ),
             {"user_id": user_id},
         ).scalars().all()

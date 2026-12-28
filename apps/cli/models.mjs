@@ -3,6 +3,7 @@ import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSyn
 import { once } from 'node:events';
 import { basename, dirname, join, parse as parsePath, resolve as resolvePath } from 'node:path';
 import { apiJson } from './client.mjs';
+import { llamaRuntimeStatus } from './llama.mjs';
 import {
   discoverLocalGgufModels,
   filterServingModels,
@@ -619,6 +620,7 @@ export function localModelStatus(env = process.env) {
     serving: servingModelIds(env),
     config: readWorkerConfig(env),
     llamaServer: findLlamaServer(env),
+    llamaRuntime: llamaRuntimeStatus(env),
     ollamaUrl: ollamaBaseUrl(env)
   };
 }

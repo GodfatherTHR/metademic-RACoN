@@ -7,13 +7,16 @@ available/free: it loads the same two models from `RACON_CHAT_VOICE_MODEL_DIR` w
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
+import json
 import logging
 import os
 import tempfile
 import threading
 import wave
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Optional
 
@@ -25,6 +28,13 @@ logger = logging.getLogger("racon.chat.voice")
 
 STT_REQUIRED_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
 TTS_REQUIRED_FILES = ("neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf")
+
+_TTS_CACHE_MAX_ENTRIES = 128
+_TTS_CACHE_MAX_BYTES = 128 * 1024 * 1024
+_TTS_CACHE_DISK_FILE_LIMIT = 512
+_TTS_CACHE_MEMORY: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_TTS_CACHE_MEMORY_BYTES = 0
+_TTS_CACHE_LOCK = threading.RLock()
 
 _LOCK = threading.RLock()
 _STT_MODEL: Any = None
@@ -47,6 +57,178 @@ def stt_model_dir() -> Path:
 
 def tts_model_dir() -> Path:
     return model_root() / settings.voice_tts_model
+
+
+def tts_cache_directory() -> Path:
+    """Directory for generated TTS audio; shared across requests and restarts."""
+    configured = str(getattr(settings, "voice_tts_cache_dir", "") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return model_root().parent / "tts-cache"
+
+
+def tts_cache_key(
+    text: str,
+    voice: Optional[str] = None,
+    language: Optional[str] = None,
+) -> str:
+    """Stable content key so identical speech text is synthesized only once."""
+    cleaned = " ".join(str(text or "").split()).strip()
+    if len(cleaned) > settings.voice_max_text_chars:
+        cleaned = cleaned[: settings.voice_max_text_chars].rstrip()
+    speaker = (voice or settings.voice_tts_voice or "amelia").strip()[:80]
+    lang = (language or settings.voice_tts_language or "en").strip()[:16]
+    raw = f"v1\n{settings.voice_tts_model}\n{speaker}\n{lang}\n{cleaned}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _remember_tts_memory(key: str, entry: dict[str, Any]) -> None:
+    global _TTS_CACHE_MEMORY_BYTES
+    audio = entry.get("audio") or b""
+    size = len(audio)
+    if size > _TTS_CACHE_MAX_BYTES:
+        return
+    previous = _TTS_CACHE_MEMORY.pop(key, None)
+    if previous is not None:
+        _TTS_CACHE_MEMORY_BYTES -= len(previous.get("audio") or b"")
+    _TTS_CACHE_MEMORY[key] = entry
+    _TTS_CACHE_MEMORY_BYTES += size
+    while _TTS_CACHE_MEMORY and (
+        len(_TTS_CACHE_MEMORY) > _TTS_CACHE_MAX_ENTRIES
+        or _TTS_CACHE_MEMORY_BYTES > _TTS_CACHE_MAX_BYTES
+    ):
+        _, removed = _TTS_CACHE_MEMORY.popitem(last=False)
+        _TTS_CACHE_MEMORY_BYTES -= len(removed.get("audio") or b"")
+
+
+def _normalize_tts_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "audio": bytes(entry.get("audio") or b""),
+        "content_type": str(entry.get("content_type") or entry.get("mime") or "audio/wav"),
+        "source": str(entry.get("source") or "server"),
+        "node_id": str(entry.get("node_id") or ""),
+        "model": str(entry.get("model") or settings.voice_tts_model),
+    }
+
+
+def tts_cache_get(key: str) -> Optional[dict[str, Any]]:
+    """Return cached audio for a key from memory, then disk (warmed into memory)."""
+    if not key:
+        return None
+    with _TTS_CACHE_LOCK:
+        memory_entry = _TTS_CACHE_MEMORY.get(key)
+        if memory_entry is not None:
+            _TTS_CACHE_MEMORY.move_to_end(key)
+            return dict(memory_entry)
+    directory = tts_cache_directory()
+    audio_path = directory / f"{key}.audio"
+    meta_path = directory / f"{key}.json"
+    try:
+        if not audio_path.is_file() or not meta_path.is_file():
+            return None
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        audio = audio_path.read_bytes()
+        if not audio:
+            return None
+        entry = _normalize_tts_entry({
+            "audio": audio,
+            "content_type": meta.get("content_type"),
+            "source": meta.get("source") or "cache",
+            "node_id": meta.get("node_id"),
+            "model": meta.get("model"),
+        })
+    except Exception as exc:  # noqa: BLE001 - corrupt/unreadable cache falls back to synthesis
+        logger.debug("TTS disk cache read failed for %s: %s", key, exc)
+        return None
+    with _TTS_CACHE_LOCK:
+        _remember_tts_memory(key, entry)
+    return dict(entry)
+
+
+def _prune_tts_disk_cache(directory: Path) -> None:
+    try:
+        files = sorted(
+            directory.glob("*.audio"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return
+    for index, path in enumerate(files):
+        if index < _TTS_CACHE_DISK_FILE_LIMIT:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        try:
+            (directory / f"{path.stem}.json").unlink()
+        except OSError:
+            pass
+
+
+def tts_cache_put(key: str, entry: dict[str, Any]) -> None:
+    """Store generated audio in the memory LRU and best-effort disk cache."""
+    if not key:
+        return
+    normalized = _normalize_tts_entry(entry)
+    if not normalized["audio"]:
+        return
+    with _TTS_CACHE_LOCK:
+        _remember_tts_memory(key, normalized)
+        directory = tts_cache_directory()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            suffix = f"{os.getpid()}.{threading.get_ident()}"
+            audio_tmp = directory / f".{key}.{suffix}.audio.tmp"
+            meta_tmp = directory / f".{key}.{suffix}.json.tmp"
+            audio_tmp.write_bytes(normalized["audio"])
+            meta_tmp.write_text(
+                json.dumps(
+                    {
+                        "content_type": normalized["content_type"],
+                        "source": normalized["source"],
+                        "node_id": normalized["node_id"],
+                        "model": normalized["model"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(audio_tmp, directory / f"{key}.audio")
+            os.replace(meta_tmp, directory / f"{key}.json")
+            _prune_tts_disk_cache(directory)
+        except OSError as exc:  # noqa: BLE001 - cache disk write failure must not break TTS
+            logger.debug("TTS disk cache write failed for %s: %s", key, exc)
+            for temp_path in (audio_tmp, meta_tmp) if "audio_tmp" in locals() else ():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+
+
+def reset_tts_cache(clear_disk: bool = False) -> None:
+    """Test helper: clear in-memory TTS cache (optionally delete disk entries)."""
+    global _TTS_CACHE_MEMORY_BYTES
+    with _TTS_CACHE_LOCK:
+        _TTS_CACHE_MEMORY.clear()
+        _TTS_CACHE_MEMORY_BYTES = 0
+        if clear_disk:
+            directory = tts_cache_directory()
+            for pattern in ("*.audio", "*.json"):
+                for path in directory.glob(pattern):
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+
+
+def tts_cache_stats() -> dict[str, Any]:
+    with _TTS_CACHE_LOCK:
+        return {
+            "directory": str(tts_cache_directory()),
+            "memory_entries": len(_TTS_CACHE_MEMORY),
+            "memory_bytes": _TTS_CACHE_MEMORY_BYTES,
+        }
 
 
 def _module_available(name: str) -> bool:

@@ -1,0 +1,34 @@
+{
+  "name": "@metademic/racon-mcp",
+  "version": "0.1.0",
+  "description": "RACoN role agents MCP server: persistent specialist sessions, multi-role workflows, and ECC skill support",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "racon-mcp": "src/server.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "src",
+    "roles",
+    "skills",
+    "context",
+    "scripts",
+    "README.md",
+    ".env.example"
+  ],
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "roles": "node src/server.mjs --list-roles",
+    "doctor": "node src/server.mjs --doctor",
+    "export:agents": "node scripts/export-commandcode-agents.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
+}

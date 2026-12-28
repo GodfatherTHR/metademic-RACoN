@@ -166,10 +166,21 @@ racon-cli setup --yes                      # non-interactive automatic selection
 racon-cli setup --no-service               # skip startup service installation
 ```
 
+**Built-in llama.cpp runtime (CLI 1.9.0+):** if no `llama-server` is installed, RACoN
+automatically downloads the pinned official CPU `llama.cpp` release for the current platform
+(Windows x64/arm64, Linux x64, macOS arm64/x64), verifies its SHA-256, and extracts it to
+`<RACoN data dir>/tools/llama.cpp/<release>/<platform>/`. It is triggered automatically by
+`setup`/`setup --import`, `models import`, `models pull` (for GGUF entries), `models serve`,
+and worker startup when a local GGUF exists. Existing `llama-server` installations (PATH,
+`RACON_LLAMA_SERVER`, common home dirs) still take precedence. Set
+`RACON_LLAMA_SKIP_DOWNLOAD=1` (or `RACON_LLAMA_AUTO_INSTALL=0`) to disable automatic
+download, or `RACON_LLAMA_RELEASE_BASE` to use a mirror.
+
 When both Ollama and a local GGUF exist, setup prefers a model the current runtime can
-actually serve; GGUF entries are marked `needs llama.cpp` when `llama-server` is absent.
-Selecting a GGUF that was discovered outside the worker model directory links (or copies on
-Windows) it into the canonical model dir so the background worker service can find it.
+actually serve; if the built-in runtime is disabled/unavailable, GGUF entries remain marked
+`needs llama.cpp` until a runtime is installed. Selecting a GGUF that was discovered outside
+the worker model directory links (or copies on Windows) it into the canonical model dir so
+the background worker service can find it.
 
 In a terminal, `setup` shows a menu to choose an installed local model, **import a local GGUF
 file**, download from the Model Hub, keep the current serving selection, or skip model setup.

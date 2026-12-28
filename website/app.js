@@ -66,6 +66,72 @@
     }
   }
 
+  function bindDesktopDownloads(desktop) {
+    if (!desktop || typeof desktop !== "object") return false;
+    const win = desktop.windows;
+    if (win && win.file) {
+      const meta = document.getElementById("win-meta");
+      const sha = document.getElementById("win-sha");
+      const btn = document.getElementById("win-btn");
+      if (meta) {
+        meta.textContent =
+          win.file +
+          " / " +
+          formatSize(win.size_bytes) +
+          " / built " +
+          (win.built_at || "unknown");
+      }
+      if (sha) sha.textContent = win.sha256 || "unavailable";
+      if (btn) {
+        btn.href = "/downloads/" + encodeURIComponent(win.file);
+        btn.setAttribute("download", win.file);
+        btn.textContent = "Download for Windows";
+      }
+    }
+
+    const linux = desktop.linux;
+    if (linux && typeof linux === "object") {
+      const deb = linux.deb || (linux.file ? linux : null);
+      if (deb && deb.file) {
+        const meta = document.getElementById("linux-meta");
+        const sha = document.getElementById("linux-sha");
+        const btn = document.getElementById("linux-btn");
+        if (meta) {
+          meta.textContent =
+            deb.file +
+            " / " +
+            formatSize(deb.size_bytes) +
+            " / built " +
+            (deb.built_at || "unknown");
+        }
+        if (sha) sha.textContent = deb.sha256 || "unavailable";
+        if (btn) {
+          btn.href = "/downloads/" + encodeURIComponent(deb.file);
+          btn.setAttribute("download", deb.file);
+          btn.textContent = "Download .deb for Ubuntu";
+        }
+        const install = document.getElementById("linux-install");
+        if (install) {
+          install.textContent =
+            "sudo apt install ./" + deb.file + "\n" +
+            "racon-desktop";
+        }
+      }
+      const appimage = linux.appimage;
+      if (appimage && appimage.file) {
+        const wrap = document.getElementById("linux-appimage-wrap");
+        const link = document.getElementById("linux-appimage");
+        if (wrap && link) {
+          link.href = "/downloads/" + encodeURIComponent(appimage.file);
+          link.setAttribute("download", appimage.file);
+          link.textContent = appimage.file + " (" + formatSize(appimage.size_bytes) + ")";
+          wrap.hidden = false;
+        }
+      }
+    }
+    return true;
+  }
+
   function markRecommended(key) {
     const prefix = prefixFor(key);
     const card = document.getElementById(prefix + "-card");
@@ -139,6 +205,11 @@
       if (!res.ok) throw new Error(String(res.status));
       const manifest = await res.json();
 
+      let hasDesktop = false;
+      if (manifest.desktop) {
+        hasDesktop = bindDesktopDownloads(manifest.desktop);
+      }
+
       const platforms =
         manifest.platforms && typeof manifest.platforms === "object"
           ? manifest.platforms
@@ -151,12 +222,14 @@
               },
             };
 
-      Object.keys(platforms).forEach(function (key) {
-        bindPlatform(key, platforms[key]);
-      });
+      if (!hasDesktop) {
+        Object.keys(platforms).forEach(function (key) {
+          bindPlatform(key, platforms[key]);
+        });
+      }
 
       const detected = detectPlatform();
-      if (detected && platforms[detected]) markRecommended(detected);
+      if (detected && (hasDesktop || platforms[detected])) markRecommended(detected);
     } catch (error) {
       ["win", "linux"].forEach(function (prefix) {
         const meta = document.getElementById(prefix + "-meta");

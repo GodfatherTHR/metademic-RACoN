@@ -73,6 +73,26 @@ test('local mode discovers desktop without forwarding network credentials or usi
   assert.ok(calls.every(call => call.headers['x-racon-token'] === 'desktop-test'));
 });
 
+test('client credentials are preferred over a saved inference login key', async t => {
+  const { dir, url, calls } = await fixture(t);
+  await writeFile(join(dir, 'cli-auth.json'), JSON.stringify({
+    url,
+    api_key: 'rk_saved_inference_key_1234567890',
+    auth_provider: 'google'
+  }));
+  await writeFile(join(dir, 'client.json'), JSON.stringify({ api_base: url, auth_token: 'network-test' }));
+  const env = { RACON_DATA_DIR: dir };
+  assert.deepEqual(await run(['ask', '--url', url, 'hello'], env), {
+    status: 0,
+    stdout: 'Hello there\n',
+    stderr: ''
+  });
+  assert.deepEqual(calls.map(call => [call.path, call.headers.authorization]), [
+    ['/v1/models', 'Bearer network-test'],
+    ['/v1/chat/completions', 'Bearer network-test']
+  ]);
+});
+
 test('client credentials are preferred over a rejected saved gateway key', async t => {
   const { dir, url, calls } = await fixture(t);
   await writeFile(join(dir, 'gateway.json'), JSON.stringify({ url, api_key: 'revoked-test' }));

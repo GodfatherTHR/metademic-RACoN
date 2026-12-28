@@ -260,6 +260,62 @@ class WebChatSemanticCache(Base):
     )
 
 
+class WebChatDeviceAuth(Base):
+    """Short-lived device authorization request for a desktop sign-in."""
+
+    __tablename__ = "web_chat_device_auth"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_code_hash: Mapped[str] = mapped_column(
+        String(64), nullable=False, unique=True, index=True
+    )
+    user_code: Mapped[str] = mapped_column(String(16), nullable=False, unique=True, index=True)
+    device_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    platform: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    app_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    device_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    user_agent: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class WebChatDesktopDevice(Base):
+    """A desktop app install linked to a signed-in RACoN account."""
+
+    __tablename__ = "web_chat_desktop_devices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("web_chat_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    device_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    platform: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    app_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    api_key_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_login_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 def _postgres_credentials() -> dict[str, str]:
     return {
         "user": os.environ.get("POSTGRES_USER", "racon").strip() or "racon",

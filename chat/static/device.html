@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4a7a">
+  <meta name="description" content="Authorize RACoN Desktop to sign in with your RACoN account.">
+  <title>Authorize RACoN Desktop · RACoN</title>
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/chat/assets/chat.css?v=1.22">
+  <link rel="stylesheet" href="/chat/assets/profile.css?v=1">
+  <link rel="stylesheet" href="/chat/assets/device.css?v=1">
+</head>
+<body class="profile-page">
+  <a class="skip-link" href="#main">Skip to device authorization</a>
+
+  <header class="profile-top">
+    <div class="profile-top-inner">
+      <a class="brand" href="/chat" aria-label="RACoN Chat">
+        <img src="/assets/racon-mark.jpg" alt="" width="28" height="28">
+        <span>RACoN</span>
+      </a>
+      <nav class="profile-nav" aria-label="Quick links">
+        <a href="/chat">Back to chat</a>
+        <a href="/">Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="profile-main device-main" id="main">
+    <section class="profile-head">
+      <p class="profile-kicker">RACoN Desktop</p>
+      <h1>Authorize this computer</h1>
+      <p class="profile-lead">Sign in with your RACoN account so this computer can connect to your network and its workers can be identified under your profile.</p>
+    </section>
+
+    <section class="profile-card device-card" id="device-card" aria-live="polite" aria-busy="true">
+      <div class="device-loading" id="device-loading">
+        <span class="device-spinner" aria-hidden="true"></span>
+        <span>Checking this sign-in request…</span>
+      </div>
+      <div id="device-body" hidden></div>
+    </section>
+
+    <p class="device-foot">Only authorize a computer you control. RACoN Desktop receives an API key for this computer; it never receives your Google password.</p>
+    <noscript><p class="form-error">JavaScript is required to authorize RACoN Desktop.</p></noscript>
+  </main>
+
+  <script src="/chat/assets/device.js?v=1" defer></script>
+</body>
+</html>

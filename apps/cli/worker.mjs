@@ -5,6 +5,9 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, platform, release, cpus, freemem, totalmem } from 'node:os';
 import { basename, join, parse as parsePath } from 'node:path';
 import { createVoiceEngine, isVoiceModelId, VOICE_MODEL_SPECS } from './voice.mjs';
+import { ensureLlamaRuntime, findLlamaServer } from './llama.mjs';
+
+export { findLlamaServer };
 
 export const PROTOCOL_VERSION = '1.0.0';
 export const DEFAULT_JOIN_CODE = 'RCN-PUBLIC-JOIN';
@@ -222,29 +225,6 @@ export function discoverLocalGgufModels(env = process.env) {
     }
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
-}
-
-export function findLlamaServer(env = process.env) {
-  const candidates = [];
-  if (env.RACON_LLAMA_SERVER) candidates.push(env.RACON_LLAMA_SERVER);
-  const bin = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
-  const pathEnv = env.PATH || env.Path || '';
-  for (const dir of pathEnv.split(process.platform === 'win32' ? ';' : ':')) {
-    if (dir) candidates.push(join(dir, bin));
-  }
-  const home = homedir();
-  const roots = process.platform === 'win32'
-    ? [join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'RACoN'),
-       join(home, 'llama.cpp', 'build', 'bin')]
-    : [join(home, '.local', 'lib', 'racon', 'llama'), join(home, 'llama.cpp', 'build', 'bin'),
-       join(home, '.local', 'bin')];
-  for (const root of roots) candidates.push(join(root, bin));
-  for (const candidate of candidates) {
-    try {
-      if (candidate && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
-    } catch {}
-  }
-  return null;
 }
 
 function mmprojFor(modelPath, dirFiles) {
@@ -880,6 +860,17 @@ export function createWorker(options = {}) {
   let lastPersist = 0;
   let heartbeatNonce = '';
 
+  function loadAccountToken() {
+    const candidates = [];
+    try {
+      const raw = JSON.parse(readFileSync(join(directory, 'cli-auth.json'), 'utf8'));
+      if (raw && typeof raw.api_key === 'string') candidates.push(raw.api_key);
+    } catch {}
+    if (env.RACON_ACCOUNT_TOKEN) candidates.push(env.RACON_ACCOUNT_TOKEN);
+    if (env.RACON_API_KEY) candidates.push(env.RACON_API_KEY);
+    return candidates.map(value => String(value || '').trim()).find(value => value.startsWith('rk_')) || '';
+  }
+
   async function listEngineModels() {
     const listed = [];
     if (engine) {
@@ -1024,7 +1015,9 @@ export function createWorker(options = {}) {
       features: featuresForModels(models)
     };
     if (models.length) payload.models = models;
+    const accountToken = loadAccountToken();
     const body = { ...payload, signature: signPayload(identity.privateKey, payload) };
+    if (accountToken) body.account_token = accountToken;
     const data = await request('/enroll', body, { timeout: 15000 });
     state.trustState = String(data.trust_state || 'pending');
     state.sessionToken = String(data.session_token || '');
@@ -1442,6 +1435,23 @@ export function createWorker(options = {}) {
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
     log(`worker starting: node ${state.nodeId} → ${state.coordinatorUrl}`);
+    if (!findLlamaServer(env) && discoverLocalGgufModels(env).length) {
+      log('llama-server not found; installing built-in llama.cpp runtime...');
+      try {
+        const runtime = await ensureLlamaRuntime(env, {
+          onStatus: message => log(message),
+          signal: controller.signal
+        });
+        if (runtime?.installed) {
+          log(`built-in llama.cpp runtime installed (${runtime.tag || 'managed'}): ${runtime.path}`);
+        } else if (runtime?.path) {
+          log(`using llama.cpp runtime: ${runtime.path}`);
+        }
+      } catch (error) {
+        state.lastError = `built-in llama.cpp runtime setup failed: ${error.message}`;
+        log(state.lastError);
+      }
+    }
     await ensureEngine();
     await engineModels().catch(() => modelsCache);
     if (!engine && !modelsCache.length) {

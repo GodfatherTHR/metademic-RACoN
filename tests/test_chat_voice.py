@@ -16,6 +16,15 @@ if str(CHAT_DIR) not in sys.path:
 import voice  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolate_tts_cache(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "tts-cache"
+    monkeypatch.setattr(voice, "tts_cache_directory", lambda: cache_dir)
+    voice.reset_tts_cache(clear_disk=True)
+    yield
+    voice.reset_tts_cache(clear_disk=True)
+
+
 def test_split_tts_text_keeps_short_and_splits_long():
     assert voice.split_tts_text("  Hello   world. ") == ["Hello world."]
     long_text = " ".join(f"Sentence number {i} talks about RACoN voice chat." for i in range(30))
@@ -176,6 +185,66 @@ def test_voice_speak_unavailable_returns_503(monkeypatch):
     response = client.post("/chat/api/voice/speak", json={"text": "hello"})
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "voice_unavailable"
+
+
+def test_tts_cache_key_normalizes_and_separates_voice():
+    assert voice.tts_cache_key("  Hello   world. ") == voice.tts_cache_key("Hello world.")
+    assert voice.tts_cache_key("Hello") != voice.tts_cache_key("Hello", voice="other")
+    assert voice.tts_cache_key("Hello") != voice.tts_cache_key("Hello", language="es")
+
+
+def test_tts_cache_persists_to_disk():
+    key = voice.tts_cache_key("Replay this cached answer")
+    voice.tts_cache_put(
+        key,
+        {
+            "audio": b"RIFFcache",
+            "content_type": "audio/wav",
+            "source": "server",
+            "model": "neutts-mini-1",
+        },
+    )
+    voice.reset_tts_cache()  # clear memory only; disk entry should remain
+    cached = voice.tts_cache_get(key)
+    assert cached is not None
+    assert cached["audio"] == b"RIFFcache"
+    assert cached["content_type"] == "audio/wav"
+    assert cached["source"] == "server"
+
+
+def test_voice_speak_caches_audio_and_skips_second_synthesis(monkeypatch):
+    chat_app = _chat_app()
+    calls = {"count": 0}
+
+    async def worker_audio(*args, **kwargs):
+        calls["count"] += 1
+        return {
+            "audio": b"RIFFcachedwav",
+            "content_type": "audio/wav",
+            "source": "worker",
+            "node_id": "node-voice",
+            "model": "neutts-mini-1",
+        }
+
+    monkeypatch.setattr(chat_app, "_coordinator_voice_speak", worker_audio)
+    monkeypatch.setattr(
+        chat_app.voice,
+        "synthesize_speech",
+        lambda *args, **kwargs: pytest.fail("server fallback should not run for cached text"),
+    )
+    client = TestClient(chat_app.app)
+    first = client.post("/chat/api/voice/speak", json={"text": "cache this reply"})
+    second = client.post("/chat/api/voice/speak", json={"text": "cache this reply"})
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.content == b"RIFFcachedwav"
+    assert second.content == b"RIFFcachedwav"
+    assert first.headers["x-racon-voice-cache"] == "miss"
+    assert second.headers["x-racon-voice-cache"] == "hit"
+    assert first.headers["x-racon-voice-source"] == "worker"
+    assert second.headers["x-racon-voice-source"] == "worker"
+    assert "max-age" in first.headers["cache-control"]
+    assert calls["count"] == 1
 
 
 def test_voice_status_endpoint(monkeypatch):

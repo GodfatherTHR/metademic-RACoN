@@ -1,36 +1,83 @@
-# RACoN Desktop — Windows Build & Packaging (Current)
+# RACoN Desktop — Windows Build & Packaging (Tauri 2)
 
-**Updated:** 2026-12-16 — app 1.5.3 / CLI 1.7.3
+**Updated:** 2026-12-28 — RACoN Desktop 2.1.1 (Tauri 2 + React/TypeScript + bundled CLI/Node)
 
-## Development prerequisites
+> 2.1 adds Google account sign-in (device authorization) in Settings → Account and verified
+> worker owner identity in the coordinator admin dashboard. The handoff folder is synced to
+> 2.1.1; Windows builds produce `RACoN_2.1.1_x64-setup.exe`. macOS handoff:
+> [`BUILD_MACOS.md`](BUILD_MACOS.md).
 
-- Windows 10/11 64-bit, Python 3.12, Node.js 22.19+ (CLI/desktop frontend), optional
-  llama.cpp (`llama-server`), optional Ollama.
-- Virtualenv + `pip install -e ".[dev]"`; run desktop with `run.bat`/`run.ps1` or
-  `python -m racon.desktop`. Local engine prefers `127.0.0.1:1420` (random fallback).
-- Build desktop frontend (`apps/desktop`, React/Vite); Tauri specs/config in
-  `apps/desktop/src-tauri/`; PyInstaller specs `RACoN*.spec`; Inno Setup script
-  `installer/racon_desktop_setup.iss`.
+## Recommended: pendrive-ready build folder
 
-## Packaging flow (historical scripts retained)
+The Windows build is self-contained in [`../windows-build/`](../windows-build/README.md).
+Copy that whole folder to a Windows x64 PC and follow its `README.md` — or hand it to a
+teammate's AI agent with [`../windows-build/AGENT-HANDOFF.md`](../windows-build/AGENT-HANDOFF.md):
 
-Scripts in `scripts/` support PyInstaller build, Inno Setup installer, website manifest
-publishing, and auto-start helpers (`build_desktop.ps1`, `build_windows.ps1`,
-`publish_website.ps1`, `create_shortcut.ps1`, etc.). Prebuilt EXE/installers are gitignored
-and shipped via website downloads/releases — do not commit binaries/secrets. Installer
-configs/token seeding files (`client.json`) are excluded from git.
+```powershell
+cd C:\RACoN-build\windows-build
+powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
+```
 
-## CLI on Windows
+What the folder contains:
 
-`downloads/install-cli.ps1` or `npm install -g @metademic/racon`; global npm postinstall
-installs per-user Startup worker launcher; `racon-cli setup` selects model + installs
-service; PowerShell script named pipes support `racon-cli login`/`logout`, `models` commands,
-and `service` controls (`racon-cli service status`).
+- `vendor/node-v22.23.2-win-x64.zip` — portable Node.js for npm and the bundled app runtime
+  (SHA-256 verified by the script).
+- `app/` — RACoN Desktop Tauri 2 source (`apps/desktop`, React + TypeScript + Rust).
+- `cli/` — RACoN CLI core modules copied into the app's resources by `prepare-runtime.mjs`.
+- `build-windows.ps1` — one-command build (extract Node, npm install, stage runtime,
+  `tauri build --bundles nsis`).
+- `README.md` — step-by-step prerequisites (Rust MSVC + Visual Studio C++ Build Tools +
+  WebView2), outputs, troubleshooting, and verification checklist.
+
+Outputs on Windows:
+
+- `app\src-tauri\target\release\bundle\nsis\RACoN_2.1.1_x64-setup.exe`
+- `app\src-tauri\target\release\racon-desktop.exe`
+
+The app bundles its own Node runtime, CLI worker core, and bridge (`src-tauri/resources`),
+so target PCs do not need Node.js, Python, or the CLI installed. Service installs stage a
+stable copy of the worker runtime under the RACoN data directory (`worker-runtime`).
+
+## Building from the main repo on Windows
+
+If working from a full checkout instead of `windows-build/`:
+
+1. Install Tauri 2 prerequisites: Rust (`stable-msvc`), Visual Studio C++ Build Tools,
+   WebView2 Runtime, Node.js 22.19+.
+2. Optionally place a Windows `node.exe` at `apps/desktop/../vendor/node.exe` or set
+   `RACON_NODE_BIN` to a Windows `node.exe`.
+3. Run:
+
+```powershell
+cd apps\desktop
+$env:NODE_ENV = "development"
+npm ci --include=dev
+npm run tauri -- build --bundles nsis
+```
+
+Tauri versions are pinned to the 2.13 line in both `package.json` and `Cargo.toml`.
+
+## Linux build (host reference)
+
+Built and verified on this host with Rust stable + WebKitGTK 4.1:
+
+```bash
+cd apps/desktop
+NODE_ENV=development npm ci --include=dev
+npx tauri build --bundles deb,appimage
+```
+
+Outputs:
+
+- `apps/desktop/src-tauri/target/release/bundle/deb/RACoN_2.1.1_amd64.deb`
+- `apps/desktop/src-tauri/target/release/bundle/appimage/RACoN_2.1.1_amd64.AppImage`
+- `apps/desktop/src-tauri/target/release/racon-desktop`
 
 ## Notes
 
-Windows GPU telemetry prefers discrete adapter (largest AdapterRAM) via WMI; utilization
-remains unavailable without vendor tools (not fabricated). Worker local runtime prefers
-llama.cpp for installed GGUF models, Ollama for Ollama tags; failure stays explicit if no
-runtime reachable. Credentials/tokens never compiled into client or committed; use server
-env files / local placeholders.
+- Historical PyInstaller/Inno Setup scripts remain in `scripts/` for reference, but the
+  current desktop product is the Tauri 2 app in `apps/desktop`.
+- Installer configs and tokens are never committed or bundled. Credentials live in the
+  CLI data directory and are shared with `racon-cli`.
+- Windows GPU telemetry and worker runtime behavior still come from the RACoN CLI core;
+  failures stay explicit in the UI.

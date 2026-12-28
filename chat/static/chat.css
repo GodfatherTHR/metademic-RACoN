@@ -694,23 +694,44 @@ a.account-name:hover {
 .typing {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 9px;
   padding: 4px 2px;
+  color: var(--muted);
+  font-size: 0.86rem;
 }
 
-.typing span {
+.typing__label {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  color: var(--ink-2);
+  animation: thinking-label 1.8s ease-in-out infinite;
+}
+
+.typing__label:empty {
+  display: none;
+}
+
+.typing__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.typing__dots i {
+  display: block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--ink-2);
   animation: blink 1.2s infinite ease-in-out;
 }
 
-.typing span:nth-child(2) {
+.typing__dots i:nth-child(2) {
   animation-delay: 0.16s;
 }
 
-.typing span:nth-child(3) {
+.typing__dots i:nth-child(3) {
   animation-delay: 0.32s;
 }
 
@@ -723,6 +744,40 @@ a.account-name:hover {
     opacity: 1;
     transform: translateY(-2px);
   }
+}
+
+@keyframes thinking-label {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.msg--assistant.is-thinking .bubble {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--rule-2);
+}
+
+.msg--assistant.is-thinking .bubble::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 25%,
+    color-mix(in oklch, var(--ink) 9%, transparent) 47%,
+    transparent 70%
+  );
+  transform: translateX(-100%);
+  animation: thinking-sheen 1.9s ease-in-out infinite;
+}
+
+.msg--assistant.is-thinking .msg-meta {
+  display: none;
+}
+
+@keyframes thinking-sheen {
+  to { transform: translateX(100%); }
 }
 
 .msg-error {
@@ -1108,6 +1163,239 @@ a.account-name:hover {
   background: var(--warn);
 }
 
+.voice-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--rule-2);
+  background: color-mix(in oklch, var(--paper-2) 88%, var(--paper-4));
+  overflow: hidden;
+  animation: voice-stage-in 220ms var(--ease);
+}
+
+.voice-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    color-mix(in oklch, var(--ink) 8%, transparent) 48%,
+    transparent 66%
+  );
+  transform: translateX(-100%);
+  animation: voice-sheen 2.4s linear infinite;
+}
+
+.voice-stage[data-stage="listening"] {
+  border-color: oklch(72% 0.17 25 / 0.55);
+  background: color-mix(in oklch, var(--paper-2) 88%, oklch(72% 0.17 25 / 0.16));
+}
+
+.voice-stage[data-stage="thinking"] {
+  border-color: oklch(82% 0.11 235 / 0.45);
+}
+
+.voice-stage[data-stage="speaking"],
+.voice-stage[data-stage="preparing"] {
+  border-color: oklch(82% 0.16 152 / 0.42);
+}
+
+.voice-stage[data-stage="error"] {
+  border-color: oklch(72% 0.17 25 / 0.55);
+}
+
+.voice-stage__visual {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 62px;
+  height: 30px;
+  color: var(--ink-2);
+}
+
+.voice-stage[data-stage="listening"] .voice-stage__visual {
+  color: oklch(80% 0.15 25);
+}
+
+.voice-stage[data-stage="thinking"] .voice-stage__visual {
+  color: oklch(85% 0.1 235);
+}
+
+.voice-stage[data-stage="speaking"] .voice-stage__visual,
+.voice-stage[data-stage="preparing"] .voice-stage__visual {
+  color: var(--live);
+}
+
+.voice-stage[data-stage="error"] .voice-stage__visual {
+  color: var(--bad);
+}
+
+.voice-orb {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: voice-orb-pulse 1.35s ease-in-out infinite;
+}
+
+.voice-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.voice-wave i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform-origin: center;
+  animation: voice-wave 900ms ease-in-out infinite;
+}
+
+.voice-wave i:nth-child(1) { animation-delay: -120ms; }
+.voice-wave i:nth-child(2) { animation-delay: -240ms; }
+.voice-wave i:nth-child(3) { animation-delay: -360ms; }
+.voice-wave i:nth-child(4) { animation-delay: -480ms; }
+.voice-wave i:nth-child(5) { animation-delay: -600ms; }
+
+.voice-stage[data-stage="transcribing"] .voice-wave i {
+  animation-duration: 1.35s;
+}
+
+.voice-stage__copy {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.voice-stage__copy strong {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.voice-stage__copy span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.voice-stage__timer {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  min-width: 40px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.voice-stage__actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.voice-action {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--rule-2);
+  background: var(--paper-4);
+  color: var(--ink-2);
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition: background var(--ease) 140ms, border-color var(--ease) 140ms, color var(--ease) 140ms;
+}
+
+.voice-action:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--rule);
+  background: var(--paper-2);
+}
+
+.voice-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.voice-action--primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.voice-action--primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  filter: brightness(1.06);
+}
+
+@keyframes voice-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes voice-sheen {
+  to { transform: translateX(120%); }
+}
+
+@keyframes voice-wave {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes voice-orb-pulse {
+  0%, 100% {
+    transform: scale(0.8);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
 .composer-row {
   display: flex;
   align-items: flex-end;
@@ -1211,6 +1499,26 @@ a.account-name:hover {
 
 .voice-speak-btn {
   font-size: 0.7rem;
+}
+
+.voice-speak-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.voice-speak-btn.is-speaking {
+  color: var(--live);
+  font-weight: 600;
+}
+
+.voice-speak-btn.is-loading {
+  color: var(--muted);
+  animation: speak-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes speak-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 .send-btn {
@@ -1567,6 +1875,59 @@ a.account-name:hover {
 
   .composer {
     padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .voice-stage {
+    padding: 10px 11px;
+    gap: 8px 10px;
+    border-radius: 14px;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.24);
+  }
+
+  .voice-stage::after {
+    animation-duration: 1.8s;
+  }
+
+  .voice-stage__visual {
+    width: 58px;
+    height: 28px;
+  }
+
+  .voice-wave {
+    height: 20px;
+    gap: 2px;
+  }
+
+  .voice-stage__copy {
+    flex: 1 1 160px;
+  }
+
+  .voice-stage__copy strong {
+    font-size: 0.88rem;
+  }
+
+  .voice-stage__copy span {
+    font-size: 0.76rem;
+  }
+
+  .voice-stage__actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .voice-action {
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 0.82rem;
+  }
+
+  .voice-stage__timer {
+    font-size: 0.82rem;
+  }
+
+  .msg--assistant.is-thinking .bubble::after {
+    animation-duration: 1.45s;
   }
 
   .bubble {

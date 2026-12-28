@@ -130,9 +130,19 @@ heartbeat cannot keep a free node marked busy.
 
 - Composer microphone records via `MediaRecorder` and posts multipart audio to
   `/chat/api/voice/transcribe`; transcript fills the composer and sends automatically.
-  Reply reading uses `/chat/api/voice/speak` (WAV playback), a per-message **Speak**
-  button, and a **Speak: On / Off** auto-speak toggle that always starts **Off** on page
-  load and enables only when pressed (no persisted auto-on state).
+  The composer voice stage shows **Listening** (animated waveform, timer, Stop & send,
+  Cancel), **Transcribing**, **Thinking** (with animated thinking indicator / mobile
+  motion), then **Speaking reply**. Microphone-originated turns always speak the reply
+  automatically, even when **Speak: On / Off** is Off; the toggle still always starts
+  **Off** on page load and only enables auto-speak for typed replies when pressed.
+- **Voice output caching:** `/chat/api/voice/speak` caches generated audio in a server
+  memory LRU + disk cache at `RACON_CHAT_VOICE_CACHE_DIR` (default
+  `chat/models/tts-cache`), keyed by normalized text + voice + language + TTS model.
+  Identical concurrent requests are deduplicated with a per-key lock. Responses include
+  `X-RACoN-Voice-Cache: hit|miss`, `X-RACoN-Voice-Source`, and
+  `Cache-Control: private, max-age=86400`. The browser also caches audio blobs per answer
+  and reuses them for auto-speak and the per-message **Speak / Replay** button, so
+  replaying a generated answer never re-runs speech synthesis.
 - Models: STT `faster-whisper-small` (Systran/faster-whisper-small), TTS `neutts-mini-1`
   (neuphonic/neutts-mini-1).
 - **Worker-first routing:** chat calls coordinator `/api/v1/network/voice/transcribe`
@@ -158,9 +168,10 @@ heartbeat cannot keep a free node marked busy.
   `voice_tts` features plus model IDs; voice models are excluded from chat/OpenAI model lists.
 - Configuration: `RACON_CHAT_VOICE_ENABLED`, `RACON_CHAT_VOICE_STT_MODEL`,
   `RACON_CHAT_VOICE_TTS_MODEL`, `RACON_CHAT_VOICE_MODEL_DIR`,
-  `RACON_CHAT_VOICE_MAX_AUDIO_MB`, `RACON_CHAT_VOICE_MAX_TEXT_CHARS`,
-  `RACON_CHAT_VOICE_TTS_VOICE`, `RACON_CHAT_VOICE_TTS_LANGUAGE`,
-  `RACON_CHAT_VOICE_WORKER_TIMEOUT`, `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
+  `RACON_CHAT_VOICE_CACHE_DIR`, `RACON_CHAT_VOICE_MAX_AUDIO_MB`,
+  `RACON_CHAT_VOICE_MAX_TEXT_CHARS`, `RACON_CHAT_VOICE_TTS_VOICE`,
+  `RACON_CHAT_VOICE_TTS_LANGUAGE`, `RACON_CHAT_VOICE_WORKER_TIMEOUT`,
+  `RACON_CHAT_VOICE_BROWSER_FALLBACK`.
 
 ## Profile API keys
 

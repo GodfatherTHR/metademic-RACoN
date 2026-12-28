@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1f4a7a">
   <title>RACoN API guide</title>
-  <meta name="description" content="Call the RACoN network through one OpenAI-compatible endpoint with an inference key.">
+  <meta name="description" content="Call the RACoN network through an OpenAI-compatible API from websites, apps, games, and agents.">
   <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
   <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
   <script src="/js-flag.js"></script>
-  <link rel="stylesheet" href="/style.css?v=2.1">
+  <link rel="stylesheet" href="/style.css?v=2.2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -40,23 +40,58 @@
       <div class="container">
         <header class="section-head">
           <h1 class="page-title" id="api-title">API guide.</h1>
-          <p>One OpenAI-compatible endpoint for any agent.</p>
+          <p>One OpenAI-compatible endpoint for websites, apps, games, and agents on the RACoN network.</p>
         </header>
 
         <div class="doc">
-          <section aria-labelledby="endpoint-title">
-            <h2 id="endpoint-title">Endpoint</h2>
-            <p>Send a <code>POST</code> to <code>https://racon.metademic.org/v1/chat/completions</code> with an inference key. Create or rotate your key in <a href="/chat/profile">Chat → Profile → API keys</a> (one active key per account, one device at a time). Base URLs with or without <code>/v1</code> work, and trailing slashes are normalized.</p>
+          <section aria-labelledby="quickstart-title">
+            <h2 id="quickstart-title">Quick start</h2>
+            <p>Base URL: <code>https://racon.metademic.org/v1</code>. Send <code>Authorization: Bearer rk_your_key</code> (or <code>X-API-Key</code>) with every request.</p>
+            <p>Create or rotate your key at <a href="/chat/profile">Chat → Profile → API keys</a>. <strong>Each account has exactly one active API key.</strong> Creating a new key immediately revokes the previous active key, and the new key is shown only once. Signing in with Google in RACoN Desktop rotates the same account key.</p>
             <div class="code-well">
               <div class="code-head">
-                <span>curl</span>
-                <button class="copy-btn" type="button" data-copy-target="curl-example">Copy</button>
+                <span>curl — chat completion</span>
+                <button class="copy-btn" type="button" data-copy-target="curl-chat">Copy</button>
               </div>
-              <pre><code id="curl-example">curl https://racon.metademic.org/v1/chat/completions \
+              <pre><code id="curl-chat">curl https://racon.metademic.org/v1/chat/completions \
   -H "Authorization: Bearer rk_your_key" \
   -H "Content-Type: application/json" \
   -d '{"model":"racon","messages":[{"role":"user","content":"Compare CPU vs GPU inference."}],"stream":true}'</code></pre>
             </div>
+          </section>
+
+          <section aria-labelledby="keys-title">
+            <h2 id="keys-title">Keys, limits, and CORS</h2>
+            <ul>
+              <li><strong>One active key per user</strong> — enforced in PostgreSQL with a partial unique index; rotating a key revokes the old key in the same transaction.</li>
+              <li><strong>One device at a time</strong> — optional <code>X-RACoN-Device</code> header scopes a key to one active device id; same-device concurrency is allowed.</li>
+              <li><strong>Rate limit</strong> — default 60 requests/minute per key. Responses expose <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, and <code>Retry-After</code> on <code>429</code>.</li>
+              <li><strong>Browser CORS</strong> — <code>Access-Control-Allow-Origin: *</code> with <code>Authorization</code>, <code>Content-Type</code>, <code>Accept</code>, <code>X-RACoN-Device</code>, and <code>X-Request-Id</code> allowed. Rate-limit and <code>X-RACoN-Request-Id</code> headers are exposed to browser JS.</li>
+              <li><strong>Public sites and games</strong> — do not embed your key in public client code. Proxy through your own backend and keep the key server-side, or let each user connect with their own key.</li>
+              <li><strong>Deletion/rotation</strong> — revoking a key takes effect immediately. Keys are stored only as SHA-256 hashes and cannot be recovered after creation.</li>
+            </ul>
+            <p class="note">Public workloads may be visible to the operator. Do not send confidential, medical, financial, or credential data.</p>
+          </section>
+
+          <section aria-labelledby="endpoints-title">
+            <h2 id="endpoints-title">Endpoints</h2>
+            <table class="register">
+              <thead>
+                <tr>
+                  <th scope="col">Method</th>
+                  <th scope="col">Path</th>
+                  <th scope="col">Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="num">GET</td><td><code>/v1/models</code></td><td data-label="Purpose">List network, worker, installed, and catalog models.</td></tr>
+                <tr><td class="num">GET</td><td><code>/v1/models/{model}</code></td><td data-label="Purpose">Inspect one model and its metadata.</td></tr>
+                <tr><td class="num">GET</td><td><code>/v1/me</code></td><td data-label="Purpose">Inspect the active key, scopes, limits, and one-key policy.</td></tr>
+                <tr><td class="num">POST</td><td><code>/v1/chat/completions</code></td><td data-label="Purpose">OpenAI-compatible chat completions, streaming or non-streaming.</td></tr>
+                <tr><td class="num">POST</td><td><code>/v1/completions</code></td><td data-label="Purpose">Legacy OpenAI text completions, streaming or non-streaming.</td></tr>
+              </tbody>
+            </table>
+            <p>Paths with or without <code>/v1</code> and with trailing slashes are normalized. Every API response carries <code>X-RACoN-Request-Id</code> (or echoes an incoming <code>X-Request-Id</code>).</p>
           </section>
 
           <section aria-labelledby="models-title">
@@ -69,35 +104,155 @@
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td class="num">racon</td>
-                  <td data-label="Execution">Routes to one worker or a planned task graph.</td>
-                </tr>
-                <tr>
-                  <td class="num">racon-single</td>
-                  <td data-label="Execution">Pins a single worker.</td>
-                </tr>
-                <tr>
-                  <td class="num">racon-task</td>
-                  <td data-label="Execution">Uses the distributed planner.</td>
-                </tr>
-                <tr>
-                  <td class="num">racon-agent</td>
-                  <td data-label="Execution">Uses the agentic decision and merge layer when the server has a key.</td>
-                </tr>
+                <tr><td class="num">racon</td><td data-label="Execution">Auto routes to one worker or a planned task graph (agentic layer when enabled).</td></tr>
+                <tr><td class="num">racon-single</td><td data-label="Execution">Pins a single worker/model.</td></tr>
+                <tr><td class="num">racon-task</td><td data-label="Execution">Uses the distributed planner and merges results.</td></tr>
+                <tr><td class="num">racon-agent</td><td data-label="Execution">Uses the agentic decision/tool/merge layer when the server has a provider key.</td></tr>
+                <tr><td class="num">auto</td><td data-label="Execution">Deterministic smart router; decision returned in <code>racon.router</code>.</td></tr>
               </tbody>
             </table>
+            <p><code>GET /v1/models</code> also lists concrete worker/installed and catalog model ids (for example <code>Qwen3.5-0.8B-Q3_K_M</code>) that can be passed directly as <code>model</code>.</p>
+          </section>
+
+          <section aria-labelledby="chat-title">
+            <h2 id="chat-title">Chat completions</h2>
+            <p><code>POST /v1/chat/completions</code> accepts <code>model</code>, <code>messages</code>, <code>max_tokens</code>, <code>temperature</code>, <code>top_p</code>, <code>top_k</code>, <code>stop</code>, <code>stream</code>, <code>seed</code>, <code>presence_penalty</code>, <code>frequency_penalty</code>, <code>tools</code>, <code>tool_choice</code>, <code>parallel_tool_calls</code>, and <code>response_format</code>.</p>
+            <div class="code-well">
+              <div class="code-head">
+                <span>Browser JavaScript — streaming</span>
+                <button class="copy-btn" type="button" data-copy-target="js-stream">Copy</button>
+              </div>
+              <pre><code id="js-stream">async function raconChat(apiKey, messages, onDelta) {
+  const response = await fetch("https://racon.metademic.org/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream"
+    },
+    body: JSON.stringify({ model: "racon", messages, stream: true })
+  });
+  if (!response.ok) {
+    throw new Error(`RACoN API ${response.status}: ${await response.text()}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let split;
+    while ((split = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, split).trim();
+      buffer = buffer.slice(split + 2);
+      if (!frame.startsWith("data:")) continue;
+      const data = frame.slice(5).trim();
+      if (!data) continue;
+      if (data === "[DONE]") return;
+      const chunk = JSON.parse(data);
+      const delta = chunk.choices?.[0]?.delta?.content;
+      if (delta) onDelta(delta);
+    }
+    if (done) break;
+  }
+}
+
+await raconChat("rk_your_key", [{ role: "user", content: "Write a short quest hook." }], text =&gt; {
+  document.querySelector("#output").textContent += text;
+});</code></pre>
+            </div>
+
+            <div class="code-well">
+              <div class="code-head">
+                <span>Python (OpenAI SDK)</span>
+                <button class="copy-btn" type="button" data-copy-target="python-sdk">Copy</button>
+              </div>
+              <pre><code id="python-sdk">from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://racon.metademic.org/v1",
+    api_key="rk_your_key",
+)
+
+response = client.chat.completions.create(
+    model="racon",
+    messages=[{"role": "user", "content": "Explain RACoN in two sentences."}],
+    max_tokens=256,
+)
+print(response.choices[0].message.content)</code></pre>
+            </div>
+
+            <div class="code-well">
+              <div class="code-head">
+                <span>Node.js (OpenAI SDK)</span>
+                <button class="copy-btn" type="button" data-copy-target="node-sdk">Copy</button>
+              </div>
+              <pre><code id="node-sdk">import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://racon.metademic.org/v1",
+  apiKey: process.env.RACON_API_KEY,
+});
+
+const completion = await client.chat.completions.create({
+  model: "racon",
+  messages: [{ role: "user", content: "Write a haiku about distributed compute." }],
+});
+console.log(completion.choices[0].message.content);</code></pre>
+            </div>
+
+            <h3>Games and apps</h3>
+            <ul>
+              <li>Use <strong>non-streaming</strong> for turn-based NPC dialogue, game verdicts, and tool calls.</li>
+              <li>Use <strong>streaming</strong> for typewriter dialogue boxes and chat interfaces.</li>
+              <li>Use <code>model: "racon"</code> for automatic network routing, or an installed model id from <code>/v1/models</code> for consistent behavior.</li>
+              <li>Cap NPC replies with <code>max_tokens</code> (for example 80–160 tokens).</li>
+              <li>Retry <code>429</code>/<code>503</code> with backoff; don't blindly retry a partially consumed stream unless the app discards partial output.</li>
+            </ul>
+          </section>
+
+          <section aria-labelledby="completions-title">
+            <h2 id="completions-title">Legacy text completions</h2>
+            <p><code>POST /v1/completions</code> accepts a <code>prompt</code> string (or non-empty list of strings), <code>max_tokens</code>, <code>temperature</code>, <code>stop</code>, <code>echo</code>, <code>suffix</code>, and <code>stream</code>. Streaming yields <code>text_completion</code> SSE frames ending in <code>data: [DONE]</code>.</p>
+            <div class="code-well">
+              <div class="code-head">
+                <span>curl — completions</span>
+                <button class="copy-btn" type="button" data-copy-target="curl-completions">Copy</button>
+              </div>
+              <pre><code id="curl-completions">curl https://racon.metademic.org/v1/completions \
+  -H "Authorization: Bearer rk_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"racon","prompt":"RACoN is a network that","max_tokens":48}'</code></pre>
+            </div>
+          </section>
+
+          <section aria-labelledby="me-title">
+            <h2 id="me-title">Inspect the active key</h2>
+            <div class="code-well">
+              <div class="code-head">
+                <span>curl — key metadata</span>
+                <button class="copy-btn" type="button" data-copy-target="curl-me">Copy</button>
+              </div>
+              <pre><code id="curl-me">curl https://racon.metademic.org/v1/me \
+  -H "Authorization: Bearer rk_your_key"</code></pre>
+            </div>
+            <p>Returns the key id, prefix, scopes, rate limit, timestamps, and <code>policy: {"one_active_key_per_user": true, "one_device_at_a_time": true, "max_active_keys": 1}</code>.</p>
           </section>
 
           <section aria-labelledby="errors-title">
             <h2 id="errors-title">Errors</h2>
+            <p>Errors use the OpenAI shape <code>{"error":{"message","type","param","code"}}</code>.</p>
             <ul>
-              <li><code>401</code> wrong or missing key.</li>
-              <li><code>403</code> key scope does not allow the call.</li>
-              <li><code>429</code> rate limit reached.</li>
-              <li><code>503</code> no worker is available.</li>
+              <li><code>400</code> invalid prompt, messages, or payload.</li>
+              <li><code>401</code> missing, wrong, or revoked key.</li>
+              <li><code>403</code> key scope does not allow the call (inference keys cannot call <code>/api/v1/admin/*</code>).</li>
+              <li><code>404</code> unknown model or endpoint.</li>
+              <li><code>409</code> this key is active from another device id.</li>
+              <li><code>422</code> request schema validation failed.</li>
+              <li><code>429</code> rate limit reached; honor <code>Retry-After</code>.</li>
+              <li><code>503</code> no worker/model is available, or the key store is unavailable.</li>
             </ul>
-            <p class="note">Public workloads may be visible to the operator. Do not send confidential, medical, financial, or credential data.</p>
+            <p class="note">Operator APIs under <code>/api/v1/admin/*</code> require the administrator token and are separate from user inference keys.</p>
           </section>
 
           <p><a href="/">Back to the overview</a></p>
@@ -114,7 +269,6 @@
         <a href="https://github.com/GodfatherTHR/metademic-RACoN">Source</a>
         <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/LICENSE">License</a>
         <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/docs/BUILD_LINUX.md">Build guide</a>
-        <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/CHANGELOG.md">Changelog</a>
         <a href="/chat">Chat</a>
         <a href="/join">Join by phone</a>
         <a href="/serve">Serve by phone</a>

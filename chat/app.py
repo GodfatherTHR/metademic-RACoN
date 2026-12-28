@@ -16,16 +16,17 @@ import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import aclosing, asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import apikeys
 import engine
@@ -38,6 +39,8 @@ import web_search
 from config import settings
 from db import (
     WebChatConversation,
+    WebChatDesktopDevice,
+    WebChatDeviceAuth,
     WebChatMessage,
     WebChatSession,
     WebChatUser,
@@ -78,8 +81,13 @@ _rag_upload_hits: dict[str, deque] = defaultdict(deque)
 _rag_query_hits: dict[str, deque] = defaultdict(deque)
 _voice_transcribe_hits: dict[str, deque] = defaultdict(deque)
 _voice_speak_hits: dict[str, deque] = defaultdict(deque)
+_voice_speak_locks: dict[str, asyncio.Lock] = {}
+_device_start_hits: dict[str, deque] = defaultdict(deque)
+_device_poll_hits: dict[str, deque] = defaultdict(deque)
 _oauth_states: dict[str, dict[str, Any]] = {}
 _OAUTH_STATE_LIMIT = 1000
+DEVICE_AUTH_TTL_SECONDS = 600
+DEVICE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 @asynccontextmanager
@@ -186,7 +194,7 @@ def _load_session(request: Request) -> Optional[WebChatSession]:
         ).scalar_one_or_none()
         if row is None:
             return None
-        if row.expires_at and row.expires_at < utcnow():
+        if row.expires_at and _is_expired(row.expires_at, utcnow()):
             db.delete(row)
             return None
         row.last_seen_at = utcnow()
@@ -316,6 +324,20 @@ class ApiKeyPayload(BaseModel):
     name: Optional[str] = Field(default=None, max_length=100)
 
 
+class DeviceStartPayload(BaseModel):
+    device_name: Optional[str] = Field(default=None, max_length=100)
+    platform: Optional[str] = Field(default=None, max_length=64)
+    app_version: Optional[str] = Field(default=None, max_length=32)
+
+
+class DeviceApprovePayload(BaseModel):
+    code: str = Field(..., min_length=4, max_length=32)
+
+
+class DevicePollPayload(BaseModel):
+    device_code: str = Field(..., min_length=20, max_length=256)
+
+
 # --------------------------------------------------------------------------- pages
 
 
@@ -334,6 +356,11 @@ async def chat_profile_page() -> FileResponse:
 @app.api_route("/chat/rag/", methods=["GET", "HEAD"], include_in_schema=False)
 async def chat_rag_page() -> FileResponse:
     return FileResponse(str(STATIC_DIR / "rag.html"))
+
+
+@app.api_route("/chat/device", methods=["GET", "HEAD"], include_in_schema=False)
+async def chat_device_page() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "device.html"))
 
 
 @app.get("/chat/api/health")
@@ -495,15 +522,47 @@ def _prune_oauth_states(now: float) -> None:
         _oauth_states.pop(oldest, None)
 
 
-def _google_error_redirect(code: str) -> RedirectResponse:
-    response = RedirectResponse("/chat?auth_error=" + quote(code), status_code=303)
+def _safe_chat_next(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 300:
+        return ""
+    if raw != "/chat" and not raw.startswith("/chat/") and not raw.startswith("/chat?"):
+        return ""
+    if raw.startswith("//") or "\\" in raw:
+        return ""
+    if any(ch in raw for ch in ("\r", "\n", "\x00")):
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme or parsed.netloc:
+        return ""
+    return raw
+
+
+def _google_error_redirect(code: str, next_path: str = "") -> RedirectResponse:
+    target = _safe_chat_next(next_path)
+    if target:
+        parts = urlsplit(target)
+        if parts.path == "/chat/device":
+            params = [
+                (key, value)
+                for key, value in parse_qsl(parts.query, keep_blank_values=True)
+                if key != "auth_error"
+            ]
+            params.append(("auth_error", code))
+            location = f"{parts.path}?{urlencode(params)}"
+        else:
+            separator = "&" if parts.query else "?"
+            location = f"{target}{separator}auth_error={quote(code)}"
+    else:
+        location = "/chat?auth_error=" + quote(code)
+    response = RedirectResponse(location, status_code=303)
     response.delete_cookie(google_auth.STATE_COOKIE, path="/chat")
     response.headers["Cache-Control"] = "no-store"
     return response
 
 
 @app.get("/chat/api/auth/google/start")
-async def google_start(request: Request):
+async def google_start(request: Request, next: Optional[str] = None):
     if not google_auth.configured():
         return _error(
             503,
@@ -514,10 +573,14 @@ async def google_start(request: Request):
     _prune_oauth_states(now)
     state = secrets.token_urlsafe(32)
     verifier, challenge = google_auth.new_pkce_pair()
-    _oauth_states[state] = {
+    entry: dict[str, Any] = {
         "verifier": verifier,
         "expires": now + google_auth.STATE_TTL_SECONDS,
     }
+    next_path = _safe_chat_next(next)
+    if next_path:
+        entry["next"] = next_path
+    _oauth_states[state] = entry
     response = RedirectResponse(
         google_auth.authorization_url(state, challenge), status_code=302
     )
@@ -537,12 +600,17 @@ async def google_start(request: Request):
 @app.get("/chat/api/auth/google/callback")
 async def google_callback(request: Request):
     error = request.query_params.get("error")
+    state = request.query_params.get("state")
+    entry = _oauth_states.get(state) if state else None
+    next_path = str((entry or {}).get("next") or "")
     if error:
+        if state:
+            _oauth_states.pop(state, None)
         return _google_error_redirect(
-            "google_cancelled" if error == "access_denied" else "google_failed"
+            "google_cancelled" if error == "access_denied" else "google_failed",
+            next_path,
         )
     code = request.query_params.get("code")
-    state = request.query_params.get("state")
     cookie_state = request.cookies.get(google_auth.STATE_COOKIE)
     if (
         not code
@@ -550,15 +618,15 @@ async def google_callback(request: Request):
         or not cookie_state
         or not hmac.compare_digest(state, cookie_state)
     ):
-        return _google_error_redirect("google_state")
+        return _google_error_redirect("google_state", next_path)
     entry = _oauth_states.pop(state, None)
     if entry is None or entry.get("expires", 0) < time.time():
-        return _google_error_redirect("google_state")
+        return _google_error_redirect("google_state", next_path)
     try:
         identity = await google_auth.fetch_identity(code, entry["verifier"])
     except google_auth.GoogleAuthError as exc:
         logger.warning("Google sign-in failed: %s", exc.code)
-        return _google_error_redirect(exc.code)
+        return _google_error_redirect(exc.code, next_path)
 
     email = identity["email"]
     google_sub = identity["sub"]
@@ -607,11 +675,301 @@ async def google_callback(request: Request):
     if previous:
         _claim_guest_conversations(previous, user_id, row.id)
     _discard_session(previous)
-    response = RedirectResponse("/chat", status_code=303)
+    target = _safe_chat_next(entry.get("next")) or "/chat"
+    response = RedirectResponse(target, status_code=303)
     _set_cookie(response, request, token)
     response.delete_cookie(google_auth.STATE_COOKIE, path="/chat")
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# --------------------------------------------------------------------------- desktop device auth
+
+
+def _normalise_user_code(value: Any) -> str:
+    raw = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+    if len(raw) != 8:
+        return ""
+    if any(ch not in DEVICE_CODE_ALPHABET for ch in raw):
+        return ""
+    return raw
+
+
+def _is_expired(value: Optional[datetime], now: datetime) -> bool:
+    if value is None:
+        return False
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return value <= now
+
+
+def _public_base_url(request: Request) -> str:
+    redirect = str(settings.google_redirect_uri or "").strip()
+    if redirect:
+        parts = urlsplit(redirect)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+    proto = (
+        request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    ).split(",")[0].strip()
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+    ).split(",")[0].strip()
+    return f"{proto}://{host}".rstrip("/")
+
+
+@app.post("/chat/api/auth/device/start")
+async def device_start(payload: DeviceStartPayload, request: Request):
+    if _rate_limited(_device_start_hits, _client_ip(request), 20):
+        return _error(429, "rate_limited", "Too many sign-in attempts. Try again in a minute.")
+    device_name = " ".join(str(payload.device_name or "").split())[:100] or "RACoN Desktop"
+    platform = " ".join(str(payload.platform or "").split())[:64] or "unknown"
+    app_version = " ".join(str(payload.app_version or "").split())[:32]
+    device_code = secrets.token_urlsafe(40)
+    digest = hash_token(device_code)
+    now = utcnow()
+    expires_at = now + timedelta(seconds=DEVICE_AUTH_TTL_SECONDS)
+    with session_scope() as db:
+        user_code = ""
+        for _ in range(8):
+            candidate = "".join(
+                secrets.choice(DEVICE_CODE_ALPHABET) for _ in range(8)
+            )
+            existing = db.execute(
+                select(WebChatDeviceAuth.id).where(
+                    WebChatDeviceAuth.user_code == candidate
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                user_code = candidate
+                break
+        if not user_code:
+            return _error(503, "device_code_unavailable", "Could not start sign-in. Try again.")
+        db.add(
+            WebChatDeviceAuth(
+                id=str(uuid.uuid4()),
+                device_code_hash=digest,
+                user_code=user_code,
+                device_name=device_name,
+                platform=platform,
+                app_version=app_version,
+                status="pending",
+                created_at=now,
+                expires_at=expires_at,
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent", "")[:255],
+            )
+        )
+    verification_url = f"{_public_base_url(request)}/chat/device?code={user_code}"
+    return {
+        "device_code": device_code,
+        "user_code": user_code,
+        "expires_in": DEVICE_AUTH_TTL_SECONDS,
+        "verification_url": verification_url,
+        "google_auth_enabled": google_auth.configured(),
+    }
+
+
+@app.get("/chat/api/auth/device/info")
+async def device_info(request: Request, code: str = ""):
+    user_code = _normalise_user_code(code)
+    if not user_code:
+        return _error(400, "invalid_code", "That device code is not valid.")
+    with session_scope() as db:
+        row = db.execute(
+            select(WebChatDeviceAuth).where(WebChatDeviceAuth.user_code == user_code)
+        ).scalar_one_or_none()
+        if row is None:
+            return _error(404, "invalid_code", "That device code was not found.")
+        now = utcnow()
+        status = row.status
+        if status == "pending" and _is_expired(row.expires_at, now):
+            row.status = "expired"
+            status = "expired"
+        payload: dict[str, Any] = {
+            "status": status,
+            "device_name": row.device_name,
+            "platform": row.platform,
+            "app_version": row.app_version,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "google_auth_enabled": google_auth.configured(),
+        }
+    session = _load_session(request)
+    user = _load_user(session.user_id) if session else None
+    payload["authenticated"] = user is not None
+    payload["user"] = (
+        {
+            "id": user.id,
+            "email": user.email,
+            "display_name": user.display_name,
+            "avatar_url": user.avatar_url or "",
+        }
+        if user
+        else None
+    )
+    return payload
+
+
+@app.post("/chat/api/auth/device/approve")
+async def device_approve(payload: DeviceApprovePayload, request: Request):
+    session = _load_session(request)
+    if session is None or not session.user_id:
+        return _error(401, "login_required", "Sign in to authorize this device.")
+    user_code = _normalise_user_code(payload.code)
+    if not user_code:
+        return _error(400, "invalid_code", "That device code is not valid.")
+    with session_scope() as db:
+        row = db.execute(
+            select(WebChatDeviceAuth).where(WebChatDeviceAuth.user_code == user_code)
+        ).scalar_one_or_none()
+        if row is None:
+            return _error(404, "invalid_code", "That device code was not found.")
+        now = utcnow()
+        if row.status == "consumed":
+            return _error(409, "device_code_used", "This device code has already been used.")
+        if row.status == "expired" or (
+            row.status == "pending" and _is_expired(row.expires_at, now)
+        ):
+            row.status = "expired"
+            return _error(
+                410,
+                "device_code_expired",
+                "This device code has expired. Start sign-in again in the app.",
+            )
+        if row.status == "approved":
+            if row.user_id == session.user_id:
+                return {"status": "approved", "device_name": row.device_name}
+            return _error(409, "device_code_used", "This device code is already being authorized.")
+        if row.status != "pending":
+            return _error(409, "device_code_unavailable", "This device code cannot be authorized.")
+        row.status = "approved"
+        row.user_id = session.user_id
+        row.approved_at = now
+        device_name = row.device_name
+    return {"status": "approved", "device_name": device_name}
+
+
+@app.post("/chat/api/auth/device/poll")
+async def device_poll(payload: DevicePollPayload, request: Request):
+    if _rate_limited(_device_poll_hits, _client_ip(request), 120):
+        return _error(429, "rate_limited", "Too many sign-in checks. Slow down and try again.")
+    digest = hash_token(payload.device_code.strip())
+    now = utcnow()
+    with session_scope() as db:
+        row = db.execute(
+            select(WebChatDeviceAuth).where(WebChatDeviceAuth.device_code_hash == digest)
+        ).scalar_one_or_none()
+        if row is None:
+            return _error(404, "invalid_device_code", "This sign-in request was not found.")
+        if row.status == "pending":
+            if _is_expired(row.expires_at, now):
+                row.status = "expired"
+                return {"status": "expired"}
+            return {"status": "pending"}
+        if row.status in ("expired", "consumed"):
+            return {"status": row.status}
+        if row.status != "approved":
+            return {"status": row.status}
+        if _is_expired(row.expires_at, now):
+            row.status = "expired"
+            return {"status": "expired"}
+        if not row.user_id:
+            return _error(409, "device_code_unavailable", "This sign-in request has no account.")
+        user = db.get(WebChatUser, row.user_id)
+        if user is None:
+            return _error(410, "account_unavailable", "The authorizing account no longer exists.")
+        auth_id = row.id
+        user_id = row.user_id
+        device_name = row.device_name
+        platform = row.platform
+        app_version = row.app_version
+        user_payload = {
+            "id": user.id,
+            "email": user.email,
+            "display_name": user.display_name,
+            "avatar_url": user.avatar_url or "",
+        }
+        row.status = "consumed"
+        row.consumed_at = now
+    try:
+        created = await asyncio.to_thread(
+            apikeys.create_key, user_id, f"RACoN Desktop · {device_name}"[:100]
+        )
+    except Exception as exc:  # noqa: BLE001 - restore the code so the app can retry
+        logger.exception("Could not issue desktop API key for %s: %s", user_id, exc)
+        with session_scope() as db:
+            restore = db.get(WebChatDeviceAuth, auth_id)
+            if restore is not None and restore.status == "consumed":
+                restore.status = "approved"
+                restore.consumed_at = None
+        return _error(500, "key_issue_failed", "Could not issue a RACoN API key. Try again.")
+    device_id = str(uuid.uuid4())
+    key_id = str(created["record"]["id"])
+    with session_scope() as db:
+        db.add(
+            WebChatDesktopDevice(
+                id=device_id,
+                user_id=user_id,
+                device_name=device_name,
+                platform=platform,
+                app_version=app_version,
+                api_key_id=key_id,
+                created_at=now,
+                last_login_at=now,
+            )
+        )
+        auth_row = db.get(WebChatDeviceAuth, auth_id)
+        if auth_row is not None:
+            auth_row.device_id = device_id
+    return {
+        "status": "approved",
+        "api_key": created["key"],
+        "api_key_id": key_id,
+        "replaced_active": int(created.get("replaced_active") or 0),
+        "base_url": _public_base_url(request),
+        "user": user_payload,
+        "device": {
+            "id": device_id,
+            "name": device_name,
+            "platform": platform,
+            "app_version": app_version,
+        },
+    }
+
+
+@app.post("/chat/api/auth/device/revoke")
+async def device_revoke(request: Request):
+    auth_header = request.headers.get("authorization", "")
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+    if not token:
+        token = request.headers.get("x-racon-key", "").strip()
+    if not token or not token.startswith("rk_"):
+        return _error(401, "api_key_required", "A RACoN API key is required.")
+    digest = hash_token(token)
+    with session_scope() as db:
+        row = db.execute(
+            text(
+                "SELECT id, user_id FROM api_keys "
+                "WHERE key_hash = :digest AND revoked_at IS NULL AND user_id IS NOT NULL"
+            ),
+            {"digest": digest},
+        ).mappings().first()
+    if row is None:
+        return _error(401, "invalid_api_key", "That API key is not active.")
+    revoked = await asyncio.to_thread(apikeys.revoke_key, row["user_id"], row["id"])
+    with session_scope() as db:
+        db.execute(
+            text(
+                "UPDATE web_chat_desktop_devices SET revoked_at = :now "
+                "WHERE user_id = :user_id AND api_key_id = :key_id AND revoked_at IS NULL"
+            ),
+            {"now": utcnow(), "user_id": row["user_id"], "key_id": row["id"]},
+        )
+    return {"revoked": bool(revoked)}
 
 
 # --------------------------------------------------------------------------- profile API keys
@@ -900,45 +1258,131 @@ async def voice_transcribe(
     }
 
 
+def _voice_audio_response(
+    audio: bytes,
+    content_type: str,
+    *,
+    source: str,
+    model: str,
+    node_id: str = "",
+    cache_status: str = "miss",
+    cache_key: str = "",
+) -> Response:
+    headers = {
+        "Cache-Control": "private, max-age=86400",
+        "X-RACoN-Voice-Source": source or "server",
+        "X-RACoN-Voice-Node": str(node_id or ""),
+        "X-RACoN-Voice-Model": str(model or settings.voice_tts_model),
+        "X-RACoN-Voice-Cache": cache_status,
+    }
+    if cache_key:
+        headers["ETag"] = f'"{cache_key}"'
+    return Response(
+        content=audio,
+        media_type=content_type or "audio/wav",
+        headers=headers,
+    )
+
+
+def _prune_voice_speak_locks() -> None:
+    if len(_voice_speak_locks) <= 128:
+        return
+    for key in list(_voice_speak_locks.keys()):
+        lock = _voice_speak_locks.get(key)
+        if lock is not None and not lock.locked():
+            _voice_speak_locks.pop(key, None)
+            if len(_voice_speak_locks) <= 64:
+                break
+
+
 @app.post("/chat/api/voice/speak")
 async def voice_speak(payload: VoiceSpeakPayload, request: Request):
     if not settings.voice_enabled:
         return _error(503, "voice_disabled", "Voice chat is disabled on this server.")
-    if _rate_limited(_voice_speak_hits, _client_ip(request), 30):
-        return _error(429, "rate_limited", "Too many voice requests. Try again in a minute.")
     text = payload.text.strip()
     if not text:
         return _error(400, "empty_text", "There is no text to speak.")
-    worker = await _coordinator_voice_speak(text, payload.voice, payload.language)
-    if worker is not None:
-        return Response(
-            content=worker["audio"],
-            media_type=worker.get("content_type") or "audio/wav",
-            headers={
-                "Cache-Control": "no-store",
-                "X-RACoN-Voice-Source": "worker",
-                "X-RACoN-Voice-Node": str(worker.get("node_id") or ""),
-                "X-RACoN-Voice-Model": str(worker.get("model") or settings.voice_tts_model),
-            },
+
+    cache_key = voice.tts_cache_key(text, payload.voice, payload.language)
+    cached = await asyncio.to_thread(voice.tts_cache_get, cache_key)
+    if cached is not None:
+        return _voice_audio_response(
+            cached["audio"],
+            cached.get("content_type") or "audio/wav",
+            source=cached.get("source") or "cache",
+            model=cached.get("model") or settings.voice_tts_model,
+            node_id=cached.get("node_id") or "",
+            cache_status="hit",
+            cache_key=cache_key,
         )
+
+    if _rate_limited(_voice_speak_hits, _client_ip(request), 30):
+        return _error(429, "rate_limited", "Too many voice requests. Try again in a minute.")
+
+    lock = _voice_speak_locks.get(cache_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _voice_speak_locks[cache_key] = lock
     try:
-        local = await asyncio.to_thread(
-            voice.synthesize_speech, text, payload.voice, payload.language
-        )
-    except voice.VoiceError as exc:
-        return _error(503, "voice_unavailable", str(exc))
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Server speech synthesis failed")
-        return _error(500, "voice_failed", f"Speech synthesis failed: {exc}")
-    return Response(
-        content=local["audio"],
-        media_type=local.get("mime", "audio/wav"),
-        headers={
-            "Cache-Control": "no-store",
-            "X-RACoN-Voice-Source": "server",
-            "X-RACoN-Voice-Model": str(local.get("model") or settings.voice_tts_model),
-        },
-    )
+        async with lock:
+            cached = await asyncio.to_thread(voice.tts_cache_get, cache_key)
+            if cached is not None:
+                return _voice_audio_response(
+                    cached["audio"],
+                    cached.get("content_type") or "audio/wav",
+                    source=cached.get("source") or "cache",
+                    model=cached.get("model") or settings.voice_tts_model,
+                    node_id=cached.get("node_id") or "",
+                    cache_status="hit",
+                    cache_key=cache_key,
+                )
+            worker = await _coordinator_voice_speak(text, payload.voice, payload.language)
+            if worker is not None:
+                entry = {
+                    "audio": worker["audio"],
+                    "content_type": worker.get("content_type") or "audio/wav",
+                    "source": "worker",
+                    "node_id": str(worker.get("node_id") or ""),
+                    "model": str(worker.get("model") or settings.voice_tts_model),
+                }
+                await asyncio.to_thread(voice.tts_cache_put, cache_key, entry)
+                return _voice_audio_response(
+                    entry["audio"],
+                    entry["content_type"],
+                    source="worker",
+                    model=entry["model"],
+                    node_id=entry["node_id"],
+                    cache_status="miss",
+                    cache_key=cache_key,
+                )
+            try:
+                local = await asyncio.to_thread(
+                    voice.synthesize_speech, text, payload.voice, payload.language
+                )
+            except voice.VoiceError as exc:
+                return _error(503, "voice_unavailable", str(exc))
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Server speech synthesis failed")
+                return _error(500, "voice_failed", f"Speech synthesis failed: {exc}")
+            entry = {
+                "audio": local["audio"],
+                "content_type": local.get("mime", "audio/wav"),
+                "source": "server",
+                "node_id": "",
+                "model": str(local.get("model") or settings.voice_tts_model),
+            }
+            await asyncio.to_thread(voice.tts_cache_put, cache_key, entry)
+            return _voice_audio_response(
+                entry["audio"],
+                entry["content_type"],
+                source="server",
+                model=entry["model"],
+                node_id="",
+                cache_status="miss",
+                cache_key=cache_key,
+            )
+    finally:
+        _prune_voice_speak_locks()
 
 
 # --------------------------------------------------------------------------- RAG

@@ -119,6 +119,15 @@ _CAPABILITY_COLUMNS = {
     "features_json": "TEXT",
 }
 
+_NODE_OWNER_COLUMNS = {
+    "owner_user_id": "VARCHAR(36)",
+    "owner_email": "VARCHAR(255)",
+    "owner_display_name": "VARCHAR(80)",
+    "owner_avatar_url": "VARCHAR(512)",
+    "owner_provider": "VARCHAR(32)",
+    "owner_linked_at": "TIMESTAMP WITH TIME ZONE",
+}
+
 
 def _ensure_capability_columns(engine: Engine) -> None:
     """Add node_capabilities columns introduced after a deployment was created."""
@@ -133,6 +142,30 @@ def _ensure_capability_columns(engine: Engine) -> None:
         for name, ddl in missing.items():
             connection.execute(text(f"ALTER TABLE node_capabilities ADD COLUMN {name} {ddl}"))
             logger.info("Added node_capabilities.%s", name)
+
+
+def _ensure_owner_columns(engine: Engine) -> None:
+    """Add node owner identity columns introduced after a deployment was created."""
+    inspector = inspect(engine)
+    if "nodes" not in inspector.get_table_names():
+        return
+    existing = {column["name"] for column in inspector.get_columns("nodes")}
+    missing = {name: ddl for name, ddl in _NODE_OWNER_COLUMNS.items() if name not in existing}
+    if not missing:
+        return
+    sqlite = engine.dialect.name == "sqlite"
+    with engine.begin() as connection:
+        for name, ddl in missing.items():
+            column_ddl = "DATETIME" if sqlite and "TIMESTAMP" in ddl else ddl
+            connection.execute(text(f"ALTER TABLE nodes ADD COLUMN {name} {column_ddl}"))
+            logger.info("Added nodes.%s", name)
+        if "owner_user_id" in missing:
+            try:
+                connection.execute(
+                    text("CREATE INDEX IF NOT EXISTS ix_nodes_owner_user_id ON nodes (owner_user_id)")
+                )
+            except Exception:  # noqa: BLE001 - index is an optimisation only
+                pass
 
 
 def _json_list(raw: Optional[str]) -> list[Any]:
@@ -178,6 +211,7 @@ def init_db(db_path: Optional[Path] = None) -> Engine:
     # ``create_all`` never alters an existing table.
     Base.metadata.create_all(bind=engine)
     _ensure_capability_columns(engine)
+    _ensure_owner_columns(engine)
 
     _engine = engine
     _SessionFactory = sessionmaker(
@@ -316,6 +350,15 @@ class Database:
                     existing.host = node["host"]
                 existing.last_heartbeat = utc_now()
 
+            owner = node.get("owner") if isinstance(node.get("owner"), dict) else None
+            if owner and owner.get("user_id"):
+                existing.owner_user_id = str(owner.get("user_id") or "")[:36]
+                existing.owner_email = str(owner.get("email") or "")[:255]
+                existing.owner_display_name = str(owner.get("display_name") or "")[:80]
+                existing.owner_avatar_url = str(owner.get("avatar_url") or "")[:512]
+                existing.owner_provider = str(owner.get("provider") or "api_key")[:32]
+                existing.owner_linked_at = utc_now()
+
             caps = node.get("capabilities") or {}
             gpu = caps.get("gpu") if isinstance(caps.get("gpu"), dict) else {}
             cpu_name = caps.get("cpu_name") or node.get("cpu_name")
@@ -381,6 +424,18 @@ class Database:
     @staticmethod
     def _node_dict(node: Node) -> dict[str, Any]:
         data = node.to_dict()
+        if node.owner_user_id or node.owner_email:
+            linked_at = node.owner_linked_at
+            data["owner"] = {
+                "user_id": node.owner_user_id or "",
+                "email": node.owner_email or "",
+                "display_name": node.owner_display_name or "",
+                "avatar_url": node.owner_avatar_url or "",
+                "provider": node.owner_provider or "",
+                "linked_at": linked_at.isoformat() if linked_at else None,
+            }
+        else:
+            data["owner"] = None
         capability = node.capabilities
         if capability:
             data["ram_total_mb"] = capability.ram_total_mb

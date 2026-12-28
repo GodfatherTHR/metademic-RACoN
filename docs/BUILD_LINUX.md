@@ -43,10 +43,25 @@ Startup service: `racon-cli setup` / `racon-cli service install` installs system
 (Linux), macOS launch agent, Windows Startup launcher, or Termux wake-lock launcher; logs in
 data dir `worker-service.log`.
 
-## 4. Desktop release builds (historical/optional)
+## 4. Desktop release builds (Tauri 2)
 
-Scripts exist in `scripts/` (`build_linux.sh`, `build_linux_docker.ps1`, etc.) and specs
-`RACoN*.spec` for PyInstaller/installer artifacts. Large binaries/installers are excluded
-from git and published separately via website downloads/releases. Current research focus is
-source + containers + CLI; see [`BUILD_WINDOWS.md`](BUILD_WINDOWS.md) for Windows packaging
-notes.
+RACoN Desktop 2.1 (Google sign-in + verified worker ownership) lives in `apps/desktop`
+(React/TypeScript frontend + Rust Tauri 2 shell, bundling Node + the RACoN CLI core).
+Prerequisites: Rust stable, WebKitGTK 4.1 dev packages, GTK 3 dev, librsvg2-dev, patchelf,
+and Node.js 22.19+ with dev dependencies.
+
+```bash
+cd apps/desktop
+NODE_ENV=development npm ci --include=dev
+npx tauri build --bundles deb,appimage
+```
+
+Outputs:
+
+- `apps/desktop/src-tauri/target/release/bundle/deb/RACoN_2.1.1_amd64.deb`
+- `apps/desktop/src-tauri/target/release/bundle/appimage/RACoN_2.1.1_amd64.AppImage`
+- `apps/desktop/src-tauri/target/release/racon-desktop`
+
+Windows build instructions: [`BUILD_WINDOWS.md`](BUILD_WINDOWS.md) and the pendrive-ready
+[`../windows-build/README.md`](../windows-build/README.md). Historical PyInstaller/Inno Setup
+scripts remain in `scripts/` for reference only.

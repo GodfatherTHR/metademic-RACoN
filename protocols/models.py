@@ -85,6 +85,11 @@ class EnrollmentRequest(BaseModel):
     # payload only when present, so 1.1 agents (empty lists) keep their original signature.
     models: List[str] = Field(default_factory=list, max_length=64)
     features: List[str] = Field(default_factory=list, max_length=16)
+    # Optional account credential (an rk_ API key) used to identify the worker's owner.
+    # It is deliberately outside the signed payload so older agents and coordinators keep
+    # the exact same signature semantics; the coordinator verifies the key against the
+    # account tables before linking an owner to the node.
+    account_token: Optional[str] = Field(None, max_length=256)
     signature: str = Field(..., min_length=128, max_length=128)
 
     def payload_bytes(self) -> bytes:

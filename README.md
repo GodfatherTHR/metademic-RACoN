@@ -46,6 +46,10 @@ RACoN connects independent machines into a private AI network:
   import/download/model picker (`racon-cli models serve`), `racon-cli login` API-key paste,
   per-user startup worker service (Windows/Linux/macOS/Termux), Homebrew/npm/installer
   packaging.
+- **Role agents MCP** (`apps/mcp/`): Model Context Protocol server with 12 RACoN specialist
+  roles as persistent sessions, multi-role workflows (`software_design`, `code_review`,
+  `release_readiness`, `research_brief`, `feature_delivery`), and optional ECC skill and
+  agent loading. See [`apps/mcp/README.md`](apps/mcp/README.md).
 - **Operator admin** (`/admin`): node inventory, world geometry map with IP-geolocated
   pins and HMAC-encrypted worker labels, API keys, routing log, users, scheduler/jobs,
   downloads/invites, diagnostics.
@@ -137,11 +141,20 @@ racon-cli service status
 
 Full CLI guide: [`docs/CLI.md`](docs/CLI.md).
 
-### 3.4 Desktop app
+### 3.4 Desktop app — RACoN Desktop 2.0 (Tauri 2)
 
-- Windows: `run.bat` / `run.ps1`, or `python -m racon.desktop`.
-- Linux: build via `scripts/build_linux.sh`; see [`docs/BUILD_LINUX.md`](docs/BUILD_LINUX.md).
-- Start the local engine at `http://127.0.0.1:1420` (stable preferred port; random fallback).
+- Self-contained Tauri 2 app in `apps/desktop`: Chat, Models, Worker/service, Voice, Activity,
+  Settings — backed by the bundled Node runtime and RACoN CLI core (no system Node/Python needed).
+- Linux bundles (built): `apps/desktop/src-tauri/target/release/bundle/deb/RACoN_2.0.0_amd64.deb`
+  and `.../bundle/appimage/RACoN_2.0.0_amd64.AppImage`.
+- Windows: copy the `windows-build/` folder to a Windows x64 PC and follow
+  [`windows-build/README.md`](windows-build/README.md) (AI-agent brief:
+  [`windows-build/AGENT-HANDOFF.md`](windows-build/AGENT-HANDOFF.md)).
+- macOS: copy the `macos-build/` folder to a Mac and follow
+  [`macos-build/README.md`](macos-build/README.md) — or hand it to an AI agent with
+  [`macos-build/AGENT-HANDOFF.md`](macos-build/AGENT-HANDOFF.md) — to build the `.app`/`.dmg`.
+- Build details: [`docs/BUILD_WINDOWS.md`](docs/BUILD_WINDOWS.md),
+  [`docs/BUILD_MACOS.md`](docs/BUILD_MACOS.md).
 
 ---
 

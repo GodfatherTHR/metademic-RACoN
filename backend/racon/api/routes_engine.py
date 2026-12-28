@@ -80,6 +80,29 @@ class ChatCompletionRequest(BaseModel):
     metadata: Optional[dict[str, Any]] = None
 
 
+class CompletionRequest(BaseModel):
+    """Legacy OpenAI text-completions payload, mapped onto the chat pipeline."""
+
+    model_config = ConfigDict(extra="allow")
+
+    model: str = "racon"
+    prompt: Any = ""
+    suffix: Optional[str] = None
+    max_tokens: int = Field(default=512, ge=1, le=MAX_CONTEXT_TOKENS)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    top_p: float = Field(default=0.95, ge=0.0, le=1.0)
+    top_k: Optional[int] = Field(default=None, ge=0, le=1000)
+    stop: Optional[Any] = None
+    stream: bool = False
+    stream_options: Optional[dict[str, Any]] = None
+    n: int = Field(default=1, ge=1, le=1)
+    seed: Optional[int] = None
+    presence_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    frequency_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    echo: bool = False
+    user: Optional[str] = None
+
+
 class LoadModelRequest(BaseModel):
     model: str
     context_size: Optional[int] = Field(default=None, ge=128, le=MAX_CONTEXT_TOKENS)
@@ -269,6 +292,33 @@ def _model_ids() -> list[dict[str, Any]]:
             },
         }
     return merge_model_entries(list(entries.values()), network_model_entries())
+
+
+@router.get("/v1/me")
+async def api_key_me(http_request: Request):
+    """Inspect the active inference key: id, scopes, limits, and account policy."""
+    record = getattr(http_request.state, "api_key_record", None)
+    if record is None:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "message": "Use a RACoN inference key (rk_...) with this endpoint.",
+                    "type": "permission_error",
+                    "param": None,
+                    "code": "inference_key_required",
+                }
+            },
+        )
+    return {
+        "object": "racon.api_key",
+        **record.to_dict(),
+        "policy": {
+            "one_active_key_per_user": True,
+            "one_device_at_a_time": True,
+            "max_active_keys": 1,
+        },
+    }
 
 
 @router.get("/v1/models")
@@ -498,6 +548,262 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
             **({"router": router_payload} if router_payload else {}),
         },
     }
+
+
+def _completion_error(
+    message: str,
+    *,
+    param: Optional[str] = None,
+    code: str = "invalid_request",
+    error_type: str = "invalid_request_error",
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=400 if error_type == "invalid_request_error" else 500,
+        content={
+            "error": {
+                "message": message,
+                "type": error_type,
+                "param": param,
+                "code": code,
+            }
+        },
+    )
+
+
+def _completion_prompts(raw: Any) -> Optional[list[str]]:
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+        return list(raw) if raw else None
+    return None
+
+
+def _completion_stop(raw: Any) -> Optional[list[str]]:
+    if isinstance(raw, str):
+        return [raw] if raw else None
+    if isinstance(raw, list):
+        stops = [str(item) for item in raw if isinstance(item, str) and item]
+        return stops or None
+    return None
+
+
+def _completion_chat_request(request: CompletionRequest, prompt: str, *, stream: bool) -> ChatCompletionRequest:
+    return ChatCompletionRequest(
+        model=request.model,
+        messages=[ChatMessagePayload(role="user", content=prompt)],
+        max_tokens=request.max_tokens,
+        temperature=request.temperature,
+        top_p=request.top_p,
+        top_k=request.top_k,
+        stop=_completion_stop(request.stop),
+        stream=stream,
+        stream_options=request.stream_options,
+        n=request.n,
+        seed=request.seed,
+        presence_penalty=request.presence_penalty,
+        frequency_penalty=request.frequency_penalty,
+        user=request.user,
+    )
+
+
+def _text_completion_choices(
+    chat_payload: dict[str, Any],
+    *,
+    prompt: str,
+    echo: bool,
+    suffix: str,
+    index_offset: int = 0,
+) -> list[dict[str, Any]]:
+    choices: list[dict[str, Any]] = []
+    for position, choice in enumerate(chat_payload.get("choices") or []):
+        message = choice.get("message") or {}
+        content = message.get("content")
+        text = content if isinstance(content, str) else ""
+        if echo:
+            text = prompt + text
+        if suffix:
+            text = text + suffix
+        choices.append(
+            {
+                "text": text,
+                "index": index_offset + int(choice.get("index", position)),
+                "logprobs": None,
+                "finish_reason": choice.get("finish_reason"),
+            }
+        )
+    return choices
+
+
+def _sum_usage(target: dict[str, Any], incoming: Any) -> None:
+    if not isinstance(incoming, dict):
+        return
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = incoming.get(field)
+        if isinstance(value, (int, float)):
+            target[field] = int(target.get(field, 0)) + int(value)
+    if incoming.get("reported"):
+        target["reported"] = True
+
+
+async def _completion_stream(
+    chat_response: StreamingResponse,
+    *,
+    model: str,
+    prompt: str,
+    echo: bool,
+    suffix: str,
+):
+    completion_id = f"cmpl-{uuid.uuid4().hex[:24]}"
+    created = int(time.time())
+    buffer = ""
+    echo_sent = not echo
+    async for piece in chat_response.body_iterator:
+        frame_text = piece.decode("utf-8", "ignore") if isinstance(piece, bytes) else str(piece)
+        buffer += frame_text
+        while "\n\n" in buffer:
+            frame, buffer = buffer.split("\n\n", 1)
+            frame = frame.strip()
+            if not frame.startswith("data:"):
+                continue
+            data = frame[5:].strip()
+            if data == "[DONE]":
+                yield b"data: [DONE]\n\n"
+                continue
+            try:
+                payload = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if "error" in payload:
+                yield f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+                continue
+            choices = payload.get("choices") or []
+            if not choices:
+                continue
+            choice = choices[0] or {}
+            delta = choice.get("delta") or {}
+            content = delta.get("content")
+            text = content if isinstance(content, str) else ""
+            finish = choice.get("finish_reason")
+            if not echo_sent:
+                text = prompt + text
+                echo_sent = True
+            if not text and not finish and payload.get("usage") is None:
+                continue
+            if finish and suffix:
+                text += suffix
+            chunk: dict[str, Any] = {
+                "id": completion_id,
+                "object": "text_completion",
+                "created": int(payload.get("created") or created),
+                "model": model,
+                "choices": [
+                    {
+                        "text": text,
+                        "index": 0,
+                        "logprobs": None,
+                        "finish_reason": finish,
+                    }
+                ],
+            }
+            if payload.get("usage") is not None:
+                chunk["usage"] = payload["usage"]
+            if payload.get("racon") is not None:
+                chunk["racon"] = payload["racon"]
+            yield f"data: {json.dumps(chunk, separators=(',', ':'))}\n\n".encode("utf-8")
+
+
+@router.post("/v1/completions")
+async def text_completions(request: CompletionRequest, http_request: Request):
+    """OpenAI-compatible legacy text completion over the same network/local pipeline."""
+    prompts = _completion_prompts(request.prompt)
+    if prompts is None:
+        return _completion_error(
+            "prompt must be a string or a non-empty list of strings",
+            param="prompt",
+            code="invalid_prompt",
+        )
+    if request.stream and len(prompts) > 1:
+        return _completion_error(
+            "streaming requires a single prompt string",
+            param="stream",
+            code="invalid_stream",
+        )
+    suffix = request.suffix if isinstance(request.suffix, str) else ""
+
+    if request.stream:
+        chat_response = await chat_completions(
+            _completion_chat_request(request, prompts[0], stream=True),
+            http_request,
+        )
+        if not isinstance(chat_response, StreamingResponse):
+            return chat_response
+        return StreamingResponse(
+            _completion_stream(
+                chat_response,
+                model=request.model,
+                prompt=prompts[0],
+                echo=request.echo,
+                suffix=suffix,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    completion_id = f"cmpl-{uuid.uuid4().hex[:24]}"
+    created = int(time.time())
+    all_choices: list[dict[str, Any]] = []
+    usage: dict[str, Any] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    last_racon: Optional[dict[str, Any]] = None
+    for index, prompt in enumerate(prompts):
+        result = await chat_completions(
+            _completion_chat_request(request, prompt, stream=False),
+            http_request,
+        )
+        if isinstance(result, JSONResponse):
+            if result.status_code != 200:
+                return result
+            try:
+                payload = json.loads(result.body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return _completion_error(
+                    "The inference backend returned an invalid response",
+                    code="invalid_backend_response",
+                    error_type="server_error",
+                )
+        elif isinstance(result, dict):
+            payload = result
+        else:
+            return _completion_error(
+                "The inference backend returned an unexpected stream",
+                code="invalid_backend_response",
+                error_type="server_error",
+            )
+        all_choices.extend(
+            _text_completion_choices(
+                payload,
+                prompt=prompt,
+                echo=request.echo,
+                suffix=suffix,
+                index_offset=index,
+            )
+        )
+        _sum_usage(usage, payload.get("usage"))
+        if isinstance(payload.get("racon"), dict):
+            last_racon = payload["racon"]
+
+    response: dict[str, Any] = {
+        "id": completion_id,
+        "object": "text_completion",
+        "created": created,
+        "model": request.model,
+        "choices": all_choices,
+        "usage": usage,
+    }
+    if last_racon is not None and len(prompts) == 1:
+        response["racon"] = last_racon
+    return response
 
 
 # ---------------------------------------------------------------------------

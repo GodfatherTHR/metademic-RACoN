@@ -155,6 +155,115 @@ def test_ollama_tool_calls_are_normalised_to_openai_shape():
     assert normalise_tool_calls(normalised) == normalised
 
 
+class TextStreamEngine:
+    runtime_name = "llama_cpp"
+
+    async def chat(self, messages, **kwargs):
+        return ChatResult(
+            text="Hello",
+            model=kwargs.get("model", "model-a"),
+            runtime="llama_cpp",
+            usage=ChatUsage(3, 2),
+            duration_ms=5.0,
+            finish_reason="stop",
+        )
+
+    async def chat_stream(self, messages, **kwargs):
+        yield ChatChunk(delta="Hel")
+        yield ChatChunk(delta="lo")
+        yield ChatChunk(done=True, finish_reason="stop", usage=ChatUsage(3, 2))
+
+
+def test_v1_me_inspects_inference_key_and_policy(client, anon_client):
+    created = client.post(
+        "/api/v1/admin/keys",
+        json={"name": "me-check", "rate_limit_per_min": 42},
+        headers=ADMIN_HEADERS,
+    )
+    assert created.status_code == 200, created.text
+    key = created.json()
+    try:
+        admin_me = client.get("/v1/me")
+        assert admin_me.status_code == 403
+        assert admin_me.json()["error"]["code"] == "inference_key_required"
+
+        response = anon_client.get("/v1/me", headers={"Authorization": f"Bearer {key['key']}"})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["object"] == "racon.api_key"
+        assert body["id"] == key["id"]
+        assert body["prefix"] == key["prefix"]
+        assert body["rate_limit_per_min"] == 42
+        assert body["policy"]["one_active_key_per_user"] is True
+        assert body["policy"]["max_active_keys"] == 1
+        assert response.headers.get("x-racon-request-id")
+    finally:
+        client.delete(f"/api/v1/admin/keys/{key['id']}", headers=ADMIN_HEADERS)
+
+
+def test_request_id_header_echoed_on_v1_responses(client):
+    response = client.get("/v1/models", headers={"X-Request-Id": "req-test-123"})
+    assert response.status_code == 200
+    assert response.headers.get("x-racon-request-id") == "req-test-123"
+
+
+def test_legacy_completions_non_stream_and_multiple_prompts(client, monkeypatch):
+    engine = TextStreamEngine()
+    _patch_engine(monkeypatch, engine)
+
+    response = client.post(
+        "/v1/completions",
+        json={"model": "model-a", "prompt": "Say hi", "max_tokens": 16},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["object"] == "text_completion"
+    assert body["model"] == "model-a"
+    assert body["choices"][0]["text"] == "Hello"
+    assert body["choices"][0]["finish_reason"] == "stop"
+    assert body["usage"]["total_tokens"] == 5
+    assert body["racon"]["runtime"] == "llama_cpp"
+
+    multiple = client.post(
+        "/v1/completions",
+        json={"model": "model-a", "prompt": ["one", "two"], "echo": True, "suffix": "!"},
+    )
+    assert multiple.status_code == 200, multiple.text
+    data = multiple.json()
+    assert [choice["index"] for choice in data["choices"]] == [0, 1]
+    assert data["choices"][0]["text"] == "oneHello!"
+    assert data["choices"][1]["text"] == "twoHello!"
+    assert data["usage"]["total_tokens"] == 10
+
+
+def test_legacy_completions_stream_shape(client, monkeypatch):
+    _patch_engine(monkeypatch, TextStreamEngine())
+    with client.stream(
+        "POST",
+        "/v1/completions",
+        json={"model": "model-a", "prompt": "Say hi", "stream": True},
+    ) as response:
+        body = "".join(response.iter_text())
+    assert response.status_code == 200
+    assert '"object":"text_completion"' in body
+    assert '"text":"Hel"' in body
+    assert '"text":"lo"' in body
+    assert '"finish_reason":"stop"' in body
+    assert "data: [DONE]" in body
+
+
+def test_legacy_completions_validation_errors(client):
+    bad_prompt = client.post("/v1/completions", json={"model": "model-a", "prompt": 123})
+    assert bad_prompt.status_code == 400
+    assert bad_prompt.json()["error"]["code"] == "invalid_prompt"
+    bad_stream = client.post(
+        "/v1/completions",
+        json={"model": "model-a", "prompt": ["a", "b"], "stream": True},
+    )
+    assert bad_stream.status_code == 400
+    assert bad_stream.json()["error"]["code"] == "invalid_stream"
+
+
 def test_api_key_requests_reach_the_network_gateway(anon_client, monkeypatch):
     created = anon_client.post(
         "/api/v1/admin/keys",
