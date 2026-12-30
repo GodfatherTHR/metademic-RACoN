@@ -130,6 +130,7 @@ class WebChatConversation(Base):
         String(36), ForeignKey("web_chat_sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(160), nullable=False, default="New chat")
+    preferred_node_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -438,6 +439,12 @@ def init_db() -> Engine:
                 text(
                     "ALTER TABLE web_chat_messages "
                     "ADD COLUMN IF NOT EXISTS rag_sources JSON"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE web_chat_conversations "
+                    "ADD COLUMN IF NOT EXISTS preferred_node_id VARCHAR(64)"
                 )
             )
             conn.execute(

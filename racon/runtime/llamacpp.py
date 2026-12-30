@@ -77,6 +77,61 @@ def _cache_reuse_chunk() -> Optional[int]:
     return value if value > 0 else None
 
 
+_CACHE_DISK_SUPPORT: dict[str, bool] = {}
+
+
+def _server_supports_flag(server_bin: str, flag: str) -> bool:
+    """Feature-detect newer llama.cpp flags before passing them to the binary."""
+    if not server_bin:
+        return False
+    key = f"{server_bin}\0{flag}"
+    cached = _CACHE_DISK_SUPPORT.get(key)
+    if cached is not None:
+        return cached
+    supported = False
+    try:
+        result = subprocess.run(
+            [server_bin, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        supported = flag in f"{result.stdout or ''}\n{result.stderr or ''}"
+    except Exception:
+        supported = False
+    _CACHE_DISK_SUPPORT[key] = supported
+    return supported
+
+
+def _cache_disk_dir() -> Optional[str]:
+    raw = os.environ.get("RACON_CACHE_DISK", "").strip()
+    if raw.lower() in ("0", "false", "no", "off", "disabled"):
+        return None
+    try:
+        if raw:
+            path = Path(raw).expanduser()
+        else:
+            from racon.config import get_data_dir
+
+            path = get_data_dir() / "llama-cache"
+        path.mkdir(parents=True, exist_ok=True)
+        return str(path)
+    except OSError:
+        return None
+
+
+def _cache_disk_max_mb() -> Optional[int]:
+    raw = os.environ.get("RACON_CACHE_DISK_MAX_MB", "").strip()
+    if not raw:
+        return 4096
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 4096
+    return value if value > 0 else None
+
+
 class LlamaCppProcessError(RuntimeUnavailableError):
     """llama-server exited or failed to start."""
 
@@ -118,6 +173,9 @@ def build_server_command(
     kv_cache_type: Optional[str] = None,
     flash_attention: bool = False,
     cache_reuse: Optional[int] = None,
+    cache_disk: Optional[str] = None,
+    cache_disk_max_mb: Optional[int] = None,
+    cache_ram_mb: Optional[int] = None,
     extra_args: Optional[list[str]] = None,
 ) -> list[str]:
     """Build the llama-server argument list. Kept separate so it can be unit tested."""
@@ -148,6 +206,12 @@ def build_server_command(
         cmd.extend(["-fa", "on"])
     if cache_reuse:
         cmd.extend(["--cache-reuse", str(int(cache_reuse))])
+    if cache_disk:
+        cmd.extend(["--cache-disk", cache_disk])
+        if cache_disk_max_mb:
+            cmd.extend(["--cache-disk-max-size", str(int(cache_disk_max_mb))])
+    if cache_ram_mb:
+        cmd.extend(["--cache-ram", str(int(cache_ram_mb))])
     if extra_args:
         cmd.extend(extra_args)
     return cmd
@@ -485,6 +549,11 @@ class LlamaCppRuntime(InferenceRuntime):
             auto_gpu_layers, path, self.n_gpu_layers, enabled=auto_enabled
         )
 
+        cache_disk = (
+            _cache_disk_dir()
+            if await asyncio.to_thread(_server_supports_flag, server, "--cache-disk")
+            else None
+        )
         cmd = build_server_command(
             server,
             str(path),
@@ -500,6 +569,8 @@ class LlamaCppRuntime(InferenceRuntime):
             kv_cache_type=_kv_cache_type(),
             flash_attention=_flash_attention_enabled(n_gpu_layers),
             cache_reuse=_cache_reuse_chunk(),
+            cache_disk=cache_disk,
+            cache_disk_max_mb=_cache_disk_max_mb() if cache_disk else None,
             extra_args=self.extra_args,
         )
         logger.info("Starting llama-server for %s on port %d", path.name, self.port)

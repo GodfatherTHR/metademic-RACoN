@@ -2008,6 +2008,19 @@ def _chunk_text(text: str, size: int = 120) -> list[str]:
     return chunks
 
 
+def _remember_conversation_node(conversation_id: str, node_id: str) -> None:
+    """Persist sticky conversation→worker affinity without ever breaking chat."""
+    if not conversation_id or not node_id:
+        return
+    try:
+        with session_scope() as db:
+            conversation = db.get(WebChatConversation, conversation_id)
+            if conversation is not None and conversation.preferred_node_id != node_id:
+                conversation.preferred_node_id = str(node_id)[:64]
+    except Exception as exc:  # noqa: BLE001 - affinity must never break chat
+        logger.warning("Conversation affinity update failed: %s", exc)
+
+
 async def _answer_stream(
     request: Request,
     row: WebChatSession,
@@ -2018,6 +2031,7 @@ async def _answer_stream(
     web_mode: str = "auto",
     saved_memories: Optional[list[dict[str, Any]]] = None,
     rag_mode: str = "auto",
+    preferred_node_id: Optional[str] = None,
 ) -> AsyncIterator[bytes]:
     started = time.monotonic()
     parts: list[str] = []
@@ -2193,6 +2207,8 @@ async def _answer_stream(
                         rag_context=rag_context if rag_used else None,
                     ),
                     caller=_caller_identity(request, row),
+                    conversation_id=conversation_id,
+                    preferred_node_id=preferred_node_id,
                 )
             ) as stream:
                 async for event in stream:
@@ -2223,6 +2239,11 @@ async def _answer_stream(
                 source = str(event.get("source") or source)
                 node_id = str(event.get("node_id") or "")
                 model = str(event.get("model") or model)
+                if source == "node" and node_id and node_id != preferred_node_id:
+                    preferred_node_id = node_id
+                    await asyncio.to_thread(
+                        _remember_conversation_node, conversation_id, node_id
+                    )
                 yield _frame(
                     {
                         "type": "meta",
@@ -2336,6 +2357,7 @@ async def send_message(payload: SendMessage, request: Request):
             logger.warning("Memory capture failed: %s", exc)
 
     conversation_id = (payload.conversation_id or "").strip()
+    preferred_node_id = ""
     with session_scope() as db:
         if conversation_id:
             conversation = db.get(WebChatConversation, conversation_id)
@@ -2351,6 +2373,7 @@ async def send_message(payload: SendMessage, request: Request):
             db.add(conversation)
             db.flush()
         conversation_id = conversation.id
+        preferred_node_id = str(conversation.preferred_node_id or "")
 
         history = [
             {"role": item.role, "content": item.content}
@@ -2389,6 +2412,7 @@ async def send_message(payload: SendMessage, request: Request):
             web_mode=web_mode,
             saved_memories=saved_memories,
             rag_mode=rag_mode,
+            preferred_node_id=preferred_node_id or None,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

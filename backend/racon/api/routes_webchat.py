@@ -211,6 +211,9 @@ class NodeChatRequest(BaseModel):
     max_tokens: int = Field(default=1024, ge=1, le=MAX_TOKENS_CEILING)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     top_p: float = Field(default=0.95, ge=0.0, le=1.0)
+    # Optional conversation key used by the web chat for sticky worker affinity and
+    # llama.cpp prompt/KV-cache reuse across follow-up turns.
+    conversation_id: Optional[str] = Field(default=None, max_length=64)
     # Caller identity stamped by the web chat for the admin live-routing view:
     # auth profile ("user" | "anonymous"), display label, public client IP.
     caller: Optional[dict[str, Any]] = None
@@ -360,6 +363,7 @@ async def node_chat(request: NodeChatRequest):
                 "client_ip": str(caller.get("client_ip") or ""),
                 "node_id": request.node_id,
                 "model": model,
+                "conversation_id": request.conversation_id or "",
                 "surface": "web-chat",
             },
         )

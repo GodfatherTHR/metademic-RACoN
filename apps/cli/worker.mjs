@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify } from 'node:crypto';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, platform, release, cpus, freemem, totalmem } from 'node:os';
@@ -233,6 +233,43 @@ export function discoverLocalGgufModels(env = process.env) {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+const llamaHelpCache = new Map();
+
+function serverSupportsFlag(serverBin, flag) {
+  if (!serverBin) return false;
+  let help = llamaHelpCache.get(serverBin);
+  if (help === undefined) {
+    try {
+      const result = spawnSync(serverBin, ['--help'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true
+      });
+      help = `${result.stdout || ''}\n${result.stderr || ''}`;
+    } catch {
+      help = '';
+    }
+    llamaHelpCache.set(serverBin, help);
+  }
+  return help.includes(flag);
+}
+
+function llamaCacheDiskConfig(env) {
+  const raw = String(env.RACON_CACHE_DISK || '').trim();
+  if (['0', 'false', 'no', 'off', 'disabled'].includes(raw.toLowerCase())) return null;
+  const dir = raw || join(resolveWorkerDataDir(env), 'llama-cache');
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    return null;
+  }
+  const maxMb = Number(env.RACON_CACHE_DISK_MAX_MB || 4096);
+  return {
+    dir,
+    maxMb: Number.isFinite(maxMb) && maxMb > 0 ? Math.floor(maxMb) : 0
+  };
+}
+
 function mmprojFor(modelPath, dirFiles) {
   const stem = parsePath(modelPath).name;
   const stemLower = stem.toLowerCase();
@@ -279,6 +316,13 @@ export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThi
     const cacheReuse = Number(env.RACON_LLAMA_CACHE_REUSE || 0);
     if (Number.isFinite(cacheReuse) && cacheReuse > 0) {
       args.push('--cache-reuse', String(Math.floor(cacheReuse)));
+    }
+    if (serverSupportsFlag(serverBin, '--cache-disk')) {
+      const cacheDisk = llamaCacheDiskConfig(env);
+      if (cacheDisk) {
+        args.push('--cache-disk', cacheDisk.dir);
+        if (cacheDisk.maxMb > 0) args.push('--cache-disk-max-size', String(cacheDisk.maxMb));
+      }
     }
     if (mmproj) args.push('--mmproj', mmproj);
     const childEnv = { ...env };
@@ -350,7 +394,8 @@ export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThi
         model,
         messages: normaliseMessages(messages),
         stream: true,
-        max_tokens: Number(options.max_tokens ?? 2048)
+        max_tokens: Number(options.max_tokens ?? 2048),
+        cache_prompt: options.cache_prompt !== false
       };
       for (const key of ['temperature', 'top_p', 'stop', 'seed']) {
         if (options[key] !== undefined && options[key] !== null) body[key] = options[key];
@@ -1355,7 +1400,8 @@ export function createWorker(options = {}) {
       max_tokens: Math.max(1, Math.min(8192, Number(options.max_tokens ?? 2048) || 2048)),
       temperature: Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.7,
       top_p: Number.isFinite(Number(options.top_p)) ? Number(options.top_p) : 0.95,
-      stream: true
+      stream: true,
+      cache_prompt: options.cache_prompt !== false
     };
     for (const key of [
       'top_k', 'stop', 'tools', 'tool_choice', 'response_format', 'seed',

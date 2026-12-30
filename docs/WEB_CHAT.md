@@ -56,8 +56,12 @@ zero free nodes without context.
 2. Prefer an active free worker (`streaming_chat`, heartbeat ≤30s, free slot); prompts queue
    per node FIFO for slot fairness and local in-flight tracking avoids all prompts picking
    the same node before the next heartbeat.
-3. Stream chosen node through `POST /api/v1/network/node-chat`.
-4. Fallback to server Ollama (`RACON_CHAT_SERVER_MODEL`) when no node is free or node fails
+3. **Sticky conversation affinity:** follow-up turns stay on the conversation's current
+   worker (`web_chat_conversations.preferred_node_id`, plus a bounded in-memory LRU) so
+   llama.cpp can reuse its prompt/KV cache instead of reprocessing the long prefix.
+4. Stream chosen node through `POST /api/v1/network/node-chat` (includes `conversation_id`
+   in routing logs).
+5. Fallback to server Ollama (`RACON_CHAT_SERVER_MODEL`) when no node is free or node fails
    before the first token; if both fail, return an explicit error (no fabricated answer).
 
 ## Model/node selection
@@ -66,6 +70,18 @@ Explicit Thinking-style models are deprioritized for public chat when a faster m
 free; timed-out nodes cool down briefly. Cancelled web-chat task ids reported in worker
 heartbeats are ignored once the coordinator task ledger marks them terminal, so a stale
 heartbeat cannot keep a free node marked busy.
+
+## Prompt/KV cache
+
+- Workers and the Python fallback runtime start `llama-server` with `cache_prompt: true`.
+- On llama.cpp builds that support it (`--cache-disk`, e.g. b13723), RACoN enables the
+  persistent disk prompt/KV cache at `<RACoN data dir>/llama-cache` with a default 4096 MiB
+  cap (`RACON_CACHE_DISK`, `RACON_CACHE_DISK_MAX_MB`). Long-context conversations reuse
+  matching prefix checkpoints across RAM eviction and server restarts.
+- Optional `--cache-reuse` is controlled by `RACON_LLAMA_CACHE_REUSE` (CLI worker) /
+  `RACON_CACHE_REUSE` (Python runtime).
+- Sticky routing keeps a conversation on the same worker so its cache hits; if that worker
+  is unavailable, chat falls back to another eligible node and updates affinity.
 
 ## Semantic cache
 

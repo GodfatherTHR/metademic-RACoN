@@ -126,6 +126,24 @@ def test_build_server_command_supports_flash_attention_and_cache_reuse():
     assert "--cache-reuse" not in plain
 
 
+def test_build_server_command_supports_persistent_prompt_cache():
+    cmd = build_server_command(
+        "llama-server",
+        "model.gguf",
+        "127.0.0.1",
+        9999,
+        cache_disk="/tmp/racon-llama-cache",
+        cache_disk_max_mb=2048,
+        cache_ram_mb=1024,
+    )
+    assert "--cache-disk" in cmd and cmd[cmd.index("--cache-disk") + 1] == "/tmp/racon-llama-cache"
+    assert "--cache-disk-max-size" in cmd and cmd[cmd.index("--cache-disk-max-size") + 1] == "2048"
+    assert "--cache-ram" in cmd and cmd[cmd.index("--cache-ram") + 1] == "1024"
+    plain = build_server_command("llama-server", "model.gguf", "127.0.0.1", 9999)
+    assert "--cache-disk" not in plain
+    assert "--cache-ram" not in plain
+
+
 def test_generation_options_accept_a_262k_output_budget():
     assert GenerationOptions(model="m", max_tokens=262_144).normalised().max_tokens == 262_144
     assert GenerationOptions(model="m", max_tokens=262_145).normalised().max_tokens == 262_144

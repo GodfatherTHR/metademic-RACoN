@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import OrderedDict
 from contextlib import aclosing
 from typing import Any, AsyncIterator, Optional
 
@@ -38,6 +39,35 @@ _inflight: dict[str, asyncio.Task] = {}
 # so prompts stop wasting ~6s probing a broken model first.
 _no_answer_until: dict[str, float] = {}
 NO_ANSWER_COOLDOWN_S = 120.0
+
+# Conversation → node affinity keeps follow-up turns on the same worker so llama.cpp
+# can reuse its in-memory prompt/KV cache. Bounded LRU for process memory; the chat DB
+# also stores preferred_node_id so routing survives chat-service restarts.
+_CONVERSATION_AFFINITY_MAX = 4096
+_conversation_affinity: "OrderedDict[str, str]" = OrderedDict()
+
+
+def _remember_conversation_node(conversation_id: Optional[str], node_id: str) -> None:
+    conversation = str(conversation_id or "").strip()
+    node = str(node_id or "").strip()
+    if not conversation or not node:
+        return
+    _conversation_affinity[conversation] = node
+    _conversation_affinity.move_to_end(conversation)
+    while len(_conversation_affinity) > _CONVERSATION_AFFINITY_MAX:
+        _conversation_affinity.popitem(last=False)
+
+
+def _preferred_conversation_node(
+    conversation_id: Optional[str], preferred_node_id: Optional[str] = None
+) -> Optional[str]:
+    explicit = str(preferred_node_id or "").strip()
+    if explicit:
+        return explicit
+    conversation = str(conversation_id or "").strip()
+    if not conversation:
+        return None
+    return _conversation_affinity.get(conversation)
 
 # Per-node FIFO queues. A prompt that arrives while every suitable node is busy
 # WAITS for a slot instead of failing or falling back to the server model while
@@ -319,6 +349,7 @@ async def _node_stream(
     node: dict[str, Any],
     messages: list[dict[str, str]],
     caller: Optional[dict[str, Any]] = None,
+    conversation_id: Optional[str] = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream one answer from one worker node through the coordinator."""
     url = f"{settings.coordinator_url}/api/v1/network/node-chat"
@@ -329,6 +360,8 @@ async def _node_stream(
         "max_tokens": settings.max_tokens,
         "temperature": settings.temperature,
     }
+    if conversation_id:
+        payload["conversation_id"] = str(conversation_id)[:64]
     if caller:
         # Identity for the admin live-routing view: who asked (auth profile),
         # under what name, and from which public IP.
@@ -481,6 +514,7 @@ async def _serve_node(
     token: object,
     messages: list[dict[str, str]],
     caller: Optional[dict[str, Any]] = None,
+    conversation_id: Optional[str] = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream one answer from a node whose slot the caller already owns.
 
@@ -493,7 +527,9 @@ async def _serve_node(
     stream_task = asyncio.current_task()
     _inflight[node_id] = stream_task
     try:
-        async with aclosing(_node_stream(node, messages, caller=caller)) as stream:
+        async with aclosing(
+            _node_stream(node, messages, caller=caller, conversation_id=conversation_id)
+        ) as stream:
             async for event in stream:
                 if event["type"] == "delta" and not meta_sent:
                     # Hold the meta frame until the first visible token so a
@@ -536,6 +572,8 @@ async def _serve_node(
 async def stream_answer(
     messages: list[dict[str, str]],
     caller: Optional[dict[str, Any]] = None,
+    conversation_id: Optional[str] = None,
+    preferred_node_id: Optional[str] = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Route one prompt and stream the answer as ``meta`` / ``delta`` / ``done`` / ``error``.
 
@@ -571,6 +609,10 @@ async def stream_answer(
             seen.add(node_id)
             ordered.append(node)
 
+    preferred_node = _preferred_conversation_node(conversation_id, preferred_node_id)
+    if preferred_node and time.monotonic() >= _no_answer_until.get(preferred_node, 0.0):
+        ordered.sort(key=lambda node: 0 if str(node["node_id"]) == preferred_node else 1)
+
     queue_deadline = time.monotonic() + max(0.0, settings.node_queue_timeout_s)
 
     # Phase 1: probe every candidate with a near-zero wait. The first free slot
@@ -586,7 +628,9 @@ async def stream_answer(
         try:
             answered = False
             async with aclosing(
-                _serve_node(node, token, messages, caller=caller)
+                _serve_node(
+                    node, token, messages, caller=caller, conversation_id=conversation_id
+                )
             ) as stream:
                 async for event in stream:
                     if event.get("type") == "error" and event.get("code") == "thinking_only":
@@ -596,6 +640,7 @@ async def stream_answer(
                         answered = True
                     yield event
             if answered:
+                _remember_conversation_node(conversation_id, node_id)
                 return
             _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S
             logger.info("Node %s produced no visible answer; trying next", node_id)
@@ -625,7 +670,9 @@ async def stream_answer(
         try:
             answered = False
             async with aclosing(
-                _serve_node(node, token, messages, caller=caller)
+                _serve_node(
+                    node, token, messages, caller=caller, conversation_id=conversation_id
+                )
             ) as stream:
                 async for event in stream:
                     if event.get("type") == "error" and event.get("code") == "thinking_only":
@@ -635,6 +682,7 @@ async def stream_answer(
                         answered = True
                     yield event
             if answered:
+                _remember_conversation_node(conversation_id, node_id)
                 return
             _no_answer_until[node_id] = time.monotonic() + NO_ANSWER_COOLDOWN_S
             logger.info("Node %s produced no visible answer; trying next", node_id)
