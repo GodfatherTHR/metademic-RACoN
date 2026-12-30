@@ -12,8 +12,10 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -381,3 +383,208 @@ class RoutingEvent(Base):
     state: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     detail_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+
+
+class MeshCluster(Base):
+    """Owner-scoped RACoN Mesh Runtime cluster definition."""
+
+    __tablename__ = "mesh_clusters"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    policy: Mapped[str] = mapped_column(String(32), default="owner_only", nullable=False)
+    model_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    model_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    model_size_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    model_alias: Mapped[str] = mapped_column(String(128), default="racon-mesh", nullable=False)
+    model_total_layers: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    settings_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="draft", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    members: Mapped[List["MeshClusterMember"]] = relationship(
+        back_populates="cluster", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[List["MeshSession"]] = relationship(
+        back_populates="cluster", cascade="all, delete-orphan"
+    )
+
+
+class MeshClusterMember(Base):
+    """A verified owner node assigned to a mesh cluster."""
+
+    __tablename__ = "mesh_cluster_members"
+    __table_args__ = (UniqueConstraint("cluster_id", "node_id", name="uq_mesh_member_cluster_node"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cluster_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("mesh_clusters.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    node_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("nodes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), default="worker", nullable=False)
+    overlay_address: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    rpc_endpoint: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    max_layers: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    compute_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    link_latency_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    link_mbps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+
+    cluster: Mapped[MeshCluster] = relationship(back_populates="members")
+
+
+class MeshSession(Base):
+    """A planned/active layer-split serving session for a mesh cluster."""
+
+    __tablename__ = "mesh_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    cluster_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("mesh_clusters.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    model_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    model_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    state: Mapped[str] = mapped_column(String(32), default="planned", nullable=False)
+    plan_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    topology_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ready_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    cluster: Mapped[MeshCluster] = relationship(back_populates="sessions")
+    ranks: Mapped[List["MeshRank"]] = relationship(
+        back_populates="session", cascade="all, delete-orphan"
+    )
+
+
+class MeshRank(Base):
+    """One planned node/rank in a mesh session."""
+
+    __tablename__ = "mesh_ranks"
+    __table_args__ = (UniqueConstraint("session_id", "rank", name="uq_mesh_rank_session_rank"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("mesh_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    overlay_address: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    rpc_endpoint: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    layer_start: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    layer_end: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    state: Mapped[str] = mapped_column(String(32), default="planned", nullable=False)
+    pid: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    session: Mapped[MeshSession] = relationship(back_populates="ranks")
+
+
+class MeshUsageEvent(Base):
+    """Measured per-rank usage feeding the credit ledger (never fabricated)."""
+
+    __tablename__ = "mesh_usage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    request_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    rank: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    account_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    model_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    useful_flops: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    formula_version: Mapped[str] = mapped_column(String(32), default="rmr-flops-v1", nullable=False)
+    duration_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    average_power_w: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    energy_wh: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    flops_per_watt: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    efficiency_multiplier: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    power_source: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+
+
+class CreditAccount(Base):
+    """Internal RCC balances. No cash-out/withdrawal semantics exist yet."""
+
+    __tablename__ = "credit_accounts"
+
+    account_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    balance_available: Mapped[Any] = mapped_column(Numeric(18, 6), default=0, nullable=False)
+    balance_pending: Mapped[Any] = mapped_column(Numeric(18, 6), default=0, nullable=False)
+    lifetime_earned: Mapped[Any] = mapped_column(Numeric(18, 6), default=0, nullable=False)
+    lifetime_spent: Mapped[Any] = mapped_column(Numeric(18, 6), default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class CreditLedgerEntry(Base):
+    """Append-only double-entry ledger line."""
+
+    __tablename__ = "credit_ledger_entries"
+    __table_args__ = (UniqueConstraint("tx_id", "seq", name="uq_credit_ledger_tx_seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tx_id: Mapped[str] = mapped_column(String(96), nullable=False, index=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    account_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Any] = mapped_column(Numeric(18, 6), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="RCC", nullable=False)
+    ref_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    ref_id: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+
+
+class CreditHold(Base):
+    """Reserved RCC for an in-flight request; captured or released on completion."""
+
+    __tablename__ = "credit_holds"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    amount: Mapped[Any] = mapped_column(Numeric(18, 6), nullable=False)
+    ref_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    ref_id: Mapped[str] = mapped_column(String(96), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), default="held", nullable=False)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), nullable=False
+    )
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    captured_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

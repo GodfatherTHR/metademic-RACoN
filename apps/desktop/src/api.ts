@@ -12,6 +12,13 @@ import type {
   GoogleAuthPollResult,
   GoogleAuthStart,
   InstallUpdateResult,
+  MeshCluster,
+  MeshClusterMember,
+  MeshLocalModel,
+  MeshSession,
+  MeshSessionStartResult,
+  MeshShareResult,
+  MeshStatusData,
   ModelsData,
   PullData,
   ServiceActionData,
@@ -198,6 +205,87 @@ export function sendChat(
     },
     options
   );
+}
+
+export function loadMeshStatus(): Promise<MeshStatusData> {
+  return bridgeCall<MeshStatusData>("meshStatus", {});
+}
+
+export function setMeshSharing(
+  enabled: boolean,
+  options: { host?: string; port?: number; threads?: number; cache?: boolean } = {},
+  callOptions: BridgeCallOptions = {}
+): Promise<MeshShareResult> {
+  return bridgeCall<MeshShareResult>(
+    "meshShare",
+    { enabled, ...options },
+    callOptions
+  );
+}
+
+export function createMeshCluster(payload: {
+  modelId: string;
+  name?: string;
+  alias?: string;
+  modelSha256?: string;
+}): Promise<{ cluster: MeshCluster; model: MeshLocalModel }> {
+  return bridgeCall<{ cluster: MeshCluster; model: MeshLocalModel }>("meshClusterCreate", payload);
+}
+
+export function addMeshMember(
+  clusterId: string,
+  nodeId: string,
+  role: "head" | "worker" = "worker"
+): Promise<{ member: MeshClusterMember }> {
+  return bridgeCall<{ member: MeshClusterMember }>("meshClusterAddMember", {
+    clusterId,
+    nodeId,
+    role,
+  });
+}
+
+export function removeMeshMember(clusterId: string, nodeId: string): Promise<{ removed: boolean }> {
+  return bridgeCall<{ removed: boolean }>("meshClusterRemoveMember", { clusterId, nodeId });
+}
+
+export function planMeshCluster(
+  clusterId: string,
+  options: {
+    splitPolicy?: string;
+    modelTotalLayers?: number;
+    bytesPerLayerMb?: number;
+    maxLinkLatencyMs?: number;
+    minWorkerLayers?: number;
+  } = {}
+): Promise<{ session: MeshSession }> {
+  return bridgeCall<{ session: MeshSession }>("meshClusterPlan", {
+    clusterId,
+    ...options,
+  });
+}
+
+export function listMeshSessions(clusterId: string): Promise<{ sessions: MeshSession[] }> {
+  return bridgeCall<{ sessions: MeshSession[] }>("meshClusterSessions", { clusterId });
+}
+
+export function startMeshSession(
+  sessionId: string,
+  options: { contextSize?: number; threads?: number; headGpuLayers?: number; timeoutMs?: number } = {},
+  callOptions: BridgeCallOptions = {}
+): Promise<MeshSessionStartResult> {
+  return bridgeCall<MeshSessionStartResult>(
+    "meshSessionStart",
+    { sessionId, ...options },
+    callOptions
+  );
+}
+
+export function stopMeshSession(sessionId?: string): Promise<{
+  stopped: boolean;
+  status: MeshStatusData;
+  session?: MeshSession | null;
+}> {
+  return bridgeCall("meshSessionStop", { ...(sessionId ? { sessionId } : {}) });
 }
 
 export function getAppInfo(): Promise<AppInfo> {

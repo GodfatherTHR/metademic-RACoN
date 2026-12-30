@@ -9,7 +9,7 @@
   <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
   <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
   <script src="/js-flag.js"></script>
-  <link rel="stylesheet" href="/style.css?v=2.2">
+  <link rel="stylesheet" href="/style.css?v=2.3">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -27,6 +27,7 @@
 
       <nav class="site-nav" id="site-nav" aria-label="Main">
         <a href="/#platforms">Platforms</a>
+        <a href="/mesh.html">Mesh</a>
         <a href="/#views">Views</a>
         <a href="/chat">Chat</a>
         <a href="/api.html" aria-current="page">API</a>
@@ -237,6 +238,62 @@ console.log(completion.choices[0].message.content);</code></pre>
   -H "Authorization: Bearer rk_your_key"</code></pre>
             </div>
             <p>Returns the key id, prefix, scopes, rate limit, timestamps, and <code>policy: {"one_active_key_per_user": true, "one_device_at_a_time": true, "max_active_keys": 1}</code>.</p>
+          </section>
+
+          <section aria-labelledby="mesh-api-title">
+            <h2 id="mesh-api-title">Mesh Runtime API</h2>
+            <p>RACoN Mesh lets a signed-in owner share a single node or pool owned devices into a layer-split model cluster. State-changing mesh endpoints require <code>RACON_MESH_ENABLED=true</code> on the coordinator; pure planner and credit preview calls are available for UI dry-runs.</p>
+            <table class="register">
+              <thead>
+                <tr>
+                  <th scope="col">Method and path</th>
+                  <th scope="col">Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>GET /api/v1/mesh/status</code></td>
+                  <td>Feature flag, planner/credit versions, and cash-out boundary.</td>
+                </tr>
+                <tr>
+                  <td><code>POST /api/v1/mesh/plan</code></td>
+                  <td>Dry-run heterogeneous layer planner: head + workers → layer windows and RPC ratios.</td>
+                </tr>
+                <tr>
+                  <td><code>POST /api/v1/mesh/clusters</code></td>
+                  <td>Create an owner-only cluster for an installed model (layer count and size recorded).</td>
+                </tr>
+                <tr>
+                  <td><code>POST /api/v1/mesh/clusters/{id}/members</code></td>
+                  <td>Add a verified owner node as <code>head</code> or <code>worker</code> with private RPC endpoint.</td>
+                </tr>
+                <tr>
+                  <td><code>POST /api/v1/mesh/clusters/{id}/plan</code></td>
+                  <td>Create a planned session with rank layer windows and worker ratios.</td>
+                </tr>
+                <tr>
+                  <td><code>POST /api/v1/mesh/sessions/{id}/start</code> / <code>stop</code></td>
+                  <td>Mark a session running/stopped and record launch errors explicitly.</td>
+                </tr>
+                <tr>
+                  <td><code>GET /api/v1/mesh/credits/{account}</code></td>
+                  <td>RCC account balance, pending rewards, and recent double-entry ledger lines.</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="code-well">
+              <div class="code-head">
+                <span>curl — plan a two-device split</span>
+                <button class="copy-btn" type="button" data-copy-target="mesh-plan-curl">Copy</button>
+              </div>
+              <pre><code id="mesh-plan-curl">curl https://racon.metademic.org/api/v1/mesh/plan \
+  -H "X-RACON-TOKEN: your_client_token" \
+  -H "Content-Type: application/json" \
+  -d '{"total_layers":32,"bytes_per_layer_mb":300,
+       "head":{"node_id":"this-pc","memory_free_mb":16000},
+       "workers":[{"node_id":"gpu-pc","memory_free_mb":24000}]}'</code></pre>
+            </div>
+            <p class="note">RPC endpoints must be private LAN, Tailscale/WireGuard, or loopback addresses. The head binds to loopback only. Existing inference endpoints and one-active-key policy are unchanged.</p>
           </section>
 
           <section aria-labelledby="errors-title">

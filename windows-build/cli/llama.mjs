@@ -71,6 +71,13 @@ export function llamaAssetSpec(platformName = process.platform, arch = process.a
   return LLAMA_RUNTIME_ASSETS[llamaPlatformKey(platformName, arch)] || null;
 }
 
+export function isTermuxEnv(env = process.env) {
+  if (process.platform === 'android') return true;
+  if (env.TERMUX_VERSION) return true;
+  const prefix = String(env.PREFIX || '').toLowerCase();
+  return prefix.includes('com.termux') || prefix.includes('/data/data/com.termux');
+}
+
 function dataRoot(env) {
   const home = homedir();
   if (process.platform === 'win32') {
@@ -113,17 +120,16 @@ function tagNumber(tag) {
   return match ? Number(match[1]) : 0;
 }
 
-export function managedLlamaServerPath(env = process.env) {
+export function managedLlamaRuntimeDirs(env = process.env) {
   const root = llamaToolsRoot(env);
-  if (!existsSync(root)) return null;
-  const bin = llamaBinName();
+  if (!existsSync(root)) return [];
   let versionDirs = [];
   try {
     versionDirs = readdirSync(root, { withFileTypes: true })
       .filter(entry => entry.isDirectory())
       .map(entry => entry.name);
   } catch {
-    return null;
+    return [];
   }
   const spec = llamaAssetSpec();
   const orderedTags = [...new Set([
@@ -131,6 +137,7 @@ export function managedLlamaServerPath(env = process.env) {
     ...versionDirs.sort((left, right) => tagNumber(right) - tagNumber(left))
   ])];
   const currentPlatform = llamaPlatformKey();
+  const dirs = [];
   for (const tag of orderedTags) {
     const tagDir = join(root, tag);
     if (!existsSync(tagDir)) continue;
@@ -144,9 +151,17 @@ export function managedLlamaServerPath(env = process.env) {
       continue;
     }
     for (const platformDir of platformDirs) {
-      const candidate = join(tagDir, platformDir, bin);
-      if (isFile(candidate)) return candidate;
+      dirs.push(join(tagDir, platformDir));
     }
+  }
+  return dirs;
+}
+
+export function managedLlamaServerPath(env = process.env) {
+  const bin = llamaBinName();
+  for (const dir of managedLlamaRuntimeDirs(env)) {
+    const candidate = join(dir, bin);
+    if (isFile(candidate)) return candidate;
   }
   return null;
 }
@@ -160,6 +175,8 @@ export function findLlamaServer(env = process.env) {
     if (dir) candidates.push(join(dir, bin));
   }
   const home = env.HOME || env.USERPROFILE || homedir();
+  const termux = isTermuxEnv(env);
+  const prefix = String(env.PREFIX || '').trim();
   const roots = process.platform === 'win32'
     ? [
         join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'RACoN'),
@@ -176,7 +193,12 @@ export function findLlamaServer(env = process.env) {
       : [
           join(home, '.local', 'lib', 'racon', 'llama'),
           join(home, 'llama.cpp', 'build', 'bin'),
-          join(home, '.local', 'bin')
+          join(home, '.local', 'bin'),
+          ...(termux ? [
+            ...(prefix ? [join(prefix, 'bin')] : []),
+            '/data/data/com.termux/files/usr/bin',
+            '/data/data/com.termux/files/home/llama.cpp/build/bin'
+          ] : [])
         ];
   for (const root of roots) candidates.push(join(root, bin));
   const managed = managedLlamaServerPath(env);
@@ -385,6 +407,12 @@ export async function ensureLlamaRuntime(env = process.env, options = {}) {
   const platformKey = llamaPlatformKey();
   const spec = options.assetSpec || llamaAssetSpec();
   if (!spec) {
+    if (isTermuxEnv(env)) {
+      throw new Error(
+        'Built-in llama.cpp download is not available for Android/Termux. ' +
+        'Build llama.cpp locally with GGML_RPC=ON (see scripts/termux_mesh_setup.sh) and set RACON_RPC_SERVER / RACON_LLAMA_SERVER.'
+      );
+    }
     throw new Error(
       `Built-in llama.cpp runtime is not available for ${platformKey}. ` +
       'Install llama.cpp and set RACON_LLAMA_SERVER to its llama-server binary.'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds RACoN Desktop 2.1 (Tauri 2) for macOS.
+# Builds RACoN Desktop 2.2 (Tauri 2) for macOS.
 # Uses the portable Node.js tarball in ./vendor for this Mac's architecture.
 set -euo pipefail
 
@@ -41,7 +41,7 @@ case "$ARCH" in
   *) fail "Unsupported Mac architecture: $ARCH (expected arm64 or x86_64)." ;;
 esac
 
-printf 'RACoN Desktop 2.1 - macOS build\n'
+printf 'RACoN Desktop 2.2 - macOS build\n'
 printf 'Folder: %s\n' "$ROOT"
 printf 'Architecture: %s\n' "$ARCH"
 

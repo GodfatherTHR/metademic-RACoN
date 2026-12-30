@@ -39,6 +39,7 @@ import web_search
 from config import settings
 from db import (
     WebChatConversation,
+    WebChatConversationShare,
     WebChatDesktopDevice,
     WebChatDeviceAuth,
     WebChatMessage,
@@ -297,6 +298,11 @@ class NewConversation(BaseModel):
     title: Optional[str] = Field(default=None, max_length=160)
 
 
+class SharePayload(BaseModel):
+    recipient_email: Optional[str] = Field(default=None, max_length=255)
+    rotate: bool = False
+
+
 class SendMessage(BaseModel):
     conversation_id: Optional[str] = Field(default=None, max_length=36)
     content: str = Field(..., min_length=1, max_length=settings.max_message_chars)
@@ -361,6 +367,11 @@ async def chat_rag_page() -> FileResponse:
 @app.api_route("/chat/device", methods=["GET", "HEAD"], include_in_schema=False)
 async def chat_device_page() -> FileResponse:
     return FileResponse(str(STATIC_DIR / "device.html"))
+
+
+@app.api_route("/chat/shared/{token}", methods=["GET", "HEAD"], include_in_schema=False)
+async def chat_shared_page(token: str) -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "chat.html"))
 
 
 @app.get("/chat/api/health")
@@ -1701,6 +1712,243 @@ async def delete_conversation(conversation_id: str, request: Request):
             return _error(404, "not_found", "That chat does not exist.")
         db.delete(conversation)
     return {"deleted": conversation_id}
+
+
+def _new_share_token() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def _share_payload(share: WebChatConversationShare, request: Request) -> dict[str, Any]:
+    return {
+        "id": share.id,
+        "url": f"{_public_base_url(request)}/chat/shared/{share.token}",
+        "recipient_email": share.recipient_email,
+        "created_at": share.created_at.isoformat() if share.created_at else None,
+        "updated_at": share.updated_at.isoformat() if share.updated_at else None,
+        "last_viewed_at": (
+            share.last_viewed_at.isoformat() if share.last_viewed_at else None
+        ),
+        "view_count": int(share.view_count or 0),
+    }
+
+
+def _share_owner_context(
+    request: Request, conversation_id: str
+) -> tuple[Optional[WebChatSession], Optional[WebChatUser], list[Any]]:
+    row = _load_session(request)
+    if row is None or not row.user_id:
+        return None, None, [401, "login_required", "Sign in to share a chat thread."]
+    user = _load_user(row.user_id)
+    if user is None:
+        return None, None, [401, "login_required", "Sign in to share a chat thread."]
+    with session_scope() as db:
+        conversation = db.get(WebChatConversation, conversation_id)
+        if (
+            conversation is None
+            or conversation.user_id != row.user_id
+            or not conversation.user_id
+        ):
+            return None, None, [404, "not_found", "That chat does not exist."]
+    return row, user, []
+
+
+def _resolve_shared_token(
+    request: Request, token: str
+) -> tuple[Optional[dict[str, Any]], Optional[list[Any]]]:
+    row = _load_session(request)
+    if row is None or not row.user_id:
+        return None, [401, "login_required", "Sign in to view this shared chat."]
+    viewer = _load_user(row.user_id)
+    if viewer is None:
+        return None, [401, "login_required", "Sign in to view this shared chat."]
+    with session_scope() as db:
+        share = db.execute(
+            select(WebChatConversationShare).where(
+                WebChatConversationShare.token == token
+            )
+        ).scalar_one_or_none()
+        if share is None:
+            return None, [
+                404,
+                "share_not_found",
+                "This shared chat link is invalid or has been revoked.",
+            ]
+        conversation = db.get(WebChatConversation, share.conversation_id)
+        if conversation is None:
+            return None, [
+                404,
+                "share_not_found",
+                "This shared chat link is invalid or has been revoked.",
+            ]
+        is_owner = viewer.id == share.owner_user_id
+        if (
+            share.recipient_email
+            and not is_owner
+            and viewer.email.lower() != share.recipient_email.lower()
+        ):
+            return None, [
+                403,
+                "not_recipient",
+                "This chat was shared with a different account.",
+            ]
+        owner = db.get(WebChatUser, share.owner_user_id)
+        messages = db.execute(
+            select(WebChatMessage)
+            .where(WebChatMessage.conversation_id == conversation.id)
+            .order_by(WebChatMessage.created_at.asc())
+        ).scalars().all()
+        share.view_count = int(share.view_count or 0) + 1
+        share.last_viewed_at = utcnow()
+        return {
+            "session": row,
+            "viewer": viewer,
+            "share": share,
+            "conversation": conversation,
+            "owner": owner,
+            "messages": messages,
+            "is_owner": is_owner,
+        }, None
+
+
+@app.get("/chat/api/conversations/{conversation_id}/share")
+async def get_conversation_share(conversation_id: str, request: Request):
+    row, _user, failure = _share_owner_context(request, conversation_id)
+    if failure:
+        return _error(*failure)
+    with session_scope() as db:
+        share = db.execute(
+            select(WebChatConversationShare).where(
+                WebChatConversationShare.conversation_id == conversation_id
+            )
+        ).scalar_one_or_none()
+        return {"share": _share_payload(share, request) if share else None}
+
+
+@app.post("/chat/api/conversations/{conversation_id}/share")
+async def create_conversation_share(
+    conversation_id: str, payload: SharePayload, request: Request
+):
+    row, user, failure = _share_owner_context(request, conversation_id)
+    if failure:
+        return _error(*failure)
+    recipient = None
+    if payload.recipient_email and payload.recipient_email.strip():
+        recipient = normalise_email(payload.recipient_email)
+        if not validate_email(recipient):
+            return _error(400, "invalid_email", "Enter a valid recipient email address.")
+    with session_scope() as db:
+        share = db.execute(
+            select(WebChatConversationShare).where(
+                WebChatConversationShare.conversation_id == conversation_id
+            )
+        ).scalar_one_or_none()
+        if share is None:
+            share = WebChatConversationShare(
+                id=str(uuid.uuid4()),
+                conversation_id=conversation_id,
+                owner_user_id=row.user_id,
+                token=_new_share_token(),
+                recipient_email=recipient,
+                view_count=0,
+            )
+            db.add(share)
+        else:
+            rotate = bool(payload.rotate) or (share.recipient_email or None) != recipient
+            share.owner_user_id = row.user_id
+            share.recipient_email = recipient
+            if rotate:
+                share.token = _new_share_token()
+                share.view_count = 0
+                share.last_viewed_at = None
+            share.updated_at = utcnow()
+        db.flush()
+        result = _share_payload(share, request)
+    return {"share": result}
+
+
+@app.delete("/chat/api/conversations/{conversation_id}/share")
+async def revoke_conversation_share(conversation_id: str, request: Request):
+    row, _user, failure = _share_owner_context(request, conversation_id)
+    if failure:
+        return _error(*failure)
+    with session_scope() as db:
+        share = db.execute(
+            select(WebChatConversationShare).where(
+                WebChatConversationShare.conversation_id == conversation_id
+            )
+        ).scalar_one_or_none()
+        if share is None:
+            return {"removed": False}
+        db.delete(share)
+    return {"removed": True}
+
+
+@app.get("/chat/api/shared/{token}")
+async def get_shared_conversation(token: str, request: Request):
+    resolved, failure = _resolve_shared_token(request, token)
+    if failure:
+        return _error(*failure)
+    assert resolved is not None
+    share = resolved["share"]
+    conversation = resolved["conversation"]
+    owner = resolved["owner"]
+    shared_by = (
+        (owner.display_name or owner.email) if owner is not None else "RACoN user"
+    )
+    return {
+        "share": {
+            "title": conversation.title,
+            "shared_by": shared_by,
+            "recipient_email": share.recipient_email,
+            "created_at": share.created_at.isoformat() if share.created_at else None,
+            "view_count": int(share.view_count or 0),
+        },
+        "viewer_is_owner": bool(resolved["is_owner"]),
+        "conversation": conversation_to_dict(conversation),
+        "messages": [message_to_dict(item) for item in resolved["messages"]],
+    }
+
+
+@app.post("/chat/api/shared/{token}/copy")
+async def copy_shared_conversation(token: str, request: Request):
+    resolved, failure = _resolve_shared_token(request, token)
+    if failure:
+        return _error(*failure)
+    assert resolved is not None
+    row = resolved["session"]
+    viewer = resolved["viewer"]
+    source = resolved["conversation"]
+    source_messages = resolved["messages"]
+    copy_id = str(uuid.uuid4())
+    with session_scope() as db:
+        copied = WebChatConversation(
+            id=copy_id,
+            user_id=viewer.id,
+            session_id=row.id,
+            title=f"Shared · {source.title}"[:160],
+        )
+        db.add(copied)
+        db.flush()
+        for item in source_messages:
+            db.add(
+                WebChatMessage(
+                    id=str(uuid.uuid4()),
+                    conversation_id=copy_id,
+                    role=item.role,
+                    content=item.content,
+                    source=item.source,
+                    model=item.model,
+                    node_id=item.node_id,
+                    duration_ms=item.duration_ms,
+                    sources=item.sources,
+                    rag_sources=item.rag_sources,
+                )
+            )
+        db.flush()
+        return {
+            "conversation": conversation_to_dict(copied),
+            "messages_copied": len(source_messages),
+        }
 
 
 @app.get("/chat/api/conversations/{conversation_id}/messages")

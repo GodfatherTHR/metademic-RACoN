@@ -145,6 +145,48 @@ class FakeDispatcher:
         }
 
 
+class FakeMeshNode(FakeNode):
+    node_id = "node-mesh-head"
+    models = ["racon-mesh"]
+    features = ["text_generation", "streaming_chat", "mesh_rpc"]
+
+
+def test_mesh_head_worker_is_listed_and_routed_as_single_worker(monkeypatch):
+    from backend.racon.network import catalog as catalog_module
+    from backend.racon.network import gateway as gateway_module
+
+    monkeypatch.setattr(catalog_module, "online_workers", lambda: [FakeMeshNode()])
+    entries = catalog_module.network_model_entries()
+    mesh_entry = next(entry for entry in entries if entry["id"] == "racon-mesh")
+    assert mesh_entry["racon"]["source"] == "worker"
+    assert mesh_entry["racon"]["workers"] == ["node-mesh-head"]
+
+    monkeypatch.setattr(gateway_module, "online_workers", lambda: [FakeMeshNode()])
+    gw = gateway_module.NetworkGateway()
+    dispatcher = FakeDispatcher()
+    gw._dispatcher = dispatcher
+
+    async def no_local():
+        return []
+
+    monkeypatch.setattr(gw, "_local_model_ids", no_local)
+
+    async def scenario():
+        response = await gw.handle_chat(_request(model="racon-mesh"))
+        body = await _collect(response)
+        non_stream = await gw.handle_chat(_request(model="racon-mesh", stream=False))
+        return body, non_stream
+
+    body, non_stream = asyncio.run(scenario())
+    assert "Hello " in body
+    assert "from the worker" in body
+    assert '"mode":"single"' in body
+    assert '"model":"racon-mesh"' in body
+    assert non_stream["choices"][0]["message"]["content"] == "Hello from the worker"
+    assert dispatcher.calls[0]["worker_id"] == "node-mesh-head"
+    assert dispatcher.calls[0]["model_name"] == "racon-mesh"
+
+
 def test_gateway_single_stream(monkeypatch):
     from backend.racon.network import gateway as gateway_module
 

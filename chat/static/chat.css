@@ -1949,3 +1949,195 @@ a.account-name:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* -------------------------------------------------------------- sharing */
+
+button.ghost-link {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.shared-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule-3);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+
+.shared-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shared-banner__copy strong {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.shared-banner__copy span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.shared-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app.is-shared-view {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app.is-shared-view .sidebar,
+.app.is-shared-view .sidebar-open,
+.app.is-shared-view .composer {
+  display: none !important;
+}
+
+.share-card {
+  width: min(500px, 100%);
+}
+
+.share-current {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--rule-3);
+  border-radius: 10px;
+  background: var(--paper-3);
+}
+
+.share-url-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.share-url-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--rule-2);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.share-url-row .primary-btn {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 0.82rem;
+  flex: 0 0 auto;
+}
+
+.share-meta {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.share-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-actions .primary-btn {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 0.82rem;
+}
+
+.share-revoke {
+  color: var(--bad) !important;
+  border-color: color-mix(in oklch, var(--bad) 45%, transparent) !important;
+}
+
+/* --------------------------------------------------------------- math */
+
+.math-block {
+  margin: 0.7em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.math-block .katex-display {
+  margin: 0.35em 0;
+}
+
+.msg-body .katex {
+  font-size: 1.04em;
+}
+
+.msg-body .katex-display > .katex {
+  white-space: nowrap;
+}
+
+.msg-body .math-fallback {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 1px 5px;
+  border: 1px solid var(--rule-3);
+  border-radius: 4px;
+}
+
+@media (max-width: 860px) {
+  .topbar {
+    height: auto;
+    min-height: var(--topbar-h);
+    flex-wrap: wrap;
+    padding: 8px 12px 6px;
+    gap: 8px;
+  }
+
+  .topbar-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .topbar-actions {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+    overflow: visible;
+  }
+
+  .topbar-actions .ghost-link {
+    padding: 5px 9px;
+    font-size: 0.8rem;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .shared-banner {
+    padding: 8px 12px;
+  }
+
+  .shared-banner__actions {
+    width: 100%;
+  }
+}

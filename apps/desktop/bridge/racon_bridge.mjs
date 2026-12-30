@@ -6,9 +6,10 @@
  * Stdout is newline-delimited JSON only: `{type:"event", ...}` progress lines and one
  * final `{type:"result", ok, data|error}` line. No secrets are ever printed.
  */
-import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { cpus, freemem, hostname, platform, release, totalmem } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,13 +54,25 @@ import {
   uninstallService
 } from './cli/service.mjs';
 import { ensureLlamaRuntime, findLlamaServer } from './cli/llama.mjs';
+import {
+  buildMeshHeadArgs,
+  detectPrivateIPv4,
+  findMeshRuntimePair,
+  findRpcServer,
+  inspectGgufMetadata,
+  meshRuntimeStatus,
+  normalizeRpcEndpoint,
+  probeRpcEndpoint,
+  readMeshShareConfig,
+  saveMeshShareConfig
+} from './cli/mesh.mjs';
 
-const BRIDGE_VERSION = '2.1.1';
+const BRIDGE_VERSION = '2.2.2';
 const DESKTOP_AUTH_FILE = 'desktop-auth.json';
 const UPDATE_MANIFEST_URL = 'https://racon.metademic.org/downloads/manifest.json';
 const UPDATE_FILE_PATTERN = /\.(exe|deb|appimage|dmg)$/i;
 const RUNTIME_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
-const SERVICE_CORE_FILES = ['worker-service.mjs', 'worker.mjs', 'voice.mjs', 'llama.mjs', 'client.mjs', 'models.mjs', 'service.mjs'];
+const SERVICE_CORE_FILES = ['worker-service.mjs', 'worker.mjs', 'voice.mjs', 'llama.mjs', 'mesh.mjs', 'client.mjs', 'models.mjs', 'service.mjs'];
 
 function compareVersions(leftVersion, rightVersion) {
   const parse = value => String(value || '').trim().replace(/^v/i, '').split(/[.+-]/).slice(0, 3)
@@ -535,6 +548,317 @@ async function tryConnect(env, timeoutMs = 5000) {
   }
 }
 
+async function coordinatorRequest(env, path, options = {}) {
+  const { config, error } = await tryConnect(env, Number(options.connectTimeoutMs || 5000));
+  if (!config) throw new Error(error || 'No RACoN connection is configured.');
+  const method = String(options.method || 'GET').toUpperCase();
+  const headers = { Accept: 'application/json' };
+  if (config.token) headers.Authorization = `Bearer ${config.token}`;
+  if (config.local) headers['X-RACON-TOKEN'] = config.token;
+  if (config.deviceId) headers['X-RACoN-Device'] = config.deviceId;
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(`${config.base}${path}`, {
+      method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(Number(options.timeoutMs || 20000)),
+      redirect: 'error'
+    });
+  } catch (caught) {
+    throw new Error(`Could not reach RACoN at ${config.base}: ${caught?.message || caught}`);
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const errorField = payload?.error;
+    const detail =
+      payload?.detail ||
+      (typeof errorField === 'string' ? errorField : errorField?.message) ||
+      payload?.message ||
+      response.statusText;
+    const text = typeof detail === 'string' ? detail : JSON.stringify(detail);
+    throw Object.assign(new Error(`RACoN API ${response.status}: ${text}`), { status: response.status });
+  }
+  return payload;
+}
+
+function requireDesktopAccount(env) {
+  const account = readDesktopAuth(env);
+  if (!account?.user?.id) {
+    throw new Error('Sign in with Google in Settings before sharing this computer or creating a mesh cluster.');
+  }
+  return account;
+}
+
+function localModelMatches(model, key) {
+  const wanted = String(key || '').trim().toLowerCase();
+  if (!wanted) return false;
+  const candidates = [model.id, model.filename, basename(String(model.path || ''))]
+    .map(value => String(value || '').trim().toLowerCase())
+    .filter(Boolean);
+  return candidates.includes(wanted);
+}
+
+function resolveLocalGguf(env, key) {
+  const models = discoverLocalGgufModels(env);
+  return models.find(model => localModelMatches(model, key)) || null;
+}
+
+function meshLocalModels(env) {
+  return discoverLocalGgufModels(env).slice(0, 64).map(model => {
+    let sizeBytes = Number(model.sizeBytes || 0);
+    try { sizeBytes = sizeBytes || statSync(model.path).size; } catch { /* keep 0 */ }
+    const metadata = inspectGgufMetadata(model.path);
+    return {
+      id: String(model.id || ''),
+      filename: String(model.filename || ''),
+      sizeBytes,
+      totalLayers: Number(metadata.block_count || 0),
+      contextLength: Number(metadata.context_length || 0),
+      architecture: String(metadata.architecture || ''),
+      valid: Boolean(metadata.is_valid_gguf),
+      layersKnown: Number(metadata.block_count || 0) > 0
+    };
+  }).filter(model => model.id);
+}
+
+function meshHeadStatePath(env) {
+  return join(resolveWorkerDataDir(env), 'mesh-head.json');
+}
+
+function readMeshHeadState(env) {
+  try {
+    const path = meshHeadStatePath(env);
+    if (!existsSync(path)) return null;
+    const parsed = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeMeshHeadState(env, state) {
+  const path = meshHeadStatePath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+  try { chmodSync(temp, 0o600); } catch { /* Windows */ }
+  renameSync(temp, path);
+}
+
+function clearMeshHeadState(env) {
+  try { rmSync(meshHeadStatePath(env), { force: true }); } catch { /* ignore */ }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function meshLocalHeadStatus(env) {
+  const state = readMeshHeadState(env);
+  if (!state) return { present: false, running: false };
+  const aware = state.pid ? pidAlive(state.pid) : false;
+  let healthy = false;
+  if (aware) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${state.port}/health`, {
+        signal: AbortSignal.timeout(900)
+      });
+      healthy = response.ok;
+    } catch {
+      healthy = false;
+    }
+  }
+  return {
+    present: true,
+    running: Boolean(aware && healthy),
+    pid: Number(state.pid) || null,
+    processAlive: aware,
+    port: Number(state.port) || 0,
+    alias: String(state.alias || ''),
+    modelId: String(state.model_id || ''),
+    sessionId: String(state.session_id || ''),
+    clusterId: String(state.cluster_id || ''),
+    startedAt: String(state.started_at || ''),
+    error: aware && !healthy ? 'Head process is alive but its local health check failed.' : ''
+  };
+}
+
+async function stopLocalMeshHead(env, options = {}) {
+  const state = readMeshHeadState(env);
+  if (!state) return { stopped: false, present: false };
+  const pid = Number(state.pid || 0);
+  let stopped = false;
+  if (pid && pidAlive(pid)) {
+    try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
+    const deadline = Date.now() + Number(options.timeoutMs || 2500);
+    while (Date.now() < deadline && pidAlive(pid)) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (pidAlive(pid)) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+    }
+    stopped = true;
+  }
+  clearMeshHeadState(env);
+  return {
+    stopped,
+    present: true,
+    pid: pid || null,
+    sessionId: String(state.session_id || ''),
+    clusterId: String(state.cluster_id || '')
+  };
+}
+
+function findFreeLoopbackPort(preferred = 18080) {
+  return new Promise((resolve, reject) => {
+    const tryPort = (port, remaining) => {
+      const server = createServer();
+      server.once('error', error => {
+        server.close();
+        if (error?.code === 'EADDRINUSE' && remaining > 0) {
+          tryPort(port + 1, remaining - 1);
+          return;
+        }
+        reject(new Error(`Could not find a free loopback port near ${preferred}: ${error?.message || error}`));
+      });
+      server.once('listening', () => {
+        const actual = server.address()?.port || port;
+        server.close(() => resolve(actual));
+      });
+      server.listen(port, '127.0.0.1');
+    };
+    tryPort(Number(preferred) || 18080, 50);
+  });
+}
+
+function tailLogFile(path, lines = 12) {
+  try {
+    const raw = readFileSync(path, 'utf8');
+    return raw.split(/\r?\n/).filter(Boolean).slice(-lines).join(' | ');
+  } catch {
+    return '';
+  }
+}
+
+async function waitForMeshHeadHealth(port, child, timeoutMs = 900000, pollMs = 500, onStatus = null) {
+  const startedAt = Date.now();
+  const deadline = startedAt + Math.max(1000, Number(timeoutMs) || 900000);
+  let exitCode = null;
+  let exitSignal = null;
+  let spawnError = null;
+  let lastNotice = 0;
+  child?.once?.('exit', (code, signal) => { exitCode = code; exitSignal = signal; });
+  child?.once?.('error', error => { spawnError = error; });
+  while (Date.now() < deadline) {
+    if (spawnError) throw new Error(`llama-server failed to start: ${spawnError.message}`);
+    if (exitCode !== null) {
+      throw new Error(`llama-server exited early with code ${exitCode}${exitSignal ? ` (${exitSignal})` : ''}`);
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/health`, {
+        signal: AbortSignal.timeout(Math.min(2000, pollMs + 1000))
+      });
+      if (response.ok) return;
+    } catch {
+      /* keep polling */
+    }
+    const now = Date.now();
+    if (onStatus && now - lastNotice >= 5000) {
+      lastNotice = now;
+      const elapsed = Math.max(0, Math.round((now - startedAt) / 1000));
+      onStatus(`Loading mesh model across RPC workers... ${elapsed}s elapsed (first transfer can take several minutes on slow links).`);
+    }
+    await new Promise(resolve => setTimeout(resolve, pollMs));
+  }
+  throw new Error(`llama-server did not become healthy on 127.0.0.1:${port} within ${Math.round(timeoutMs / 1000)}s`);
+}
+
+async function meshChatStream(env, payload, headState) {
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  if (!messages.length) throw new Error('Add a message before sending.');
+  const maxTokens = Math.max(64, Math.min(8192, Number(payload.maxTokens || 2048)));
+  const alias = String(headState.alias || 'racon-mesh');
+  const response = await fetch(`http://127.0.0.1:${headState.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      Authorization: `Bearer ${headState.api_key || ''}`
+    },
+    body: JSON.stringify({
+      model: alias,
+      messages: messages.map(message => ({ role: String(message.role || 'user'), content: String(message.content || '') })),
+      max_tokens: maxTokens,
+      stream: true
+    }),
+    signal: AbortSignal.timeout(Number(payload.timeoutMs || 600000)),
+    redirect: 'error'
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Mesh head returned HTTP ${response.status}: ${detail.slice(0, 300)}`);
+  }
+  const contentType = String(response.headers.get('content-type') || '');
+  if (!response.body || !contentType.includes('text/event-stream')) {
+    const data = await response.json().catch(() => ({}));
+    const message = data?.choices?.[0]?.message?.content || '';
+    if (message) event('delta', { delta: safe(String(message)) });
+    return {
+      text: safe(String(message)),
+      usage: data?.usage || {},
+      finishReason: data?.choices?.[0]?.finish_reason || null,
+      model: alias
+    };
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let usage = {};
+  let finishReason = null;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let separator;
+      while ((separator = /\r?\n\r?\n/.exec(buffer))) {
+        const frame = buffer.slice(0, separator.index);
+        buffer = buffer.slice(separator.index + separator[0].length);
+        const data = frame
+          .split(/\r?\n/)
+          .filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).replace(/^ /, ''))
+          .join('\n');
+        if (!data || data === '[DONE]') continue;
+        let chunk;
+        try { chunk = JSON.parse(data); } catch { continue; }
+        if (chunk?.error) throw new Error(String(chunk.error.message || 'mesh stream error'));
+        if (chunk?.usage) usage = chunk.usage;
+        const choice = chunk?.choices?.[0];
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        const delta = choice?.delta?.content;
+        if (delta) {
+          const textDelta = String(delta);
+          text += textDelta;
+          event('delta', { delta: safe(textDelta) });
+        }
+      }
+      if (done) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return { text: safe(text), usage, finishReason, model: alias };
+}
+
 function credentialFiles(env) {
   const dir = resolveWorkerDataDir(env);
   const files = [
@@ -920,13 +1244,15 @@ async function actionCatalog(env) {
 }
 
 async function actionModels(env) {
+  const head = await meshLocalHeadStatus(env);
+  const meshModels = head.running && head.alias ? [head.alias] : [];
   const { config, error } = await tryConnect(env, 4500);
   if (!config) {
-    ok({ models: ['racon'], error });
+    ok({ models: [...new Set([...meshModels, 'racon'])], error });
     return;
   }
   const ids = await listModels(config, AbortSignal.timeout(15000));
-  const models = [...new Set(['racon', ...ids])];
+  const models = [...new Set([...meshModels, 'racon', ...ids])];
   ok({ models, connection: { connected: true, base: config.base, local: Boolean(config.local) } });
 }
 
@@ -1254,6 +1580,18 @@ async function actionChat(env, payload) {
   if (!messages.length) throw new Error('Add a message before sending.');
   const model = String(payload.model || 'racon').trim() || 'racon';
   const maxTokens = Math.max(64, Math.min(8192, Number(payload.maxTokens || 2048)));
+  const head = await meshLocalHeadStatus(env);
+  if (head.running && (payload.mesh === true || model === head.alias)) {
+    status(`Streaming from local mesh head (${head.alias})...`);
+    const result = await meshChatStream(env, payload, readMeshHeadState(env) || {});
+    ok({
+      text: safe(String(result?.text || '')),
+      usage: result?.usage || {},
+      finishReason: result?.finishReason || null,
+      model: result?.model || head.alias
+    });
+    return;
+  }
   const { config, error } = await tryConnect(env, 5000);
   if (!config) throw new Error(error || 'No RACoN connection is configured.');
   status(`Connecting to ${config.base}...`);
@@ -1304,6 +1642,510 @@ async function actionChat(env, payload) {
   });
 }
 
+async function buildMeshStatus(env) {
+  const dataDir = resolveWorkerDataDir(env);
+  const share = readMeshShareConfig(dataDir, env);
+  const runtime = meshRuntimeStatus(env);
+  const workerStatus = await readWorkerStatus(dataDir).catch(() => ({ running: false, present: false }));
+  const [head, service] = await Promise.all([meshLocalHeadStatus(env), refreshService()]);
+  const account = readDesktopAuth(env);
+  let connectionError = '';
+  let nodes = [];
+  let clusters = [];
+  if (account?.user?.id) {
+    try {
+      const rawNodes = await coordinatorRequest(env, '/api/v1/nodes', { timeoutMs: 10000 });
+      nodes = (Array.isArray(rawNodes) ? rawNodes : [])
+        .filter(node => node?.owner?.user_id === account.user.id)
+        .map(node => ({
+          id: String(node.id || ''),
+          name: String(node.name || node.id || ''),
+          online: Boolean(node.online),
+          status: String(node.status || ''),
+          host: String(node.host || ''),
+          owner: node.owner || null,
+          isCurrent: Boolean(workerStatus.node_id && node.id === workerStatus.node_id),
+          capabilities: {
+            rpc_endpoint: String(node.capabilities?.rpc_endpoint || ''),
+            gpu_name: String(node.capabilities?.gpu_name || ''),
+            gpu_vram_mb: node.capabilities?.gpu_vram_mb ?? null,
+            ram_available_mb: Number(node.capabilities?.ram_available_mb ?? node.ram_available_mb ?? 0),
+            ram_total_mb: Number(node.capabilities?.ram_total_mb ?? node.ram_total_mb ?? 0),
+            cpu_cores: Number(node.capabilities?.cpu_cores ?? node.cpu_cores ?? 0) || null,
+            models: Array.isArray(node.capabilities?.models) ? node.capabilities.models : [],
+            features: Array.isArray(node.capabilities?.features) ? node.capabilities.features : []
+          }
+        }));
+      const query = `?owner_user_id=${encodeURIComponent(account.user.id)}`;
+      const listed = await coordinatorRequest(env, `/api/v1/mesh/clusters${query}`, { timeoutMs: 10000 });
+      const rawClusters = Array.isArray(listed?.clusters) ? listed.clusters : [];
+      clusters = await Promise.all(rawClusters.map(async cluster => {
+        let detail = cluster;
+        try {
+          detail = await coordinatorRequest(
+            env,
+            `/api/v1/mesh/clusters/${encodeURIComponent(cluster.id)}${query}`,
+            { timeoutMs: 10000 }
+          );
+        } catch { /* keep summary */ }
+        let sessions = [];
+        try {
+          const sessionsPayload = await coordinatorRequest(
+            env,
+            `/api/v1/mesh/clusters/${encodeURIComponent(cluster.id)}/sessions${query}`,
+            { timeoutMs: 10000 }
+          );
+          sessions = Array.isArray(sessionsPayload?.sessions) ? sessionsPayload.sessions : [];
+        } catch { /* optional */ }
+        return { ...detail, sessions };
+      }));
+    } catch (error) {
+      connectionError = safe(error?.message || String(error));
+    }
+  } else {
+    connectionError = 'Sign in with Google to see your verified nodes and mesh clusters.';
+  }
+  return {
+    account: account ? { user: account.user, base: account.base } : null,
+    connection: connectionError ? { connected: false, error: connectionError } : { connected: true, error: '' },
+    connectionError,
+    local: {
+      share,
+      runtime: {
+        available: Boolean(runtime.available),
+        supported: Boolean(runtime.supported),
+        rpcServer: runtime.rpcServer || '',
+        llamaServer: runtime.llamaServer || '',
+        reason: runtime.reason || '',
+        tag: runtime.tag || '',
+        managed: Boolean(runtime.managed)
+      },
+      worker: {
+        nodeId: String(workerStatus.node_id || ''),
+        running: Boolean(workerStatus.running),
+        present: Boolean(workerStatus.present),
+        trustState: String(workerStatus.trust_state || ''),
+        mesh: workerStatus.mesh || null,
+        error: String(workerStatus.last_error || '')
+      },
+      head,
+      service: {
+        installed: Boolean(service.installed),
+        running: Boolean(service.running),
+        platform: String(service.platform || process.platform)
+      }
+    },
+    nodes,
+    clusters,
+    models: meshLocalModels(env),
+    detectedHost: detectPrivateIPv4(env)
+  };
+}
+
+async function actionMeshStatus(env) {
+  ok(await buildMeshStatus(env));
+}
+
+async function actionMeshShare(env, payload) {
+  const enabled = Boolean(payload.enabled);
+  const dataDir = resolveWorkerDataDir(env);
+  if (enabled) {
+    let runtime = meshRuntimeStatus(env);
+    if (!runtime.rpcServer) {
+      status('Preparing built-in llama.cpp RPC runtime...');
+      try {
+        await ensureLlamaRuntime(env, {
+          force: true,
+          onStatus: message => status(message),
+          onProgress: progress
+        });
+      } catch (error) {
+        throw new Error(`Could not prepare RPC runtime: ${error?.message || error}`);
+      }
+      runtime = meshRuntimeStatus(env);
+    }
+    if (!runtime.rpcServer) {
+      throw new Error(runtime.reason || 'rpc-server/ggml-rpc-server is not available on this computer.');
+    }
+  }
+  const updates = { enabled };
+  for (const key of ['host', 'port', 'threads', 'cache']) {
+    if (payload[key] !== undefined) updates[key] = payload[key];
+  }
+  let saved;
+  try {
+    saved = saveMeshShareConfig(dataDir, updates, env);
+  } catch (error) {
+    throw new Error(`Invalid mesh share settings: ${error?.message || error}`);
+  }
+  if (enabled && (!saved.enabled || saved.error)) {
+    throw new Error(saved.error || 'Mesh share configuration is invalid.');
+  }
+  stableServiceRuntime(env, { stage: true });
+  const current = await refreshService();
+  let actionResult;
+  if (current.installed) actionResult = await restartService();
+  else if (enabled) actionResult = await installService();
+  else actionResult = { ok: true, message: 'Worker service is not installed.' };
+  ok({
+    enabled,
+    config: saved,
+    runtime: meshRuntimeStatus(env),
+    service: await refreshService(),
+    result: {
+      ok: Boolean(actionResult?.ok),
+      message: safe(actionResult?.message || '')
+    },
+    status: await buildMeshStatus(env)
+  });
+}
+
+async function actionMeshClusterCreate(env, payload) {
+  const account = requireDesktopAccount(env);
+  const requested = String(payload.modelId || '').trim();
+  if (!requested) throw new Error('Choose a local model for this mesh cluster.');
+  const local = resolveLocalGguf(env, requested);
+  if (!local) {
+    throw new Error(`Model '${requested}' is not installed on this computer. Install it from Models first.`);
+  }
+  const metadata = inspectGgufMetadata(local.path);
+  if (!metadata.is_valid_gguf || Number(metadata.block_count) <= 0) {
+    throw new Error(`Could not read transformer layer count from ${local.filename || local.id}.`);
+  }
+  const sizeBytes = statSync(local.path).size;
+  const body = {
+    owner_user_id: account.user.id,
+    name: String(payload.name || `${local.id} mesh`).slice(0, 128),
+    model_id: String(local.id || local.filename),
+    model_size_bytes: sizeBytes,
+    model_alias: String(payload.alias || 'racon-mesh').slice(0, 128),
+    model_total_layers: Number(metadata.block_count),
+    settings: {
+      filename: String(local.filename || ''),
+      architecture: String(metadata.architecture || ''),
+      context_length: Number(metadata.context_length || 0)
+    }
+  };
+  if (payload.modelSha256) body.model_sha256 = String(payload.modelSha256);
+  const cluster = await coordinatorRequest(env, '/api/v1/mesh/clusters', {
+    method: 'POST',
+    body,
+    timeoutMs: 15000
+  });
+  ok({
+    cluster,
+    model: {
+      id: String(local.id || ''),
+      filename: String(local.filename || ''),
+      sizeBytes,
+      totalLayers: Number(metadata.block_count),
+      contextLength: Number(metadata.context_length || 0),
+      architecture: String(metadata.architecture || '')
+    }
+  });
+}
+
+async function actionMeshClusterAddMember(env, payload) {
+  const clusterId = String(payload.clusterId || '').trim();
+  const nodeId = String(payload.nodeId || '').trim();
+  if (!clusterId || !nodeId) throw new Error('Cluster and node are required.');
+  const body = {
+    node_id: nodeId,
+    role: String(payload.role || 'worker')
+  };
+  for (const key of ['overlay_address', 'rpc_endpoint', 'max_layers', 'compute_score', 'link_latency_ms', 'link_mbps']) {
+    if (payload[key] !== undefined && payload[key] !== null && payload[key] !== '') body[key] = payload[key];
+  }
+  const member = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/clusters/${encodeURIComponent(clusterId)}/members`,
+    { method: 'POST', body, timeoutMs: 15000 }
+  );
+  ok({ member });
+}
+
+async function actionMeshClusterRemoveMember(env, payload) {
+  const clusterId = String(payload.clusterId || '').trim();
+  const nodeId = String(payload.nodeId || '').trim();
+  if (!clusterId || !nodeId) throw new Error('Cluster and node are required.');
+  const result = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/clusters/${encodeURIComponent(clusterId)}/members/${encodeURIComponent(nodeId)}`,
+    { method: 'DELETE', timeoutMs: 15000 }
+  );
+  ok(result);
+}
+
+async function actionMeshClusterPlan(env, payload) {
+  const clusterId = String(payload.clusterId || '').trim();
+  if (!clusterId) throw new Error('Choose a mesh cluster first.');
+  const body = {
+    split_policy: String(payload.splitPolicy || payload.split_policy || 'auto')
+  };
+  if (payload.modelTotalLayers !== undefined) body.model_total_layers = Number(payload.modelTotalLayers);
+  if (payload.bytesPerLayerMb !== undefined) body.bytes_per_layer_mb = Number(payload.bytesPerLayerMb);
+  if (payload.maxLinkLatencyMs !== undefined) body.max_link_latency_ms = Number(payload.maxLinkLatencyMs);
+  if (payload.minWorkerLayers !== undefined) body.min_worker_layers = Number(payload.minWorkerLayers);
+  if (payload.layerOverrides && typeof payload.layerOverrides === 'object') {
+    body.layer_overrides = payload.layerOverrides;
+  }
+  const session = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/clusters/${encodeURIComponent(clusterId)}/plan`,
+    { method: 'POST', body, timeoutMs: 20000 }
+  );
+  ok({ session });
+}
+
+async function actionMeshClusterSessions(env, payload) {
+  const clusterId = String(payload.clusterId || '').trim();
+  if (!clusterId) throw new Error('Cluster id is required.');
+  const account = readDesktopAuth(env);
+  const query = account?.user?.id ? `?owner_user_id=${encodeURIComponent(account.user.id)}` : '';
+  const result = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/clusters/${encodeURIComponent(clusterId)}/sessions${query}`,
+    { timeoutMs: 15000 }
+  );
+  ok({ sessions: Array.isArray(result?.sessions) ? result.sessions : [] });
+}
+
+async function actionMeshSessionStart(env, payload) {
+  const account = requireDesktopAccount(env);
+  const sessionId = String(payload.sessionId || '').trim();
+  if (!sessionId) throw new Error('Plan a mesh session before starting it.');
+  const ownerQuery = `?owner_user_id=${encodeURIComponent(account.user.id)}`;
+  const session = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/sessions/${encodeURIComponent(sessionId)}${ownerQuery}`,
+    { timeoutMs: 15000 }
+  );
+  const cluster = await coordinatorRequest(
+    env,
+    `/api/v1/mesh/clusters/${encodeURIComponent(session.cluster_id)}${ownerQuery}`,
+    { timeoutMs: 15000 }
+  );
+  const dataDir = resolveWorkerDataDir(env);
+  const workerStatus = await readWorkerStatus(dataDir).catch(() => ({ running: false, present: false }));
+  const headNodeId = String(
+    session.topology?.head_node_id ||
+    (Array.isArray(session.ranks) ? session.ranks.find(rank => rank.role === 'head')?.node_id : '') ||
+    ''
+  );
+  if (!workerStatus.node_id || workerStatus.node_id !== headNodeId) {
+    throw new Error(
+      `This computer is not the head node for this session. Open RACoN Desktop on the head node (${headNodeId || 'unknown'}) and start it there.`
+    );
+  }
+  const modelKey = String(cluster.model?.id || session.model_id || '').trim();
+  const local = resolveLocalGguf(env, modelKey) || resolveLocalGguf(env, payload.modelId || '');
+  if (!local) {
+    throw new Error(`Model '${modelKey || 'selected model'}' is not installed on this head computer. Install it from Models first.`);
+  }
+  const metadata = inspectGgufMetadata(local.path);
+  let runtimePair = findMeshRuntimePair(env);
+  if (!runtimePair) {
+    status('Installing built-in llama.cpp runtime with RPC support...');
+    try {
+      await ensureLlamaRuntime(env, {
+        force: true,
+        onStatus: message => status(message),
+        onProgress: progress
+      });
+    } catch (error) {
+      throw new Error(`Could not install RPC-capable llama.cpp runtime: ${error?.message || error}`);
+    }
+    runtimePair = findMeshRuntimePair(env);
+  }
+  if (!runtimePair?.llamaServer || !runtimePair?.rpcServer) {
+    throw new Error(
+      'llama-server with RPC support and rpc-server/ggml-rpc-server are not available as a matching pair on this computer.'
+    );
+  }
+  const llamaServer = runtimePair.llamaServer;
+
+  const plan = session.plan && typeof session.plan === 'object' ? session.plan : {};
+  const deviceOrder = Array.isArray(plan.device_order) ? plan.device_order : [];
+  const topologyWorkers = Array.isArray(session.topology?.workers) ? session.topology.workers : [];
+  const endpointByNode = new Map(topologyWorkers.map(worker => [String(worker.node_id || ''), String(worker.rpc_endpoint || '')]));
+  const rpcEndpoints = deviceOrder.map(nodeId => {
+    const endpoint = endpointByNode.get(String(nodeId)) || '';
+    if (!endpoint) {
+      throw new Error(
+        `Worker node '${nodeId}' has no advertised RPC endpoint. Enable "Share this computer" on that node and reconnect its worker first.`
+      );
+    }
+    return normalizeRpcEndpoint(endpoint);
+  });
+  const workerLayers = Number(plan.worker_layers || 0);
+  let workerRatios = Array.isArray(plan.worker_ratios) ? plan.worker_ratios.map(Number) : [];
+  if (rpcEndpoints.length && workerRatios.length !== rpcEndpoints.length) {
+    workerRatios = rpcEndpoints.map(() => 1 / rpcEndpoints.length);
+  }
+  if (rpcEndpoints.length && workerLayers <= 0) {
+    throw new Error('The mesh plan assigned no layers to RPC workers. Re-plan with "Force split" enabled.');
+  }
+  if (rpcEndpoints.length) {
+    const endpointNodeIds = new Map(deviceOrder.map((nodeId, index) => [rpcEndpoints[index], String(nodeId)]));
+    const failures = [];
+    await Promise.all(rpcEndpoints.map(async endpoint => {
+      try {
+        await probeRpcEndpoint(endpoint, Number(payload.preflightTimeoutMs || 5000));
+      } catch (error) {
+        failures.push({ endpoint, nodeId: endpointNodeIds.get(endpoint) || '', error });
+      }
+    }));
+    if (failures.length) {
+      const members = Array.isArray(cluster?.members) ? cluster.members : [];
+      const describe = failure => {
+        const member = members.find(item => String(item.node_id || '') === failure.nodeId);
+        const name = String(member?.node_name || failure.nodeId || 'worker');
+        return `${name} at ${failure.endpoint}`;
+      };
+      throw new Error(
+        `Cannot reach mesh worker ${failures.map(describe).join(', ')}. ` +
+        'On that computer open RACoN Desktop → Mesh and turn on "Share this computer"; ' +
+        'make sure both computers are on the same Wi-Fi/LAN or Tailscale network and retry.'
+      );
+    }
+  }
+  await stopLocalMeshHead(env);
+  const port = Number(payload.port || 0) > 0
+    ? Number(payload.port)
+    : await findFreeLoopbackPort(18080);
+  const contextRaw = Number(payload.contextSize || metadata.context_length || 8192);
+  const contextSize = Math.max(512, Math.min(32768, Number.isFinite(contextRaw) ? Math.round(contextRaw) : 8192));
+  const threads = Math.max(1, Math.min(64, Number(payload.threads || Math.max(2, Math.floor(cpus().length / 2)))) || 4);
+  const alias = String(cluster.model?.alias || 'racon-mesh').slice(0, 128);
+  const apiKey = randomBytes(24).toString('hex');
+  const args = buildMeshHeadArgs({
+    llamaServer,
+    modelPath: local.path,
+    alias,
+    host: '127.0.0.1',
+    port,
+    contextSize,
+    threads,
+    apiKey,
+    rpcEndpoints,
+    workerRatios,
+    workerLayers,
+    headGpuLayers: Number(payload.headGpuLayers || 0),
+    kvCacheType: 'q8_0',
+    flashAttention: false
+  });
+  const logPath = join(dataDir, 'mesh-head.log');
+  mkdirSync(dataDir, { recursive: true });
+  const logFd = openSync(logPath, 'a');
+  const childEnv = { ...env };
+  const llamaDir = dirname(llamaServer);
+  if (process.platform === 'linux' || process.platform === 'android') {
+    childEnv.LD_LIBRARY_PATH = llamaDir + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : '');
+  } else if (process.platform === 'darwin') {
+    childEnv.DYLD_LIBRARY_PATH = llamaDir + (env.DYLD_LIBRARY_PATH ? `:${env.DYLD_LIBRARY_PATH}` : '');
+  }
+  let child;
+  try {
+    child = spawn(args[0], args.slice(1), {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      env: childEnv,
+      windowsHide: true
+    });
+    child.unref();
+  } catch (error) {
+    throw new Error(`Could not start mesh head: ${error?.message || error}`);
+  } finally {
+    try { closeSync(logFd); } catch { /* ignore */ }
+  }
+  const state = {
+    session_id: session.id,
+    cluster_id: cluster.id,
+    pid: Number(child.pid || 0),
+    port,
+    host: '127.0.0.1',
+    api_key: apiKey,
+    alias,
+    model_id: modelKey,
+    model_path: local.path,
+    args,
+    started_at: new Date().toISOString(),
+    log_path: logPath
+  };
+  try {
+    await waitForMeshHeadHealth(
+      port,
+      child,
+      Number(payload.timeoutMs || 900000),
+      500,
+      message => status(message)
+    );
+  } catch (error) {
+    try { if (child.pid) process.kill(child.pid, 'SIGTERM'); } catch { /* ignore */ }
+    try {
+      await coordinatorRequest(
+        env,
+        `/api/v1/mesh/sessions/${encodeURIComponent(session.id)}/stop${ownerQuery}`,
+        { method: 'POST', body: { error_message: safe(error?.message || String(error)) }, timeoutMs: 10000 }
+      );
+    } catch { /* best effort */ }
+    const tail = tailLogFile(logPath, 10);
+    throw new Error(`${error?.message || error}${tail ? ` | log: ${tail}` : ''}`);
+  }
+  writeMeshHeadState(env, state);
+  let startedSession;
+  try {
+    startedSession = await coordinatorRequest(
+      env,
+      `/api/v1/mesh/sessions/${encodeURIComponent(session.id)}/start${ownerQuery}`,
+      { method: 'POST', timeoutMs: 15000 }
+    );
+  } catch (error) {
+    await stopLocalMeshHead(env);
+    throw error;
+  }
+  ok({
+    session: startedSession,
+    head: await meshLocalHeadStatus(env),
+    model: {
+      alias,
+      modelId: modelKey,
+      contextSize,
+      threads
+    },
+    rpc: {
+      endpoints: rpcEndpoints,
+      workerLayers,
+      workerRatios
+    }
+  });
+}
+
+async function actionMeshSessionStop(env, payload) {
+  const sessionId = String(payload.sessionId || '').trim();
+  const account = readDesktopAuth(env);
+  const ownerQuery = account?.user?.id ? `?owner_user_id=${encodeURIComponent(account.user.id)}` : '';
+  const stoppedHead = await stopLocalMeshHead(env);
+  let session = null;
+  if (sessionId) {
+    try {
+      session = await coordinatorRequest(
+        env,
+        `/api/v1/mesh/sessions/${encodeURIComponent(sessionId)}/stop${ownerQuery}`,
+        { method: 'POST', body: {}, timeoutMs: 15000 }
+      );
+    } catch (error) {
+      if (!stoppedHead.stopped) throw error;
+    }
+  }
+  ok({
+    stopped: Boolean(stoppedHead.stopped),
+    head: await meshLocalHeadStatus(env),
+    session,
+    status: await buildMeshStatus(env)
+  });
+}
+
 const handlers = {
   bootstrap: actionBootstrap,
   catalog: actionCatalog,
@@ -1322,6 +2164,15 @@ const handlers = {
   logout: actionLogout,
   logs: actionLogs,
   chat: actionChat,
+  meshStatus: actionMeshStatus,
+  meshShare: actionMeshShare,
+  meshClusterCreate: actionMeshClusterCreate,
+  meshClusterAddMember: actionMeshClusterAddMember,
+  meshClusterRemoveMember: actionMeshClusterRemoveMember,
+  meshClusterPlan: actionMeshClusterPlan,
+  meshClusterSessions: actionMeshClusterSessions,
+  meshSessionStart: actionMeshSessionStart,
+  meshSessionStop: actionMeshSessionStop,
   checkUpdate: actionCheckUpdate,
   downloadUpdate: actionDownloadUpdate,
   installUpdate: actionInstallUpdate

@@ -375,6 +375,7 @@ class Database:
             )
             runtimes = caps.get("runtimes") or node.get("runtimes")
             os_name = caps.get("os") or caps.get("os_name") or node.get("os")
+            rpc_endpoint_present = "rpc_endpoint" in caps
             rpc_endpoint = caps.get("rpc_endpoint") or node.get("rpc_endpoint")
             models = caps.get("models") or node.get("models")
             features = caps.get("features") or node.get("features")
@@ -414,7 +415,9 @@ class Database:
                     capability.runtimes_json = json.dumps(list(runtimes))
                 if os_name:
                     capability.os_name = str(os_name)[:128]
-                if rpc_endpoint:
+                if rpc_endpoint_present:
+                    capability.rpc_endpoint = str(rpc_endpoint)[:128] if rpc_endpoint else None
+                elif rpc_endpoint:
                     capability.rpc_endpoint = str(rpc_endpoint)[:128]
                 if models is not None:
                     capability.models_json = json.dumps(list(models))

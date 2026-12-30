@@ -6,6 +6,12 @@ import { homedir, platform, release, cpus, freemem, totalmem } from 'node:os';
 import { basename, join, parse as parsePath } from 'node:path';
 import { createVoiceEngine, isVoiceModelId, VOICE_MODEL_SPECS } from './voice.mjs';
 import { ensureLlamaRuntime, findLlamaServer } from './llama.mjs';
+import {
+  createRpcServerSupervisor,
+  findRpcServer,
+  meshCapability,
+  readMeshShareConfig
+} from './mesh.mjs';
 
 export { findLlamaServer };
 
@@ -275,7 +281,14 @@ export function createLocalGgufEngine({ env = process.env, fetchImpl = globalThi
       args.push('--cache-reuse', String(Math.floor(cacheReuse)));
     }
     if (mmproj) args.push('--mmproj', mmproj);
-    const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true });
+    const childEnv = { ...env };
+    const serverDir = parsePath(serverBin).dir;
+    if (process.platform === 'linux' || process.platform === 'android') {
+      childEnv.LD_LIBRARY_PATH = [serverDir, childEnv.LD_LIBRARY_PATH].filter(Boolean).join(':');
+    } else if (process.platform === 'darwin') {
+      childEnv.DYLD_LIBRARY_PATH = [serverDir, childEnv.DYLD_LIBRARY_PATH].filter(Boolean).join(':');
+    }
+    const proc = spawnImpl(serverBin, args, { stdio: 'ignore', windowsHide: true, env: childEnv });
     child = proc;
     childModelId = model.id;
     childPort = port;
@@ -847,9 +860,21 @@ export function createWorker(options = {}) {
     currentTask: '',
     models: [],
     engineName: '',
-    stopping: false
+    stopping: false,
+    meshHeadAlias: '',
+    mesh: {
+      enabled: false,
+      running: false,
+      available: false,
+      host: '',
+      port: 0,
+      endpoint: '',
+      rpcServer: '',
+      error: ''
+    }
   };
 
+  let meshSupervisor = null;
   let engine = options.engine || null;
   let engineChecked = false;
   let voiceEngine = options.voiceEngine || null;
@@ -869,6 +894,72 @@ export function createWorker(options = {}) {
     if (env.RACON_ACCOUNT_TOKEN) candidates.push(env.RACON_ACCOUNT_TOKEN);
     if (env.RACON_API_KEY) candidates.push(env.RACON_API_KEY);
     return candidates.map(value => String(value || '').trim()).find(value => value.startsWith('rk_')) || '';
+  }
+
+  let meshHeadCache = { at: 0, state: null };
+
+  function readMeshHeadStateFile() {
+    try {
+      const path = join(directory, 'mesh-head.json');
+      if (!existsSync(path)) return null;
+      const raw = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+      if (!raw || typeof raw !== 'object' || !raw.pid || !raw.port) return null;
+      let alive = false;
+      try {
+        process.kill(Number(raw.pid), 0);
+        alive = true;
+      } catch {
+        alive = false;
+      }
+      if (!alive) return null;
+      return {
+        pid: Number(raw.pid),
+        port: Number(raw.port),
+        host: String(raw.host || '127.0.0.1'),
+        api_key: String(raw.api_key || ''),
+        alias: String(raw.alias || 'racon-mesh').trim() || 'racon-mesh',
+        session_id: String(raw.session_id || ''),
+        cluster_id: String(raw.cluster_id || ''),
+        model_id: String(raw.model_id || '')
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function currentMeshHead(force = false) {
+    const now = Date.now();
+    if (!force && meshHeadCache.state && now - meshHeadCache.at < 4000) {
+      return meshHeadCache.state;
+    }
+    const state = readMeshHeadStateFile();
+    if (!state) {
+      meshHeadCache = { at: now, state: null };
+      return null;
+    }
+    try {
+      const response = await fetchImpl(`http://127.0.0.1:${state.port}/health`, {
+        signal: AbortSignal.timeout(1200)
+      });
+      if (!response.ok) {
+        meshHeadCache = { at: now, state: null };
+        return null;
+      }
+    } catch {
+      meshHeadCache = { at: now, state: null };
+      return null;
+    }
+    meshHeadCache = { at: now, state };
+    return state;
+  }
+
+  function withMeshModel(models, head) {
+    const listed = Array.isArray(models) ? [...models] : [];
+    const alias = String(head?.alias || '').trim();
+    if (alias && !listed.some(item => String(item).trim().toLowerCase() === alias.toLowerCase())) {
+      listed.push(alias);
+    }
+    return listed;
   }
 
   async function listEngineModels() {
@@ -960,19 +1051,129 @@ export function createWorker(options = {}) {
     if (!hasAny || hasText) features.push('text_generation', 'streaming_chat');
     if (ids.includes('faster-whisper-small')) features.push('voice_stt');
     if (ids.includes('neutts-mini-1')) features.push('voice_tts');
+    if (meshCapability(env, state.mesh)?.available) features.push('mesh_rpc');
     return features;
   }
 
   function capabilities() {
-    const caps = hardwareCapabilities(state.engineName);
+    const caps = hardwareCapabilities(state.engineName, env);
     const runtimes = new Set(caps.runtimes || []);
     for (const model of modelsCache) {
       if (!isVoiceModelId(model)) continue;
       const spec = VOICE_MODEL_SPECS[String(model).toLowerCase()];
       if (spec) runtimes.add(spec.runtime);
     }
+    const mesh = meshCapability(env, state.mesh);
+    if (mesh?.available) {
+      runtimes.add('rpc');
+      caps.rpc_endpoint = mesh.rpcEndpoint;
+    }
     caps.runtimes = [...runtimes];
     return caps;
+  }
+
+  async function startMeshSharing(signal) {
+    const config = readMeshShareConfig(directory, env);
+    if (!config.enabled) {
+      state.mesh = {
+        enabled: false,
+        running: false,
+        available: false,
+        host: '',
+        port: 0,
+        endpoint: '',
+        rpcServer: '',
+        error: config.error || ''
+      };
+      return;
+    }
+    let rpcServer = findRpcServer(env);
+    if (!rpcServer) {
+      log('mesh sharing enabled but RPC binary missing; installing built-in llama.cpp runtime...');
+      try {
+        await ensureLlamaRuntime(env, { force: true, onStatus: message => log(message), signal });
+        rpcServer = findRpcServer(env);
+      } catch (error) {
+        state.mesh = {
+          enabled: true,
+          running: false,
+          available: false,
+          host: config.host,
+          port: config.port,
+          endpoint: '',
+          rpcServer: '',
+          error: `built-in llama.cpp RPC runtime setup failed: ${error.message}`
+        };
+        log(state.mesh.error);
+        return;
+      }
+    }
+    if (!rpcServer) {
+      state.mesh = {
+        enabled: true,
+        running: false,
+        available: false,
+        host: config.host,
+        port: config.port,
+        endpoint: '',
+        rpcServer: '',
+        error: 'rpc-server/ggml-rpc-server not found; reinstall or set RACON_LLAMA_DIR'
+      };
+      log(state.mesh.error);
+      return;
+    }
+    meshSupervisor = createRpcServerSupervisor({
+      rpcServer,
+      host: config.host,
+      port: config.port,
+      threads: config.threads,
+      cache: config.cache,
+      logPath: join(directory, 'mesh-rpc-server.log'),
+      env
+    });
+    try {
+      const started = await meshSupervisor.start({ timeoutMs: 10000 });
+      state.mesh = {
+        enabled: true,
+        running: true,
+        available: true,
+        host: config.host,
+        port: config.port,
+        endpoint: config.endpoint,
+        rpcServer,
+        error: ''
+      };
+      log(`mesh worker sharing on ${config.endpoint} (rpc-server pid ${started.pid || '?'})`);
+    } catch (error) {
+      state.mesh = {
+        enabled: true,
+        running: false,
+        available: false,
+        host: config.host,
+        port: config.port,
+        endpoint: '',
+        rpcServer,
+        error: error instanceof Error ? error.message : String(error)
+      };
+      log(`mesh rpc-server failed: ${state.mesh.error}`);
+      meshSupervisor = null;
+    }
+  }
+
+  async function stopMeshSharing() {
+    if (!meshSupervisor) {
+      state.mesh.running = false;
+      state.mesh.available = false;
+      return;
+    }
+    try {
+      await meshSupervisor.stop({ timeoutMs: 3000 });
+    } catch {
+      /* best effort */
+    }
+    meshSupervisor = null;
+    state.mesh.running = false;
+    state.mesh.available = false;
   }
 
   function cpuPercent() {
@@ -1003,7 +1204,9 @@ export function createWorker(options = {}) {
 
   async function enroll() {
     await ensureEngine();
-    const models = await engineModels(true);
+    const head = await currentMeshHead(true);
+    const meshAlias = String(head?.alias || '').trim();
+    const models = withMeshModel(await engineModels(true), head);
     const payload = {
       node_id: state.nodeId,
       public_key_hex: state.publicKeyHex,
@@ -1019,6 +1222,7 @@ export function createWorker(options = {}) {
     const body = { ...payload, signature: signPayload(identity.privateKey, payload) };
     if (accountToken) body.account_token = accountToken;
     const data = await request('/enroll', body, { timeout: 15000 });
+    state.meshHeadAlias = meshAlias;
     state.trustState = String(data.trust_state || 'pending');
     state.sessionToken = String(data.session_token || '');
     // Persist the per-node inference key the coordinator issued at enrollment so
@@ -1041,7 +1245,16 @@ export function createWorker(options = {}) {
   }
 
   async function heartbeat(signal) {
-    const models = await engineModels();
+    const head = await currentMeshHead();
+    const meshAlias = String(head?.alias || '').trim();
+    if (meshAlias !== state.meshHeadAlias && state.sessionToken) {
+      try {
+        await enroll();
+      } catch (error) {
+        log(`mesh model re-enroll failed: ${error.message}`);
+      }
+    }
+    const models = withMeshModel(await engineModels(), head);
     const activeTasks = [...state.activeTasks].sort();
     const base = {
       node_id: state.nodeId,
@@ -1106,9 +1319,192 @@ export function createWorker(options = {}) {
     });
   }
 
+  function mergeMeshToolCalls(deltas) {
+    const byIndex = new Map();
+    for (const item of Array.isArray(deltas) ? deltas : []) {
+      if (!item || typeof item !== 'object') continue;
+      const index = Number.isInteger(item.index) ? item.index : byIndex.size;
+      const entry = byIndex.get(index) || {
+        index,
+        id: '',
+        type: 'function',
+        function: { name: '', arguments: '' }
+      };
+      if (item.id) entry.id = String(item.id);
+      if (item.type) entry.type = String(item.type);
+      const fn = item.function && typeof item.function === 'object' ? item.function : {};
+      if (fn.name) entry.function.name += String(fn.name);
+      if (fn.arguments !== undefined && fn.arguments !== null) {
+        entry.function.arguments += typeof fn.arguments === 'string'
+          ? fn.arguments
+          : JSON.stringify(fn.arguments);
+      }
+      byIndex.set(index, entry);
+    }
+    return [...byIndex.values()].filter(entry => entry.function.name);
+  }
+
+  async function runMeshHeadChat(task, head, signal) {
+    const messages = normaliseMessages(task.parameters?.messages);
+    if (!messages.length) throw new Error('chat_completion requires messages');
+    const options = task.parameters?.options || {};
+    const timeoutSeconds = Math.max(5, Math.min(3600, Number(task.parameters?.timeout_s || options.timeout_s || 600) || 600));
+    const body = {
+      model: head.alias,
+      messages,
+      max_tokens: Math.max(1, Math.min(8192, Number(options.max_tokens ?? 2048) || 2048)),
+      temperature: Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.7,
+      top_p: Number.isFinite(Number(options.top_p)) ? Number(options.top_p) : 0.95,
+      stream: true
+    };
+    for (const key of [
+      'top_k', 'stop', 'tools', 'tool_choice', 'response_format', 'seed',
+      'presence_penalty', 'frequency_penalty', 'parallel_tool_calls'
+    ]) {
+      if (options[key] !== undefined && options[key] !== null) body[key] = options[key];
+    }
+
+    let seq = 0;
+    let buffer = '';
+    let lastFlush = Date.now();
+    let flushChain = Promise.resolve();
+    const flush = async (finish = null, explicitDelta = null) => {
+      const snapshot = explicitDelta || (buffer ? { content: buffer } : null);
+      const run = async () => {
+        if (!snapshot && !finish) return;
+        await postProgress(task, seq, snapshot || {}, finish, signal);
+        seq += 1;
+        lastFlush = Date.now();
+      };
+      buffer = '';
+      flushChain = flushChain.then(run, run);
+      return flushChain;
+    };
+
+    let response;
+    try {
+      response = await fetchImpl(`http://127.0.0.1:${head.port}/v1/chat/completions`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${head.api_key}`
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutSeconds * 1000)].filter(Boolean))
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new Error(`mesh head request failed: ${error.message}`);
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`mesh head returned HTTP ${response.status}: ${detail.slice(0, 300)}`);
+    }
+
+    let text = '';
+    let usage = {};
+    let finishReason = null;
+    const toolDeltas = [];
+    const contentType = String(response.headers?.get?.('content-type') || '');
+    if (!contentType.includes('text/event-stream')) {
+      const data = await response.json().catch(() => ({}));
+      if (data?.error) throw new Error(String(data.error.message || 'mesh head error'));
+      const choice = data?.choices?.[0] || {};
+      const message = choice.message || {};
+      text = typeof message.content === 'string' ? message.content : '';
+      if (text) buffer = text;
+      usage = data?.usage || {};
+      finishReason = choice.finish_reason || null;
+      if (Array.isArray(message.tool_calls)) toolDeltas.push(...message.tool_calls);
+    } else {
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('mesh head returned an empty stream');
+      const decoder = new TextDecoder();
+      let pending = '';
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          pending += decoder.decode(value, { stream: !done });
+          let separator;
+          while ((separator = /\r?\n\r?\n/.exec(pending))) {
+            const frame = pending.slice(0, separator.index);
+            pending = pending.slice(separator.index + separator[0].length);
+            const data = frame
+              .split(/\r?\n/)
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).replace(/^ /, ''))
+              .join('\n');
+            if (!data || data === '[DONE]') continue;
+            let chunk;
+            try {
+              chunk = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            if (chunk?.error) {
+              throw new Error(String(chunk.error.message || 'mesh head stream error'));
+            }
+            if (chunk?.usage) usage = chunk.usage;
+            const choice = chunk?.choices?.[0];
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const delta = choice?.delta || {};
+            if (delta.content) {
+              const piece = String(delta.content);
+              text += piece;
+              buffer += piece;
+              if (buffer.length >= 400 || Date.now() - lastFlush >= 80) {
+                flush().catch(() => {});
+              }
+            }
+            if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
+              toolDeltas.push(...delta.tool_calls);
+            }
+          }
+          if (done) break;
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+        try { reader.releaseLock(); } catch { /* ignore */ }
+      }
+    }
+
+    const toolCalls = mergeMeshToolCalls(toolDeltas);
+    if (toolCalls.length) {
+      await flush();
+      await flushChain;
+      await flush(null, { tool_calls: toolCalls });
+      await flushChain;
+      await postProgress(task, seq, {}, finishReason || 'tool_calls', signal);
+      seq += 1;
+    } else {
+      await flush(finishReason || 'stop');
+      await flushChain;
+    }
+    return {
+      response: text,
+      tool_calls: toolCalls.length ? toolCalls : null,
+      usage: usage || {},
+      finish_reason: finishReason || (toolCalls.length ? 'tool_calls' : 'stop'),
+      runtime: 'racon_mesh',
+      mode: 'OBSERVED',
+      mesh_head: {
+        alias: head.alias,
+        port: head.port,
+        session_id: head.session_id,
+        model_id: head.model_id
+      }
+    };
+  }
+
   async function runChat(task, signal) {
     const messages = normaliseMessages(task.parameters?.messages);
     if (!messages.length) throw new Error('chat_completion requires messages');
+    const head = await currentMeshHead(true);
+    if (head && String(task.model_name || '').trim().toLowerCase() === String(head.alias || '').trim().toLowerCase()) {
+      return runMeshHeadChat(task, head, signal);
+    }
     await ensureEngine();
     if (!engine) throw new Error('no inference engine is available on this worker');
     const options = task.parameters?.options || {};
@@ -1406,6 +1802,7 @@ export function createWorker(options = {}) {
       trust_state: state.trustState,
       engine: state.engineName,
       models: state.models,
+      mesh: { ...state.mesh },
       started_at: Math.floor(startedAt / 1000),
       last_heartbeat: state.lastHeartbeat ? Math.floor(state.lastHeartbeat / 1000) : 0,
       completed_tasks: state.completed,
@@ -1460,6 +1857,7 @@ export function createWorker(options = {}) {
     } else {
       log(`engine ${engine ? engine.name : 'voice'}; ${modelsCache.length} models`);
     }
+    await startMeshSharing(controller.signal);
     try { await enroll(); } catch (error) { state.lastError = error.message; log(`enroll failed: ${error.message}`); }
     const heartbeatLoop = (async () => {
       while (!controller.signal.aborted && !state.stopping) {
@@ -1489,6 +1887,7 @@ export function createWorker(options = {}) {
     })();
     await Promise.all([heartbeatLoop, taskLoop]);
     state.stopping = true;
+    await stopMeshSharing();
     persist(true);
     signal?.removeEventListener('abort', onAbort);
   }

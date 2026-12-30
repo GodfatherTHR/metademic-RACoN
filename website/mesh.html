@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f4a7a">
+  <title>RACoN Mesh: share one PC, run bigger models</title>
+  <meta name="description" content="Share a single RACoN node or pool your own PCs to run larger GGUF models with layer-by-layer model parallelism over a private LAN or Tailscale network.">
+  <link rel="preload" href="/assets/fonts/chakra-petch-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="/assets/racon-icon-64.png" sizes="64x64" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/racon-icon-180.png">
+  <script src="/js-flag.js"></script>
+  <link rel="stylesheet" href="/style.css?v=2.3">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="RACoN home">
+        <img src="/assets/racon-mark.jpg" alt="" width="36" height="36">
+        <span>RACoN</span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false">
+        Menu
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Main">
+        <a href="/#platforms">Platforms</a>
+        <a href="/mesh.html" aria-current="page">Mesh</a>
+        <a href="/#views">Views</a>
+        <a href="/chat">Chat</a>
+        <a href="/api.html">API</a>
+        <a class="btn btn--primary" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="mesh-landing-hero" aria-labelledby="mesh-title">
+      <div class="container mesh-hero-grid">
+        <div class="mesh-hero-copy">
+          <p class="mesh-kicker">RACoN Mesh Runtime</p>
+          <h1 id="mesh-title">Share one PC.<br>Blend many.</h1>
+          <p class="lead">Turn any computer into a private RACoN node, then pool your own machines to run models too large for one device. One model, split layer by layer across your network.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="#download">Get RACoN Desktop</a>
+            <a class="btn" href="#planner">Try the layer planner</a>
+            <a class="btn btn--ghost-light" href="/api.html">API guide</a>
+          </div>
+          <div class="mesh-hero-facts">
+            <span><b>Private RPC ports</b> LAN / Tailscale / WireGuard</span>
+            <span><b>Owner-only</b> verified Google account nodes</span>
+            <span><b>Public RACoN API</b> head serves as one worker node</span>
+          </div>
+        </div>
+
+        <figure class="mesh-hero-figure" aria-label="A model split across three RACoN devices">
+          <div class="mesh-window">
+            <div class="mesh-window__bar">
+              <span class="mesh-window__dot"></span>
+              <span class="mesh-window__dot"></span>
+              <span class="mesh-window__dot"></span>
+              <span class="mesh-window__title mono">mesh · racon-mesh</span>
+            </div>
+            <div class="mesh-window__body">
+              <div class="mesh-window__row">
+                <span class="mesh-window__label mono">MODEL</span>
+                <strong>Qwen3.5 · 32B Q4</strong>
+              </div>
+              <div class="mesh-window__layers" aria-hidden="true">
+                <div class="mesh-window__layer mesh-window__layer--head"><span>0–15</span><small>workstation</small></div>
+                <div class="mesh-window__layer mesh-window__layer--one"><span>16–39</span><small>gpu-box</small></div>
+                <div class="mesh-window__layer mesh-window__layer--two"><span>40–63</span><small>laptop</small></div>
+              </div>
+              <div class="mesh-window__stats">
+                <div><span>Layers</span><b class="mono">64 total</b></div>
+                <div><span>RPC split</span><b class="mono">48 layers</b></div>
+                <div><span>Head</span><b class="mono">127.0.0.1</b></div>
+              </div>
+              <div class="mesh-window__terminal mono">
+                <span class="mesh-t-faint">$</span> llama-server --rpc 100.64.0.2:50052,100.64.0.3:50052 \ <br>
+                <span class="mesh-t-indent">-sm layer -dev RPC0,RPC1 -ts 0.58,0.42</span><br>
+                <span class="mesh-t-ok">✓ healthy</span> <span class="mesh-t-faint">· model loaded across 3 devices</span>
+              </div>
+            </div>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section section--mesh-modes" aria-labelledby="modes-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="mesh-kicker">Two ways to participate</p>
+          <h2 id="modes-title">Single node first. Model parallelism when you need it.</h2>
+          <p>Every mode runs from the same RACoN Desktop app. Start with one switch, then add your other computers when a model needs more memory.</p>
+        </header>
+
+        <div class="mesh-mode-grid">
+          <article class="mesh-mode-card">
+            <div class="mesh-mode-card__top">
+              <span class="mesh-mode-card__step">01</span>
+              <span class="artifact-badge">Single node</span>
+            </div>
+            <h3>Share this computer.</h3>
+            <p>Turn on <b>Share this computer</b> in RACoN Desktop. The worker starts a private <code>rpc-server</code> next to your existing worker service and advertises the endpoint to your Google-linked account.</p>
+            <ol class="mesh-steps">
+              <li><b>Sign in</b> with Google in RACoN Desktop.</li>
+              <li><b>Share this computer</b> — one switch, no terminal.</li>
+              <li><b>Stay available</b> — the startup service keeps serving and restarts with your PC.</li>
+            </ol>
+            <div class="mesh-mode-card__note">People with a strong AI workstation can serve larger models from this single node — no cluster required.</div>
+          </article>
+
+          <article class="mesh-mode-card mesh-mode-card--featured">
+            <div class="mesh-mode-card__top">
+              <span class="mesh-mode-card__step">02</span>
+              <span class="artifact-badge">Model parallelism</span>
+            </div>
+            <h3>Pool your machines into one model.</h3>
+            <p>Pick a local GGUF on the head PC, select your shared devices, and let the Mesh planner split transformer layers across them. Only the head PC needs the model file; workers contribute memory and compute over RPC. When started, the head PC advertises <code>racon-mesh</code> on RACoN as one serving worker node.</p>
+            <ol class="mesh-steps">
+              <li><b>Share</b> each worker PC you own.</li>
+              <li><b>Pick devices</b> and choose “Split across all selected devices”.</li>
+              <li><b>Start</b> — the head PC worker serves the whole split model as <code>racon-mesh</code> to RACoN Desktop and the public API.</li>
+            </ol>
+            <div class="mesh-mode-card__note">Layer windows are deterministic and visible before launch: head layers stay local, worker layers travel over your private network; public clients call the normal RACoN <code>/v1</code> API, never raw RPC ports.</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--planner" id="planner" aria-labelledby="planner-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="mesh-kicker">Interactive planner</p>
+          <h2 id="planner-title">See a layer split before you run it.</h2>
+          <p>Move the numbers to preview how RMR balances a model across a head PC and shared workers. This demo uses the same memory-fraction rule as the runtime planner.</p>
+        </header>
+
+        <div class="mesh-planner" id="mesh-planner">
+          <div class="mesh-planner__inputs">
+            <div class="mesh-input-grid">
+              <label class="mesh-input">
+                <span>Model layers</span>
+                <input id="mp-layers" type="number" min="8" max="256" value="64">
+              </label>
+              <label class="mesh-input">
+                <span>Size per layer (MB)</span>
+                <input id="mp-layer-size" type="number" min="10" max="8192" value="450">
+              </label>
+            </div>
+
+            <div class="mesh-device-inputs">
+              <div class="mesh-device-input">
+                <div class="mesh-device-input__head">
+                  <span class="mesh-device-tag mesh-device-tag--head">Head PC</span>
+                  <small>holds KV cache + local layers</small>
+                </div>
+                <label class="mesh-input">
+                  <span>Usable memory (GB)</span>
+                  <input id="mp-head" type="number" min="1" max="1024" value="16">
+                </label>
+              </div>
+              <div class="mesh-device-input">
+                <div class="mesh-device-input__head">
+                  <span class="mesh-device-tag mesh-device-tag--one">Worker 1</span>
+                  <small>shared via RACoN Mesh</small>
+                </div>
+                <label class="mesh-input">
+                  <span>Usable memory (GB)</span>
+                  <input id="mp-worker1" type="number" min="0" max="1024" value="24">
+                </label>
+              </div>
+              <div class="mesh-device-input">
+                <div class="mesh-device-input__head">
+                  <span class="mesh-device-tag mesh-device-tag--two">Worker 2</span>
+                  <small>shared via RACoN Mesh</small>
+                </div>
+                <label class="mesh-input">
+                  <span>Usable memory (GB)</span>
+                  <input id="mp-worker2" type="number" min="0" max="1024" value="12">
+                </label>
+              </div>
+            </div>
+
+            <p class="mesh-planner__note">Planner budget uses 70% of usable memory per device, keeps contiguous layers per device, and drops a worker that would hold fewer than 2 layers.</p>
+          </div>
+
+          <div class="mesh-planner__output" aria-live="polite">
+            <div class="mesh-planner__output-head">
+              <span class="mesh-device-tag">Planned layer map</span>
+              <span class="mesh-planner__status mono" id="mp-status">ready</span>
+            </div>
+            <div class="mesh-output-bar" id="mp-bar" role="img" aria-label="Planned layer split"></div>
+            <div class="mesh-output-legend" id="mp-legend"></div>
+            <dl class="mesh-output-stats" id="mp-stats"></dl>
+            <div class="mesh-output-command" aria-label="Approximate launch arguments">
+              <span class="mesh-output-command__label mono">llama-server flags preview</span>
+              <code id="mp-flags">--rpc ... -sm layer -dev RPC0,RPC1 -ts ...</code>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--mesh-safety" aria-labelledby="safety-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="mesh-kicker">Built for private machines</p>
+          <h2 id="safety-title">Your devices, your boundary.</h2>
+        </header>
+        <div class="mesh-safety-grid">
+          <article class="mesh-safety-card">
+            <h3>Private network only</h3>
+            <p>RPC endpoints must be loopback or private LAN / Tailscale / WireGuard addresses. Public binds and wildcard hosts are rejected before launch.</p>
+          </article>
+          <article class="mesh-safety-card">
+            <h3>Owner-verified clusters</h3>
+            <p>A node can only join a cluster when its worker is linked to the same verified Google account. Unidentified or other owners’ nodes are refused.</p>
+          </article>
+          <article class="mesh-safety-card">
+            <h3>Loopback head + public API node</h3>
+            <p>The head <code>llama-server</code> binds to <code>127.0.0.1</code>; raw RPC ports stay private. The head PC’s RACoN worker advertises the cluster model and relays public <code>/v1</code> requests through the signed task plane, so clients never connect directly to RPC.</p>
+          </article>
+          <article class="mesh-safety-card">
+            <h3>Measured credits</h3>
+            <p>The RCC ledger, holds and FLOPs/Watt calculation are implemented; public mesh request settlement into credits is the next wiring step. Missing measurements stay unclaimed and credits are never cash-out.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--mesh-start" id="start" aria-labelledby="start-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="mesh-kicker">Get started</p>
+          <h2 id="start-title">Three clicks in RACoN Desktop.</h2>
+          <p>Mesh is built into the RACoN Desktop worker flow. You do not need to edit config files or run RPC processes by hand.</p>
+        </header>
+        <div class="mesh-start-grid">
+          <ol class="mesh-start-steps">
+            <li>
+              <span class="mesh-start-num">1</span>
+              <div>
+                <h3>Install RACoN Desktop and sign in</h3>
+                <p>Settings → Account → Sign in with Google. This verifies ownership of every node in your mesh.</p>
+              </div>
+            </li>
+            <li>
+              <span class="mesh-start-num">2</span>
+              <div>
+                <h3>Open Mesh → Share this computer</h3>
+                <p>The worker installs the built-in llama.cpp runtime if needed and starts its private RPC listener. You will see the advertised endpoint.</p>
+              </div>
+            </li>
+            <li>
+              <span class="mesh-start-num">3</span>
+              <div>
+                <h3>Pick devices and start model parallelism</h3>
+                <p>Choose a model installed on the head PC, tick your shared devices, plan the layers, then start. The head PC worker advertises <code>racon-mesh</code> as one RACoN serving node; Desktop chat and public <code>/v1</code> API requests route to the whole split model.</p>
+              </div>
+            </li>
+          </ol>
+
+          <aside class="mesh-start-card">
+            <h3>Also available from the API</h3>
+            <p>The Mesh control plane is exposed under <code>/api/v1/mesh/*</code>: clusters, members, sessions, plans, and credit previews.</p>
+            <div class="code-well">
+              <div class="code-head">
+                <span>mesh status</span>
+                <button class="copy-btn" type="button" data-copy-target="mesh-api-example">Copy</button>
+              </div>
+              <pre><code id="mesh-api-example">curl https://racon.metademic.org/api/v1/mesh/status \
+  -H "X-RACON-TOKEN: your_client_token"
+
+curl https://racon.metademic.org/api/v1/mesh/plan \
+  -H "X-RACON-TOKEN: your_client_token" \
+  -H "Content-Type: application/json" \
+  -d '{"total_layers":32,"bytes_per_layer_mb":300,
+       "head":{"node_id":"this-pc","memory_free_mb":16000},
+       "workers":[{"node_id":"gpu-pc","memory_free_mb":24000}]}'</code></pre>
+            </div>
+            <p class="note">Cluster writes require <code>RACON_MESH_ENABLED=true</code> on the coordinator deployment and a verified account owner.</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--download" id="download" aria-labelledby="mesh-download-title">
+      <div class="container">
+        <header class="section-head">
+          <h2 id="mesh-download-title">Ready to pool your PCs?</h2>
+          <p>Download RACoN Desktop for Windows or Linux, sign in, and open the Mesh tab.</p>
+        </header>
+        <div class="actions">
+          <a class="btn btn--primary" href="/#download">Download RACoN Desktop</a>
+          <a class="btn" href="/chat">Open web chat</a>
+          <a class="btn" href="/api.html">Read the API guide</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p class="footer-word"><img src="/assets/racon-mark.jpg" alt="" width="48" height="48">RACoN</p>
+      <p>Local-first distributed AI compute for Windows, Ubuntu, and macOS.</p>
+      <nav aria-label="Project">
+        <a href="/">Home</a>
+        <a href="/mesh.html">Mesh</a>
+        <a href="https://github.com/GodfatherTHR/metademic-RACoN">Source</a>
+        <a href="https://github.com/GodfatherTHR/metademic-RACoN/blob/main/LICENSE">License</a>
+        <a href="/chat">Chat</a>
+        <a href="/api.html">API</a>
+        <a href="/health">Gateway health</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="/app.js?v=2.1"></script>
+  <script src="/mesh.js?v=1"></script>
+</body>
+</html>

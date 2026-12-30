@@ -138,6 +138,39 @@ class WebChatConversation(Base):
     )
 
 
+class WebChatConversationShare(Base):
+    """Read-only share link for one authenticated user's conversation."""
+
+    __tablename__ = "web_chat_conversation_shares"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("web_chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    owner_user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("web_chat_users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    recipient_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    view_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+    last_viewed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class WebChatMessage(Base):
     """One message in a conversation, with the surface that produced it."""
 
@@ -528,6 +561,7 @@ def conversation_to_dict(conversation: WebChatConversation) -> dict[str, Any]:
 __all__ = [
     "Base",
     "WebChatConversation",
+    "WebChatConversationShare",
     "WebChatMessage",
     "WebChatRagChunk",
     "WebChatRagDocument",
