@@ -4,7 +4,7 @@ This folder is self-contained for a macOS build (Apple Silicon **arm64** and Int
 Copy the whole `macos-build` folder to the Mac and hand it to the teammate — or directly to
 their AI agent using [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md).
 
-It builds **RACoN Desktop 2.1** (Tauri 2 + React/TypeScript + bundled Node.js and RACoN CLI
+It builds **RACoN Desktop 2.2.2** (Tauri 2 + React/TypeScript + bundled Node.js and RACoN CLI
 core). The built app does not need Node.js, Python, or `racon-cli` installed on the target Mac.
 
 > The macOS `.app` / `.dmg` cannot be produced on the Linux host. This folder builds it on a Mac.
@@ -92,7 +92,7 @@ After a successful build:
 - **App bundle:**
   `app/src-tauri/target/release/bundle/macos/RACoN.app`
 - **Disk image (DMG):**
-  `app/src-tauri/target/release/bundle/dmg/RACoN_2.1.1_*.dmg`
+  `app/src-tauri/target/release/bundle/dmg/RACoN_2.2.2_*.dmg`
 - **Standalone executable:**
   `app/src-tauri/target/release/racon-desktop`
 

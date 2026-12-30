@@ -339,3 +339,36 @@ Errors use an OpenAI-shaped object:
   or sign out from RACoN Desktop.
 - Operator/admin endpoints under `/api/v1/admin/*` are separate and require the administrator
   token; inference keys cannot call them.
+
+## RACoN Mesh Runtime API
+
+Owner-verified mesh clusters and model-parallel session planning are available under
+`/api/v1/mesh/*`. State-changing cluster/credit endpoints require
+`RACON_MESH_ENABLED=true` on the coordinator (server compose defaults it to `true`).
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/v1/mesh/status` | Feature flag, planner/credit versions, cash-out boundary. |
+| `POST /api/v1/mesh/plan` | Dry-run heterogeneous layer planner (head + workers → layer windows / RPC ratios). |
+| `POST /api/v1/mesh/clusters` | Create an owner-only cluster for an installed model. |
+| `GET /api/v1/mesh/clusters?owner_user_id=...` | List owner clusters. |
+| `POST /api/v1/mesh/clusters/{id}/members` | Add verified owner node as `head` or `worker`. |
+| `POST /api/v1/mesh/clusters/{id}/plan` | Create a planned session with rank layer windows. |
+| `GET /api/v1/mesh/clusters/{id}/sessions` | List recent sessions. |
+| `POST /api/v1/mesh/sessions/{id}/start` / `stop` | Update session lifecycle state. |
+| `GET /api/v1/mesh/credits/{account_id}` | RCC balance + recent double-entry ledger. |
+| `POST /api/v1/mesh/credits/{account_id}/holds` | Reserve RCC for an in-flight request. |
+| `POST /api/v1/mesh/credits/holds/{id}/release` / `capture` | Release or capture a hold. |
+
+Example:
+
+```bash
+curl https://racon.metademic.org/api/v1/mesh/plan \
+  -H "X-RACON-TOKEN: your_client_token" \
+  -H "Content-Type: application/json" \
+  -d '{"total_layers":32,"bytes_per_layer_mb":300,
+       "head":{"node_id":"this-pc","memory_free_mb":16000},
+       "workers":[{"node_id":"gpu-pc","memory_free_mb":24000}]}'
+```
+
+See `docs/RACON_MESH_RUNTIME.md` for the desktop flow, security invariants, and limits.

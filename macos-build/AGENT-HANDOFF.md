@@ -1,6 +1,6 @@
-# AI Agent Handoff — Build RACoN Desktop 2.1 for macOS
+# AI Agent Handoff — Build RACoN Desktop 2.2.2 for macOS
 
-You have been given a self-contained macOS build folder for **RACoN Desktop 2.1** (Google
+You have been given a self-contained macOS build folder for **RACoN Desktop 2.2.2** (Google
 account sign-in + verified worker owner identity), a Tauri 2
 desktop app (React + TypeScript frontend, Rust shell) that bundles Node.js and the RACoN CLI
 core. Your job is to build and verify the macOS `.app` and `.dmg` on this Mac, then report
@@ -73,7 +73,7 @@ Useful fallbacks:
 - Script exits 0 and prints `Build complete.`
 - `app/src-tauri/resources/` contains `node`, `racon_bridge.mjs`, and `cli/*.mjs`.
 - App bundle exists at `app/src-tauri/target/release/bundle/macos/RACoN.app`.
-- DMG exists at `app/src-tauri/target/release/bundle/dmg/RACoN_2.1.1_*.dmg`.
+- DMG exists at `app/src-tauri/target/release/bundle/dmg/RACoN_2.2.2_*.dmg`.
 - Standalone binary exists at `app/src-tauri/target/release/racon-desktop`.
 
 ## Verification checklist (do these, capture outputs)

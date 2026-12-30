@@ -32,7 +32,7 @@ async function run(command, args, options = {}) {
 }
 
 function isTermux() {
-  if (process.platform !== 'linux') return false;
+  if (process.platform !== 'linux' && process.platform !== 'android') return false;
   if (process.env.TERMUX_VERSION) return true;
   const prefix = process.env.PREFIX || '';
   return prefix.includes('com.termux') || prefix.includes('/data/data/com.termux');
@@ -57,8 +57,9 @@ function paths() {
 
 function termuxLauncherScript() {
   const info = paths();
+  const shell = join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'bin', 'sh');
   return [
-    '#!/data/data/com.termux/files/usr/bin/sh',
+    `#!${shell}`,
     '# RACoN worker launcher (Termux: no systemd — wake-lock + nohup).',
     'command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock',
     `nohup "${info.node}" "${info.script}" worker --service >>"${info.log}" 2>&1 &`,
@@ -99,7 +100,7 @@ export async function installService() {
       message: `Installed startup launcher at ${info.startup}; worker starting hidden in the background.\nLog: ${info.log}`
     };
   }
-  if (process.platform === 'linux' && isTermux()) {
+  if (isTermux()) {
     writeFileSync(info.termuxLauncher, termuxLauncherScript(), { encoding: 'utf8', mode: 0o755 });
     await startService();
     return {
@@ -178,7 +179,7 @@ export async function uninstallService() {
     try { rmSync(info.vbs, { force: true }); } catch {}
     return { ok: true, message: 'Removed the startup launcher and stopped the worker.' };
   }
-  if (process.platform === 'linux' && isTermux()) {
+  if (isTermux()) {
     try { rmSync(info.termuxLauncher, { force: true }); } catch {}
     try { rmSync(info.termuxPid, { force: true }); } catch {}
     return { ok: true, message: 'Removed the Termux worker launcher and stopped the worker.' };
@@ -215,7 +216,7 @@ export async function startService() {
       return { ok: false, message: `Could not start the worker: ${error.message}` };
     }
   }
-  if (process.platform === 'linux' && isTermux()) {
+  if (isTermux()) {
     const info = paths();
     if (!existsSync(info.termuxLauncher)) {
       writeFileSync(info.termuxLauncher, termuxLauncherScript(), { encoding: 'utf8', mode: 0o755 });
@@ -244,7 +245,7 @@ export async function restartService() {
     await new Promise(resolve => setTimeout(resolve, 400));
     return startService();
   }
-  if (process.platform === 'linux' && isTermux()) {
+  if (isTermux()) {
     await stopService();
     await new Promise(resolve => setTimeout(resolve, 400));
     return startService();
@@ -276,7 +277,7 @@ export async function stopService() {
       ? { ok: true, message: 'Worker stopped.' }
       : { ok: true, message: 'Worker is not running.' };
   }
-  if (process.platform === 'linux' && isTermux()) {
+  if (isTermux()) {
     // The pid kill above already stopped the worker; release the wake-lock.
     await run('termux-wake-unlock', []);
     return { ok: true, message: worker.running ? 'Worker stopped.' : 'Worker is not running.' };
@@ -305,7 +306,7 @@ export async function serviceStatus() {
     detail = installed
       ? `startup folder launcher · ${running ? 'worker running' : 'worker stopped'}`
       : 'not installed';
-  } else if (platformName === 'linux' && isTermux()) {
+  } else if (isTermux()) {
     installed = existsSync(info.termuxLauncher);
     running = Boolean(worker.running);
     detail = installed

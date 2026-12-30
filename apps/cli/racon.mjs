@@ -45,8 +45,13 @@ import {
   setServingModels
 } from './worker.mjs';
 import { ensureLlamaRuntime } from './llama.mjs';
+import {
+  meshRuntimeStatus,
+  readMeshShareConfig,
+  saveMeshShareConfig
+} from './mesh.mjs';
 
-const help = `Usage: racon-cli [chat|ask|models|voice|worker|service|setup|login|logout] [prompt] [options]
+const help = `Usage: racon-cli [chat|ask|models|mesh|voice|worker|service|setup|login|logout] [prompt] [options]
 
   racon-cli                    Start the interactive agent UI
   racon-cli ask "Hello"        Stream one answer and exit (also accepts stdin)
@@ -65,6 +70,11 @@ const help = `Usage: racon-cli [chat|ask|models|voice|worker|service|setup|login
   racon-cli models import <path>
                                Import a local GGUF file and select it for serving
   racon-cli models remove <id> Delete an imported GGUF/voice model
+  racon-cli mesh status        Show local Mesh sharing, RPC runtime, head, and coordinator status
+  racon-cli mesh share on      Share this computer as a private mesh RPC worker
+  racon-cli mesh share off     Stop mesh sharing on this computer
+  racon-cli mesh nodes         List verified nodes owned by your account
+  racon-cli mesh clusters      List your mesh clusters
   racon-cli voice setup        Install the Python voice runtime (faster-whisper + NeuTTS)
   racon-cli voice status       Show voice runtime and downloaded voice model status
   racon-cli worker             Run this PC as a network worker
@@ -90,6 +100,9 @@ const help = `Usage: racon-cli [chat|ask|models|voice|worker|service|setup|login
   --coordinator URL            Coordinator URL for worker mode
   --join-code CODE             Enrollment code for worker mode
   --engine URL                 Inference engine URL for worker mode
+  --mesh-host HOST             Mesh RPC listen host (default: auto Tailscale/LAN address)
+  --mesh-port PORT             Mesh RPC port (default: 50052)
+  --mesh-threads N             rpc-server threads (default: 4)
   --status                     Print the worker status file as JSON
   -h, --help                   Show help
   -v, --version                Show version
@@ -1386,6 +1399,162 @@ async function runSetupCommand(values) {
   }
 }
 
+function readMeshHeadSummary(dataDir) {
+  try {
+    const path = join(dataDir, 'mesh-head.json');
+    if (!existsSync(path)) return null;
+    const raw = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+    if (!raw || typeof raw !== 'object') return null;
+    let alive = false;
+    if (raw.pid) {
+      try { process.kill(Number(raw.pid), 0); alive = true; } catch { alive = false; }
+    }
+    return {
+      alive,
+      pid: Number(raw.pid) || 0,
+      alias: String(raw.alias || ''),
+      port: Number(raw.port) || 0,
+      sessionId: String(raw.session_id || ''),
+      modelId: String(raw.model_id || '')
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readDesktopOwnerId(dataDir) {
+  try {
+    const path = join(dataDir, 'desktop-auth.json');
+    if (!existsSync(path)) return '';
+    const raw = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+    return String(raw?.user?.id || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+async function runMeshCommand(args, values) {
+  const action = String(args[0] || 'status').trim().toLowerCase();
+  const env = process.env;
+  const dataDir = resolveWorkerDataDir();
+  if (!['status', 'share', 'nodes', 'clusters'].includes(action)) {
+    throw new Error('Usage: racon-cli mesh [status|share on|off|nodes|clusters]');
+  }
+
+  if (action === 'share') {
+    const mode = String(args[1] || '').trim().toLowerCase();
+    if (mode !== 'on' && mode !== 'off') {
+      throw new Error('Usage: racon-cli mesh share on|off [--mesh-host HOST] [--mesh-port PORT] [--mesh-threads N]');
+    }
+    const enabled = mode === 'on';
+    if (enabled) {
+      const runtime = meshRuntimeStatus(env);
+      if (!runtime.rpcServer) {
+        stdout.write('RPC runtime not found — preparing built-in llama.cpp RPC runtime...\n');
+        const progress = formatProgress();
+        try {
+          await ensureLlamaRuntime(env, {
+            force: true,
+            onStatus: message => stdout.write(`${message}\n`),
+            onProgress: event => progress.update(event)
+          });
+        } finally {
+          progress.done();
+        }
+        const after = meshRuntimeStatus(env);
+        if (!after.rpcServer) {
+          throw new Error(after.reason || 'rpc-server/ggml-rpc-server is not available on this computer.');
+        }
+      }
+    }
+    const updates = { enabled };
+    if (values['mesh-host'] !== undefined) updates.host = values['mesh-host'];
+    if (values['mesh-port'] !== undefined) updates.port = Number(values['mesh-port']);
+    if (values['mesh-threads'] !== undefined) updates.threads = Number(values['mesh-threads']);
+    const config = saveMeshShareConfig(dataDir, updates, env);
+    if (enabled && (!config.enabled || config.error)) {
+      throw new Error(config.error || 'Invalid mesh share settings.');
+    }
+    const restarted = await restartWorkerIfInstalled();
+    if (enabled) {
+      stdout.write(`Mesh sharing enabled on ${config.endpoint} (host ${config.host}, port ${config.port}, threads ${config.threads}).\n`);
+    } else {
+      stdout.write('Mesh sharing disabled.\n');
+    }
+    if (restarted?.ok) stdout.write(`${restarted.message}\n`);
+    else if (!restarted) {
+      stdout.write('Worker service is not installed; start it with "racon-cli service install" or "racon-cli worker".\n');
+    }
+    return;
+  }
+
+  if (action === 'clusters' || action === 'nodes') {
+    const config = await connect(values, env, AbortSignal.timeout(8000));
+    if (action === 'clusters') {
+      const status = await apiJson(config, '/api/v1/mesh/status', { signal: AbortSignal.timeout(8000) });
+      if (!status.enabled) {
+        stdout.write('Mesh is disabled on the coordinator (RACON_MESH_ENABLED).\n');
+        return;
+      }
+      const owner = readDesktopOwnerId(dataDir);
+      const query = owner ? `?owner_user_id=${encodeURIComponent(owner)}` : '';
+      const payload = await apiJson(config, `/api/v1/mesh/clusters${query}`, { signal: AbortSignal.timeout(12000) });
+      const clusters = Array.isArray(payload?.clusters) ? payload.clusters : [];
+      if (!clusters.length) {
+        stdout.write('No mesh clusters.\n');
+        return;
+      }
+      for (const cluster of clusters) {
+        stdout.write(
+          `${safe(cluster.id)}  ${safe(cluster.name || '')}  model=${safe(cluster.model?.id || '')}  ` +
+          `layers=${cluster.model?.total_layers || '?'}  state=${safe(cluster.state || '')}\n`
+        );
+      }
+      return;
+    }
+    const owner = readDesktopOwnerId(dataDir);
+    const payload = await apiJson(config, '/api/v1/nodes', { signal: AbortSignal.timeout(10000) });
+    const nodes = (Array.isArray(payload) ? payload : [])
+      .filter(node => !owner || node?.owner?.user_id === owner)
+      .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id)));
+    if (!nodes.length) {
+      stdout.write('No owned nodes found for this account.\n');
+      return;
+    }
+    for (const node of nodes) {
+      const rpc = node.capabilities?.rpc_endpoint || '-';
+      stdout.write(
+        `${node.online ? 'online ' : 'offline'}  ${safe(node.id)}  ${safe(node.name || '')}  rpc=${safe(rpc)}\n`
+      );
+    }
+    return;
+  }
+
+  // status
+  const share = readMeshShareConfig(dataDir, env);
+  const runtime = meshRuntimeStatus(env);
+  const worker = await readWorkerStatus(dataDir).catch(() => ({ running: false, present: false }));
+  const head = readMeshHeadSummary(dataDir);
+  stdout.write(`Mesh sharing: ${share.enabled ? 'on' : 'off'}\n`);
+  stdout.write(`Endpoint: ${share.enabled ? share.endpoint : '-'}\n`);
+  stdout.write(`RPC server: ${runtime.rpcServer || '(not found)'}\n`);
+  stdout.write(`llama server: ${runtime.llamaServer || '(not found)'}\n`);
+  stdout.write(`Worker: ${worker.running ? 'running' : worker.present ? 'stopped' : 'not registered'}${worker.node_id ? ` · ${worker.node_id}` : ''}\n`);
+  stdout.write(`Worker mesh: ${worker.mesh?.running ? `listening on ${worker.mesh.endpoint}` : worker.mesh?.error || 'not running'}\n`);
+  stdout.write(
+    head
+      ? `Mesh head: ${head.alive ? 'running' : 'stopped'}${head.alias ? ` · ${head.alias}` : ''}${head.port ? ` · 127.0.0.1:${head.port}` : ''}${head.sessionId ? ` · ${head.sessionId}` : ''}\n`
+      : 'Mesh head: not running\n'
+  );
+  try {
+    const config = await connect(values, env, AbortSignal.timeout(6000));
+    const status = await apiJson(config, '/api/v1/mesh/status', { signal: AbortSignal.timeout(8000) });
+    stdout.write(`Coordinator: ${status.enabled ? 'enabled' : 'disabled'} (${config.base})\n`);
+  } catch (error) {
+    stdout.write(`Coordinator: ${safe(error.message)}\n`);
+  }
+}
+
 async function runServiceCommand(action) {
   if (action === 'status') {
     stdout.write(`${JSON.stringify(await serviceStatus(), null, 2)}\n`);
@@ -1420,6 +1589,7 @@ async function main() {
     plain: { type: 'boolean' }, 'no-tui': { type: 'boolean' },
     tui: { type: 'boolean' }, ascii: { type: 'boolean' },
     coordinator: { type: 'string' }, 'join-code': { type: 'string' }, engine: { type: 'string' },
+    'mesh-host': { type: 'string' }, 'mesh-port': { type: 'string' }, 'mesh-threads': { type: 'string' },
     status: { type: 'boolean' }, service: { type: 'boolean' },
     'allow-http': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' }
@@ -1427,7 +1597,7 @@ async function main() {
   if (values.help) { stdout.write(help); return; }
   if (values.version) { stdout.write(`${pkg.version}\n`); return; }
   const [command = stdin.isTTY ? 'chat' : 'ask', ...args] = positionals;
-  if (!['chat', 'ask', 'models', 'voice', 'worker', 'service', 'setup', 'login', 'logout'].includes(command)) {
+  if (!['chat', 'ask', 'models', 'mesh', 'voice', 'worker', 'service', 'setup', 'login', 'logout'].includes(command)) {
     throw new Error('Invalid command. Run racon-cli --help.');
   }
   if ((command === 'chat' || command === 'worker' || command === 'setup' || command === 'login' || command === 'logout') && args.length) {
@@ -1451,6 +1621,10 @@ async function main() {
       throw new Error('Usage: racon-cli models [catalog|pull <id>|serving|serve <id>|list-local|import <path>|remove <id>]');
     }
     await runModelsCommand(action, values, rest);
+    return;
+  }
+  if (command === 'mesh') {
+    await runMeshCommand(args, values);
     return;
   }
   if (command === 'voice') {

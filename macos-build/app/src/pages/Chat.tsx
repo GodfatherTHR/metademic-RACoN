@@ -8,6 +8,8 @@ interface ChatProps {
   connection: ConnectionInfo;
   notify: Notify;
   onOpenSettings: () => void;
+  preferredModel?: string;
+  modelRequestSeq?: number;
 }
 
 interface PlanTask {
@@ -76,7 +78,13 @@ const SUGGESTIONS = [
   "Help me design a small distributed workflow"
 ];
 
-export function Chat({ connection, notify, onOpenSettings }: ChatProps) {
+export function Chat({
+  connection,
+  notify,
+  onOpenSettings,
+  preferredModel,
+  modelRequestSeq
+}: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [model, setModel] = useState<string>(() => {
@@ -123,6 +131,13 @@ export function Chat({ connection, notify, onOpenSettings }: ChatProps) {
     void refreshModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection.connected, connection.base]);
+
+  useEffect(() => {
+    if (!modelRequestSeq || !preferredModel) return;
+    updateModel(preferredModel);
+    void refreshModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelRequestSeq]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });

@@ -35,6 +35,7 @@ const CORE_FILES = [
   'worker-service.mjs',
   'voice.mjs',
   'llama.mjs',
+  'mesh.mjs',
   'service.mjs'
 ];
 const EXTRA_FILES = ['scripts/voice_runtime.py'];

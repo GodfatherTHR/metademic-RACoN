@@ -47,7 +47,13 @@
     ttsCache: new Map(),
     ttsPending: new Map(),
     authMode: "login",
-    googleAuthEnabled: false
+    googleAuthEnabled: false,
+    sharedToken: "",
+    sharedView: false,
+    sharedOwner: "",
+    sharedData: null,
+    shareConversationId: "",
+    shareData: null
   };
 
   var el = {
@@ -109,6 +115,23 @@
     tabSignup: document.getElementById("tab-signup"),
     googleAuth: document.getElementById("google-auth"),
     authDivider: document.getElementById("auth-divider"),
+    shareChat: document.getElementById("share-chat"),
+    sharedBanner: document.getElementById("shared-banner"),
+    sharedBannerTitle: document.getElementById("shared-banner-title"),
+    sharedBannerDetail: document.getElementById("shared-banner-detail"),
+    sharedCopyBtn: document.getElementById("shared-copy-btn"),
+    shareModal: document.getElementById("share-modal"),
+    shareClose: document.getElementById("share-close"),
+    shareCurrent: document.getElementById("share-current"),
+    shareUrl: document.getElementById("share-url"),
+    shareCopy: document.getElementById("share-copy"),
+    shareMeta: document.getElementById("share-meta"),
+    shareForm: document.getElementById("share-form"),
+    shareEmail: document.getElementById("share-email"),
+    shareError: document.getElementById("share-error"),
+    shareSubmit: document.getElementById("share-submit"),
+    shareRegenerate: document.getElementById("share-regenerate"),
+    shareRevoke: document.getElementById("share-revoke"),
     toast: document.getElementById("toast")
   };
 
@@ -389,8 +412,229 @@
     );
   }
 
+  function preparePartialMath(expression) {
+    var text = String(expression || "").trim();
+    if (!text) return "";
+    // Drop an unfinished trailing command or escape so KaTeX does not flash errors.
+    text = text.replace(/(^|[^\\])\\[A-Za-z]*$/, "$1");
+    text = text.replace(/[\^_&]$/, "");
+    // Auto-close pending braces and \left ... environments while streaming.
+    var depth = 0;
+    for (var index = 0; index < text.length; index += 1) {
+      var char = text[index];
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (char === "{") depth += 1;
+      else if (char === "}" && depth > 0) depth -= 1;
+    }
+    for (var missing = 0; missing < depth; missing += 1) text += "}";
+    var leftCount = (text.match(/\\left\b/g) || []).length;
+    var rightCount = (text.match(/\\right\b/g) || []).length;
+    for (var side = rightCount; side < leftCount; side += 1) text += "\\right.";
+    return text.trim();
+  }
+
+  function renderKatex(expression, display, partial) {
+    var source = partial ? preparePartialMath(expression) : expression;
+    if (partial && !source) return "";
+    var katex = window.katex;
+    if (katex && typeof katex.renderToString === "function") {
+      try {
+        return katex.renderToString(source, {
+          displayMode: !!display,
+          throwOnError: false,
+          strict: "ignore",
+          trust: false,
+          errorColor: partial ? "inherit" : "#f07575"
+        });
+      } catch (err) {
+        /* fall through to readable plain fallback */
+      }
+    }
+    return '<code class="math-fallback">' + escapeHtml(source) + "</code>";
+  }
+
+  function findInlineMathEnd(text, start) {
+    var lineEnd = text.indexOf("\n", start + 1);
+    if (lineEnd === -1) lineEnd = text.length;
+    for (var index = start + 1; index < lineEnd; index += 1) {
+      if (text[index] === "\\") {
+        index += 1;
+        continue;
+      }
+      if (text[index] !== "$") continue;
+      if (index === start + 1) return -1;
+      var next = text[index + 1] || "";
+      if (/[0-9A-Za-z]/.test(next)) continue;
+      if (next === "$") continue;
+      var expression = text.slice(start + 1, index);
+      var trimmed = expression.trim();
+      if (!trimmed) continue;
+      // Avoid treating currency like "$100 every month ... $5" as math, while
+      // still accepting spaced inline math such as "$ P $" / "$ FV = ... $".
+      if (/^[\d\s]/.test(expression) && !/[\\^_=+\-*/<>]/.test(expression)) {
+        if (!/^[A-Za-z](?:_[A-Za-z0-9]+)?$/.test(trimmed)) continue;
+      }
+      return index;
+    }
+    return -1;
+  }
+
+  function protectMath(source, streaming) {
+    var text = String(source == null ? "" : source);
+    var expressions = [];
+    function add(expression, display, partial) {
+      expressions.push({ expression: expression, display: !!display, partial: !!partial });
+      return "@@RACONMATH" + (expressions.length - 1) + "@@";
+    }
+    function processChunk(chunk, allowUnclosed) {
+      var out = "";
+      var index = 0;
+      while (index < chunk.length) {
+        var char = chunk[index];
+        if (char === "`") {
+          var ticks = /^`+/.exec(chunk.slice(index));
+          var run = ticks ? ticks[0] : "`";
+          var close = chunk.indexOf(run, index + run.length);
+          if (close !== -1) {
+            out += chunk.slice(index, close + run.length);
+            index = close + run.length;
+            continue;
+          }
+        }
+        if (char === "\\") {
+          if (chunk.slice(index, index + 2) === "\\[") {
+            var displayEnd = chunk.indexOf("\\]", index + 2);
+            if (displayEnd !== -1 && chunk.slice(index + 2, displayEnd).trim()) {
+              out += add(chunk.slice(index + 2, displayEnd), true);
+              index = displayEnd + 2;
+              continue;
+            }
+            var openDisplay = chunk.slice(index + 2);
+            if (allowUnclosed && openDisplay.trim()) {
+              out += add(openDisplay, true, true);
+              index = chunk.length;
+              continue;
+            }
+          }
+          if (chunk.slice(index, index + 2) === "\\(") {
+            var inlineEnd = chunk.indexOf("\\)", index + 2);
+            if (inlineEnd !== -1 && chunk.slice(index + 2, inlineEnd).trim()) {
+              out += add(chunk.slice(index + 2, inlineEnd), false);
+              index = inlineEnd + 2;
+              continue;
+            }
+            var openInline = chunk.slice(index + 2);
+            if (allowUnclosed && openInline.trim()) {
+              out += add(openInline, false, true);
+              index = chunk.length;
+              continue;
+            }
+          }
+          out += chunk.slice(index, Math.min(index + 2, chunk.length));
+          index += index + 1 < chunk.length ? 2 : 1;
+          continue;
+        }
+        if (chunk.slice(index, index + 2) === "$$") {
+          var doubleEnd = chunk.indexOf("$$", index + 2);
+          if (doubleEnd !== -1 && chunk.slice(index + 2, doubleEnd).trim()) {
+            out += add(chunk.slice(index + 2, doubleEnd), true);
+            index = doubleEnd + 2;
+            continue;
+          }
+          var openBlock = chunk.slice(index + 2);
+          if (allowUnclosed && openBlock.trim()) {
+            out += add(openBlock, true, true);
+            index = chunk.length;
+            continue;
+          }
+        }
+        if (char === "$") {
+          var dollarEnd = findInlineMathEnd(chunk, index);
+          if (dollarEnd !== -1) {
+            out += add(chunk.slice(index + 1, dollarEnd), false);
+            index = dollarEnd + 1;
+            continue;
+          }
+          if (allowUnclosed) {
+            var lineEnd = chunk.indexOf("\n", index + 1);
+            if (lineEnd === -1) lineEnd = chunk.length;
+            var partialExpr = chunk.slice(index + 1, lineEnd);
+            var partialTrimmed = partialExpr.trim();
+            // Avoid turning currency like "$100" into math while streaming.
+            if (partialTrimmed && !/^\d/.test(partialTrimmed)) {
+              out += add(partialExpr, false, true);
+              index = lineEnd;
+              continue;
+            }
+          }
+        }
+        out += char;
+        index += 1;
+      }
+      return out;
+    }
+
+    var lines = text.split("\n");
+    var outLines = [];
+    var buffer = [];
+    var inFence = false;
+    function flush(allowUnclosed) {
+      if (!buffer.length) return;
+      outLines.push(processChunk(buffer.join("\n"), Boolean(streaming && allowUnclosed)));
+      buffer = [];
+    }
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+      var line = lines[lineIndex];
+      if (/^```/.test(line)) {
+        if (!inFence) flush(false);
+        inFence = !inFence;
+        outLines.push(line);
+      } else if (inFence) {
+        outLines.push(line);
+      } else {
+        buffer.push(line);
+      }
+    }
+    flush(!inFence);
+    return { text: outLines.join("\n"), expressions: expressions };
+  }
+
+  function restoreMath(html, expressions) {
+    if (!expressions.length) return html;
+    return html.replace(/@@RACONMATH(\d+)@@/g, function (match, rawIndex) {
+      var entry = expressions[Number(rawIndex)];
+      if (!entry) return match;
+      return renderKatex(entry.expression, entry.display, entry.partial);
+    });
+  }
+
   function renderMarkdown(source) {
-    var lines = stripThinking(source).replace(/\r\n/g, "\n").split("\n");
+    var protectedMath = protectMath(stripThinking(source), false);
+    return restoreMath(
+      renderMarkdownCore(protectedMath.text),
+      protectedMath.expressions
+    );
+  }
+
+  function renderStreamingMarkdown(source) {
+    var protectedMath = protectMath(stripThinking(source), true);
+    return restoreMath(
+      renderMarkdownCore(protectedMath.text),
+      protectedMath.expressions
+    );
+  }
+
+  function renderPlainTextWithMath(source) {
+    var protectedMath = protectMath(String(source == null ? "" : source));
+    var html = escapeHtml(protectedMath.text).replace(/\n/g, "<br>");
+    return restoreMath(html, protectedMath.expressions);
+  }
+
+  function renderMarkdownCore(source) {
+    var lines = source.replace(/\r\n/g, "\n").split("\n");
     var html = "";
     var i = 0;
 
@@ -416,6 +660,13 @@
         continue;
       }
 
+      var mathOnly = line.trim().match(/^@@RACONMATH(\d+)@@$/);
+      if (mathOnly) {
+        html += '<div class="math-block">' + line.trim() + "</div>";
+        i += 1;
+        continue;
+      }
+
       var heading = line.match(/^(#{1,4})\s+(.*)$/);
       if (heading) {
         var level = heading[1].length;
@@ -436,7 +687,7 @@
           quote.push(lines[i].replace(/^>\s?/, ""));
           i += 1;
         }
-        html += "<blockquote>" + renderMarkdown(quote.join("\n")) + "</blockquote>";
+        html += "<blockquote>" + renderMarkdownCore(quote.join("\n")) + "</blockquote>";
         continue;
       }
 
@@ -565,7 +816,11 @@
       avatar.appendChild(mark);
     } else {
       avatar.textContent = initials(
-        state.user ? state.user.display_name || state.user.email : "You"
+        state.sharedView
+          ? state.sharedOwner || "Shared"
+          : state.user
+            ? state.user.display_name || state.user.email
+            : "You"
       );
     }
     avatar.setAttribute("aria-hidden", "true");
@@ -573,7 +828,7 @@
     var bubble = make("div", "bubble");
     var body = make("div", "msg-body");
     if (role === "user") {
-      body.textContent = message.content || "";
+      body.innerHTML = renderPlainTextWithMath(message.content || "");
     } else {
       body.innerHTML = renderMarkdown(message.content || "");
     }
@@ -685,11 +940,19 @@
     wrap.appendChild(starters);
     el.inner.appendChild(wrap);
     el.convTitle.textContent = "New chat";
+    updateShareButton();
   }
 
   function renderMessages(messages) {
     el.inner.innerHTML = "";
     if (!messages.length) {
+      if (state.sharedView) {
+        renderSharedMessage(
+          (el.convTitle.textContent || "Shared chat"),
+          "This shared chat has no messages."
+        );
+        return;
+      }
       renderEmpty();
       return;
     }
@@ -727,6 +990,7 @@
       row.appendChild(del);
       el.convList.appendChild(row);
     });
+    updateShareButton();
   }
 
   function renderNetwork() {
@@ -998,6 +1262,7 @@
       el.convTitle.textContent = (data.conversation && data.conversation.title) || "Chat";
       renderMessages(data.messages || []);
       renderConversations();
+      updateShareButton();
     } catch (err) {
       toast(err.message);
     }
@@ -1024,6 +1289,7 @@
     state.activeId = null;
     renderEmpty();
     renderConversations();
+    updateShareButton();
     el.input.focus();
   }
 
@@ -1131,7 +1397,7 @@
       frame = null;
       if (!dirty) return;
       dirty = false;
-      body.innerHTML = renderMarkdown(pending.content);
+      body.innerHTML = renderStreamingMarkdown(pending.content);
       rendered = true;
       row.classList.remove("is-thinking");
       row.classList.add("has-answer");
@@ -1274,7 +1540,11 @@
       // and must never be mistaken for an empty answer.
       paint();
       var finalText = (pending.content || "").trim();
-      if (!finalText) {
+      if (finalText) {
+        // Switch from optimistic streaming math to strict final rendering so the
+        // message matches what a reload will render.
+        body.innerHTML = renderMarkdown(pending.content);
+      } else {
         body.innerHTML = "";
         body.appendChild(loadingFailure());
       }
@@ -1371,7 +1641,14 @@
 
   function applyGoogleAuth(enabled) {
     state.googleAuthEnabled = !!enabled;
-    if (el.googleAuth) el.googleAuth.hidden = !enabled;
+    if (el.googleAuth) {
+      el.googleAuth.hidden = !enabled;
+      var href = "/chat/api/auth/google/start";
+      if (state.sharedToken) {
+        href += "?next=" + encodeURIComponent(window.location.pathname);
+      }
+      el.googleAuth.href = href;
+    }
     if (el.authDivider) el.authDivider.hidden = !enabled;
   }
 
@@ -1428,6 +1705,11 @@
       closeAuth();
       renderAccount();
       renderAllowance();
+      if (state.sharedToken) {
+        await loadSharedView(state.sharedToken);
+        toast("Signed in.");
+        return;
+      }
       el.input.disabled = false;
       el.input.placeholder = "Ask RACoN anything…";
       await loadConversations();
@@ -1509,6 +1791,278 @@
 
   /* -------------------------------------------------------------- startup */
 
+  function sharedTokenFromLocation() {
+    var match = /^\/chat\/shared\/([^/?#]+)/.exec(window.location.pathname || "");
+    if (!match) return "";
+    try {
+      return decodeURIComponent(match[1]);
+    } catch (err) {
+      return match[1];
+    }
+  }
+
+  function updateShareButton() {
+    if (!el.shareChat) return;
+    el.shareChat.hidden = !(state.activeId && !state.sharedView);
+  }
+
+  function renderSharedMessage(title, detail) {
+    el.inner.innerHTML = "";
+    var wrap = make("div", "empty");
+    wrap.appendChild(make("h2", null, title));
+    if (detail) wrap.appendChild(make("p", null, detail));
+    el.inner.appendChild(wrap);
+  }
+
+  async function loadSharedView(token) {
+    state.sharedToken = token;
+    state.sharedView = true;
+    if (el.app) el.app.classList.add("is-shared-view");
+    if (el.sharedBanner) el.sharedBanner.hidden = false;
+    if (el.shareChat) el.shareChat.hidden = true;
+    if (el.sharedCopyBtn) el.sharedCopyBtn.hidden = true;
+    if (el.sharedBannerTitle) el.sharedBannerTitle.textContent = "Shared chat";
+    if (el.sharedBannerDetail) el.sharedBannerDetail.textContent = "";
+    el.convTitle.textContent = "Shared chat";
+    try {
+      var data = await api("/chat/api/shared/" + encodeURIComponent(token));
+      state.sharedData = data;
+      state.sharedOwner = (data.share && data.share.shared_by) || "RACoN user";
+      el.convTitle.textContent = (data.share && data.share.title) || "Shared chat";
+      if (el.sharedBannerTitle) el.sharedBannerTitle.textContent = "Shared chat · read-only";
+      if (el.sharedBannerDetail) {
+        var bits = ["Shared by " + state.sharedOwner];
+        if (data.share && data.share.recipient_email) {
+          bits.push("only " + data.share.recipient_email);
+        }
+        if (data.viewer_is_owner) bits.push("your share link");
+        el.sharedBannerDetail.textContent = bits.join(" · ");
+      }
+      if (el.sharedCopyBtn) el.sharedCopyBtn.hidden = false;
+      renderMessages(data.messages || []);
+      updateShareButton();
+    } catch (err) {
+      state.sharedData = null;
+      state.sharedOwner = "";
+      if (err && (err.status === 401 || err.code === "login_required")) {
+        if (el.sharedBannerTitle) el.sharedBannerTitle.textContent = "Shared chat";
+        if (el.sharedBannerDetail) el.sharedBannerDetail.textContent = "Sign in to view";
+        renderSharedMessage(
+          "Sign in to view this shared chat.",
+          "Only signed-in RACoN users can open shared threads."
+        );
+        openAuth("login", "Sign in to view this shared chat.");
+      } else {
+        if (el.sharedBannerTitle) el.sharedBannerTitle.textContent = "Shared chat unavailable";
+        if (el.sharedBannerDetail) el.sharedBannerDetail.textContent = "";
+        renderSharedMessage(
+          (err && err.message) || "This shared chat could not be loaded.",
+          "Ask the owner for a new link if the share was revoked."
+        );
+      }
+    }
+  }
+
+  async function loadOwnChats() {
+    state.activeId = null;
+    state.sharedView = false;
+    state.sharedToken = "";
+    state.sharedData = null;
+    window.location.href = "/chat";
+  }
+
+  async function copySharedThread() {
+    if (!state.sharedToken) return;
+    if (el.sharedCopyBtn) el.sharedCopyBtn.disabled = true;
+    try {
+      var data = await api(
+        "/chat/api/shared/" + encodeURIComponent(state.sharedToken) + "/copy",
+        { method: "POST" }
+      );
+      var count = Number(data.messages_copied || 0);
+      toast(
+        "Saved to your chats" +
+        (count ? " (" + count + " message" + (count === 1 ? "" : "s") + ")" : "")
+      );
+    } catch (err) {
+      if (err && (err.status === 401 || err.code === "login_required")) {
+        openAuth("login", "Sign in to save this shared chat.");
+      } else {
+        toast((err && err.message) || "Could not save the shared chat.");
+      }
+    } finally {
+      if (el.sharedCopyBtn) el.sharedCopyBtn.disabled = false;
+    }
+  }
+
+  function closeShare() {
+    if (!el.shareModal) return;
+    el.shareModal.hidden = true;
+    if (el.shareError) el.shareError.hidden = true;
+    state.shareConversationId = "";
+    state.shareData = null;
+  }
+
+  function renderShareState(share) {
+    state.shareData = share || null;
+    if (!share) {
+      if (el.shareCurrent) el.shareCurrent.hidden = true;
+      if (el.shareEmail) el.shareEmail.value = "";
+      if (el.shareSubmit) el.shareSubmit.textContent = "Create share link";
+      if (el.shareRegenerate) el.shareRegenerate.hidden = true;
+      if (el.shareRevoke) el.shareRevoke.hidden = true;
+      return;
+    }
+    if (el.shareCurrent) el.shareCurrent.hidden = false;
+    if (el.shareUrl) el.shareUrl.value = share.url || "";
+    if (el.shareEmail) el.shareEmail.value = share.recipient_email || "";
+    if (el.shareSubmit) el.shareSubmit.textContent = "Update share";
+    if (el.shareRegenerate) el.shareRegenerate.hidden = false;
+    if (el.shareRevoke) el.shareRevoke.hidden = false;
+    if (el.shareMeta) {
+      var bits = [];
+      bits.push(
+        share.recipient_email
+          ? "Only " + share.recipient_email + " can open it"
+          : "Any signed-in RACoN user with the link"
+      );
+      if (share.view_count) {
+        bits.push(share.view_count + " view" + (share.view_count === 1 ? "" : "s"));
+      }
+      if (share.updated_at) {
+        bits.push("Updated " + new Date(share.updated_at).toLocaleString());
+      }
+      el.shareMeta.textContent = bits.join(" · ");
+    }
+  }
+
+  async function openShare() {
+    if (state.sharedView) return;
+    if (!state.activeId) {
+      toast("Open a chat to share it.");
+      return;
+    }
+    if (!state.user) {
+      openAuth("login", "Sign in to share a chat thread.");
+      return;
+    }
+    if (!el.shareModal) return;
+    state.shareConversationId = state.activeId;
+    el.shareModal.hidden = false;
+    if (el.shareError) el.shareError.hidden = true;
+    if (el.shareEmail) el.shareEmail.value = "";
+    if (el.shareCurrent) el.shareCurrent.hidden = true;
+    if (el.shareSubmit) el.shareSubmit.disabled = true;
+    try {
+      var data = await api(
+        "/chat/api/conversations/" + encodeURIComponent(state.shareConversationId) + "/share"
+      );
+      renderShareState(data.share || null);
+    } catch (err) {
+      if (err && (err.status === 401 || err.code === "login_required")) {
+        closeShare();
+        openAuth("login", "Sign in to share a chat thread.");
+      } else if (el.shareError) {
+        el.shareError.textContent = (err && err.message) || "Could not open sharing.";
+        el.shareError.hidden = false;
+      }
+    } finally {
+      if (el.shareSubmit) el.shareSubmit.disabled = false;
+    }
+  }
+
+  async function submitShare(event) {
+    event.preventDefault();
+    if (!state.shareConversationId || !el.shareForm) return;
+    if (el.shareError) el.shareError.hidden = true;
+    if (el.shareSubmit) el.shareSubmit.disabled = true;
+    var email = el.shareEmail ? el.shareEmail.value.trim() : "";
+    try {
+      var data = await api(
+        "/chat/api/conversations/" + encodeURIComponent(state.shareConversationId) + "/share",
+        {
+          method: "POST",
+          body: JSON.stringify({ recipient_email: email || null })
+        }
+      );
+      renderShareState(data.share);
+      toast("Share link ready");
+    } catch (err) {
+      if (err && (err.status === 401 || err.code === "login_required")) {
+        closeShare();
+        openAuth("login", "Sign in to share a chat thread.");
+      } else if (el.shareError) {
+        el.shareError.textContent = (err && err.message) || "Could not share this chat.";
+        el.shareError.hidden = false;
+      }
+    } finally {
+      if (el.shareSubmit) el.shareSubmit.disabled = false;
+    }
+  }
+
+  async function regenerateShare() {
+    if (!state.shareConversationId) return;
+    if (el.shareError) el.shareError.hidden = true;
+    if (el.shareRegenerate) el.shareRegenerate.disabled = true;
+    var email = el.shareEmail ? el.shareEmail.value.trim() : "";
+    try {
+      var data = await api(
+        "/chat/api/conversations/" + encodeURIComponent(state.shareConversationId) + "/share",
+        {
+          method: "POST",
+          body: JSON.stringify({ recipient_email: email || null, rotate: true })
+        }
+      );
+      renderShareState(data.share);
+      toast("New share link generated; the previous link was revoked.");
+    } catch (err) {
+      if (el.shareError) {
+        el.shareError.textContent = (err && err.message) || "Could not regenerate the link.";
+        el.shareError.hidden = false;
+      }
+    } finally {
+      if (el.shareRegenerate) el.shareRegenerate.disabled = false;
+    }
+  }
+
+  async function revokeShare() {
+    if (!state.shareConversationId) return;
+    if (el.shareError) el.shareError.hidden = true;
+    if (el.shareRevoke) el.shareRevoke.disabled = true;
+    try {
+      await api(
+        "/chat/api/conversations/" + encodeURIComponent(state.shareConversationId) + "/share",
+        { method: "DELETE" }
+      );
+      renderShareState(null);
+      toast("Share link revoked.");
+    } catch (err) {
+      if (el.shareError) {
+        el.shareError.textContent = (err && err.message) || "Could not revoke the link.";
+        el.shareError.hidden = false;
+      }
+    } finally {
+      if (el.shareRevoke) el.shareRevoke.disabled = false;
+    }
+  }
+
+  function copyShareLink() {
+    if (!el.shareUrl) return;
+    var url = el.shareUrl.value || "";
+    if (!url) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () {
+        toast("Share link copied");
+      }, function () {
+        copyTextFallback(url);
+        toast("Share link copied");
+      });
+    } else {
+      copyTextFallback(url);
+      toast("Share link copied");
+    }
+  }
+
   async function bootstrap() {
     try {
       var data = await api("/chat/api/bootstrap");
@@ -1526,9 +2080,14 @@
     renderNetwork();
     renderAccount();
     renderAllowance();
+    if (state.sharedToken) {
+      await loadSharedView(state.sharedToken);
+      return;
+    }
     await loadVoiceStatus();
     await loadConversations();
     if (!state.activeId) renderEmpty();
+    updateShareButton();
   }
 
   /* ---------------------------------------------------------------- wiring */
@@ -2400,9 +2959,25 @@
   });
 
   el.newChat.addEventListener("click", function () {
+    if (state.sharedView) {
+      loadOwnChats();
+      return;
+    }
     startNewChat();
     closeDrawer();
   });
+  if (el.shareChat) el.shareChat.addEventListener("click", openShare);
+  if (el.shareClose) el.shareClose.addEventListener("click", closeShare);
+  if (el.shareModal) {
+    el.shareModal.addEventListener("click", function (event) {
+      if (event.target === el.shareModal) closeShare();
+    });
+  }
+  if (el.shareForm) el.shareForm.addEventListener("submit", submitShare);
+  if (el.shareCopy) el.shareCopy.addEventListener("click", copyShareLink);
+  if (el.shareRegenerate) el.shareRegenerate.addEventListener("click", regenerateShare);
+  if (el.shareRevoke) el.shareRevoke.addEventListener("click", revokeShare);
+  if (el.sharedCopyBtn) el.sharedCopyBtn.addEventListener("click", copySharedThread);
   el.sidebarOpen.addEventListener("click", toggleSidebar);
   el.sidebarClose.addEventListener("click", closeDrawer);
   el.scrim.addEventListener("click", closeDrawer);
@@ -2441,6 +3016,7 @@
     if (event.key === "Escape") {
       if (!el.modal.hidden) closeAuth();
       if (el.memoryModal && !el.memoryModal.hidden) closeMemory();
+      if (el.shareModal && !el.shareModal.hidden) closeShare();
       closeDrawer();
     }
   });
@@ -2458,6 +3034,8 @@
   window.addEventListener("focus", refreshNetwork);
 
   syncSidebarAttributes();
+  state.sharedToken = sharedTokenFromLocation();
+  state.sharedView = Boolean(state.sharedToken);
   handleAuthErrorFromUrl();
   bootstrap();
 })();

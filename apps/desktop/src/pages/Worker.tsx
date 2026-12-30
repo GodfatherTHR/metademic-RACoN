@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowRight, Play, Power, RotateCcw, Square, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Play, Power, RotateCcw, Square, Trash2, Waypoints } from "lucide-react";
 import type { BootstrapData, Notify, Page } from "../types";
 import { serviceAction } from "../api";
 import { formatTimestamp } from "../api";
@@ -136,6 +136,9 @@ export function Worker({ data, refresh, notify, navigate }: WorkerProps) {
             <DataRow label="Ollama models" value={String(data.worker.ollamaModels.length)} mono />
           </div>
           <div className="panel__footer">
+            <Button size="sm" variant="primary" icon={<Waypoints size={14} />} onClick={() => navigate("mesh")}>
+              Share this PC / Mesh
+            </Button>
             <Button size="sm" variant="ghost" icon={<ArrowRight size={14} />} onClick={() => navigate("models")}>
               Change serving selection
             </Button>

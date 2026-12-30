@@ -27,6 +27,7 @@ from .routes_distributed import router as distributed_router
 from .routes_jobs import router as jobs_router
 from .routes_logs import router as logs_router
 from .routes_metrics import router as metrics_router
+from .routes_mesh import router as mesh_router
 from .routes_models import router as models_router
 from .routes_nodes import router as nodes_router
 from .routes_scheduler import router as scheduler_router
@@ -608,6 +609,7 @@ def create_app() -> FastAPI:
     app.include_router(keys_router)
     app.include_router(metrics_router)
     app.include_router(distributed_router)
+    app.include_router(mesh_router)
 
     # Unknown API routes must answer with a JSON 404, never the SPA catch-all's
     # "Method Not Allowed". Clients that guess a path get an actionable error that

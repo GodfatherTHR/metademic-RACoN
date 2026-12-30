@@ -476,6 +476,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         "racon-task",
         "racon-agent",
         "mesh",
+        "racon-mesh",
     } or (
         requested_lower.startswith("racon-single:")
         or requested_lower.startswith("racon-task:")

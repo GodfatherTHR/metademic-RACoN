@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,6 +47,61 @@ async function run(args, env, input = '') {
   const [status] = await once(child, 'close');
   return { status, stdout, stderr };
 }
+
+test('mesh CLI status and share on/off manage private RPC sharing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'racon-cli-mesh-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dataDir = join(dir, 'data');
+  const xdg = join(dir, 'xdg');
+  const binDir = join(dir, 'llama');
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(xdg, { recursive: true });
+  await mkdir(binDir, { recursive: true });
+  const fakeServer = join(binDir, 'llama-server');
+  const fakeRpc = join(binDir, 'ggml-rpc-server');
+  await writeFile(fakeServer, '#!/bin/sh\nexit 0\n');
+  await writeFile(fakeRpc, '#!/bin/sh\nexit 0\n');
+  await chmod(fakeServer, 0o755);
+  await chmod(fakeRpc, 0o755);
+  const env = {
+    ...process.env,
+    HOME: dir,
+    XDG_DATA_HOME: xdg,
+    RACON_DATA_DIR: dataDir,
+    RACON_LLAMA_SERVER: fakeServer,
+    RACON_RPC_SERVER: '',
+    RACON_MESH_ENABLED: '',
+    PATH: ''
+  };
+
+  const version = await run(['--version'], env);
+  assert.equal(version.status, 0);
+  assert.equal(version.stdout.trim(), JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8')).version);
+
+  const enabled = await run(
+    ['mesh', 'share', 'on', '--mesh-host', '100.64.0.2', '--mesh-port', '50061', '--mesh-threads', '6'],
+    env
+  );
+  assert.equal(enabled.status, 0, enabled.stderr);
+  assert.match(enabled.stdout, /Mesh sharing enabled on 100\.64\.0\.2:50061/);
+  const saved = JSON.parse(await readFile(join(dataDir, 'mesh.json'), 'utf8'));
+  assert.deepEqual(saved, { enabled: true, host: '100.64.0.2', port: 50061, threads: 6 });
+
+  const status = await run(['mesh', 'status'], env);
+  assert.equal(status.status, 0, status.stderr);
+  assert.match(status.stdout, /Mesh sharing: on/);
+  assert.match(status.stdout, /Endpoint: 100\.64\.0\.2:50061/);
+  assert.match(status.stdout, /RPC server: .*ggml-rpc-server/);
+
+  const disabled = await run(['mesh', 'share', 'off'], env);
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.match(disabled.stdout, /Mesh sharing disabled\./);
+  assert.equal(JSON.parse(await readFile(join(dataDir, 'mesh.json'), 'utf8')).enabled, false);
+
+  const bad = await run(['mesh', 'share', 'bogus'], env);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Usage: racon-cli mesh share on\|off/);
+});
 
 test('network chat accepts stdin and streams only answer text to stdout', async t => {
   const { dir, url, calls } = await fixture(t);

@@ -218,6 +218,127 @@ test('worker enrolls, heartbeats, claims and reports a signed task', async t => 
   assert.equal(canonical.toString('utf8'), '{"expiry":7.0}');
 });
 
+test('worker advertises mesh head model and proxies public chat tasks to it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'racon-worker-mesh-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const coordinator = coordinatorKeypair();
+  const seen = { enroll: [], heartbeat: [], progress: [], report: null };
+  const nodeId = 'node-mesh-head';
+
+  const meshHead = createServer(async (req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"status":"ok"}');
+      return;
+    }
+    if (req.url === '/v1/chat/completions') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const payload = JSON.parse(body);
+      assert.equal(req.headers.authorization, 'Bearer mesh-head-key');
+      assert.equal(payload.model, 'racon-mesh');
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"MESH_"},"finish_reason":null}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"reported":true}}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    res.writeHead(404).end();
+  }).listen(0, '127.0.0.1');
+  t.after(() => { meshHead.closeAllConnections(); return new Promise(resolve => meshHead.close(resolve)); });
+  await once(meshHead, 'listening');
+  await writeFile(
+    join(dir, 'mesh-head.json'),
+    JSON.stringify({
+      pid: process.pid,
+      port: meshHead.address().port,
+      alias: 'racon-mesh',
+      api_key: 'mesh-head-key',
+      session_id: 'msess-test-1',
+      cluster_id: 'mesh-test-1',
+      model_id: 'test-model'
+    })
+  );
+
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const payload = body ? JSON.parse(body) : {};
+    const send = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (req.url === '/enroll') {
+      const { signature, ...signed } = payload;
+      assert.equal(verifyPayload(signed.public_key_hex, signed, signature), true);
+      seen.enroll.push(signed);
+      return send(200, {
+        status: 'approved', node_id: signed.node_id, trust_state: 'approved',
+        session_token: 'session-token-mesh-123', coordinator_public_key: coordinator.publicKeyHex, message: 'welcome'
+      });
+    }
+    if (req.url === '/heartbeat') {
+      seen.heartbeat.push(payload);
+      return send(200, { node_id: payload.node_id, status: 'ok', commands: [] });
+    }
+    if (req.url === '/tasks/claim') {
+      if (seen.progress.length) return send(200, { has_task: false, task: null, cancellations: [] });
+      const taskPayload = {
+        task_id: 'task-mesh-1',
+        node_id: nodeId,
+        task_type: 'chat_completion',
+        model_name: 'racon-mesh',
+        parameters: { messages: [{ role: 'user', content: 'hello mesh' }], options: { max_tokens: 8 } },
+        data_class: 'public',
+        expiry: Math.floor(Date.now() / 1000) + 60,
+        idempotency_key: 'mesh-idem-1'
+      };
+      return send(200, {
+        has_task: true,
+        task: { ...taskPayload, coordinator_signature: signPayload(coordinator.privateKey, taskPayload) },
+        cancellations: []
+      });
+    }
+    if (req.url === '/tasks/progress') {
+      seen.progress.push(payload);
+      return send(200, { accepted: true, seq: payload.seq });
+    }
+    if (req.url === '/tasks/report') {
+      const { worker_signature, ...signed } = payload;
+      const identity = loadOrCreateIdentity(dir);
+      assert.equal(verifyPayload(identity.publicKeyHex, signed, worker_signature), true);
+      seen.report = signed;
+      return send(200, { status: 'accepted', task_id: signed.task_id });
+    }
+    return send(404, { detail: 'not found' });
+  }).listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  const engine = {
+    name: 'stub',
+    async listModels() { return []; },
+    async chat() { throw new Error('mesh task must not hit the local stub engine'); }
+  };
+  const worker = createWorker({
+    coordinatorUrl: url,
+    joinCode: 'RCN-TEST-JOIN',
+    dataDir: dir,
+    engine,
+    coordinatorPublicKey: coordinator.publicKeyHex
+  });
+  worker.state.nodeId = nodeId;
+  await worker.enroll();
+  assert.ok(seen.enroll.at(-1).models.includes('racon-mesh'));
+  assert.ok(seen.enroll.at(-1).features.includes('streaming_chat'));
+  await worker.heartbeat(AbortSignal.timeout(5000));
+  assert.ok(seen.heartbeat.at(-1).models.includes('racon-mesh'));
+  await worker.claimOnce(AbortSignal.timeout(8000));
+  assert.equal(seen.report.status, 'completed');
+  assert.equal(seen.report.result_data.response, 'MESH_OK');
+  assert.equal(seen.report.result_data.runtime, 'racon_mesh');
+  assert.equal(seen.report.result_data.usage.completion_tokens, 2);
+  assert.ok(seen.progress.some(item => item.delta?.content === 'MESH_OK' || item.delta?.content === 'MESH_'));
+});
+
 test('ollama engine disables hidden thinking for thinking models', async () => {
   const bodies = [];
   const engine = createOllamaEngine({

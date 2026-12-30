@@ -1,6 +1,6 @@
 {
   "name": "racon-desktop",
-  "version": "2.1.1",
+  "version": "2.2.2",
   "description": "RACoN Desktop - production Tauri 2 interface for the RACoN CLI",
   "private": true,
   "type": "module",

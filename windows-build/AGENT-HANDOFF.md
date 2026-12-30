@@ -1,6 +1,6 @@
-# AI Agent Handoff — Build RACoN Desktop 2.1 for Windows
+# AI Agent Handoff — Build RACoN Desktop 2.2.2 for Windows
 
-You have been given a self-contained Windows x64 build folder for **RACoN Desktop 2.1**
+You have been given a self-contained Windows x64 build folder for **RACoN Desktop 2.2.2**
 (Google account sign-in + verified worker owner identity), a
 Tauri 2 desktop app (React + TypeScript frontend, Rust shell) that bundles Node.js and the
 RACoN CLI core. Build and verify the Windows installer on this PC, then report artifact paths
@@ -87,9 +87,9 @@ Useful fallbacks:
 
 - Script exits 0 and prints `Build complete.`
 - `app\src-tauri\resources\` contains `node.exe`, `racon_bridge.mjs`, and `cli\*.mjs`.
-- Installer exists at `app\src-tauri\target\release\bundle\nsis\RACoN_2.1.1_x64-setup.exe`.
+- Installer exists at `app\src-tauri\target\release\bundle\nsis\RACoN_2.2.2_x64-setup.exe`.
 - Standalone executable exists at `app\src-tauri\target\release\racon-desktop.exe`.
-- Optional MSI at `app\src-tauri\target\release\bundle\msi\RACoN_2.1.1_x64_en-US.msi`.
+- Optional MSI at `app\src-tauri\target\release\bundle\msi\RACoN_2.2.2_x64_en-US.msi`.
 
 ## Verification checklist (run and capture outputs)
 

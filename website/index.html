@@ -17,7 +17,7 @@
   <meta property="og:image" content="https://racon.metademic.org/assets/racon-og.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <script src="/js-flag.js"></script>
-  <link rel="stylesheet" href="/style.css?v=2.1">
+  <link rel="stylesheet" href="/style.css?v=2.3">
   <link rel="stylesheet" href="/world-map.css?v=2">
 </head>
 <body>
@@ -36,6 +36,7 @@
 
       <nav class="site-nav" id="site-nav" aria-label="Main">
         <a href="#platforms">Platforms</a>
+        <a href="/mesh.html">Mesh</a>
         <a href="#world-map">World map</a>
         <a href="#views">Views</a>
         <a href="#voice">Voice</a>
@@ -109,6 +110,11 @@
               <td data-label="Surface">Worker runtime</td>
               <td data-label="Needs">Ollama or a GGUF with llama.cpp</td>
               <td data-label="Get it"><a href="#network">How placement works</a></td>
+            </tr>
+            <tr>
+              <td data-label="Surface">RACoN Mesh</td>
+              <td data-label="Needs">RACoN Desktop 2.1+ with Google sign-in</td>
+              <td data-label="Get it"><a href="/mesh.html">Share one PC or pool your PCs</a></td>
             </tr>
             <tr>
               <td data-label="Surface">Voice worker</td>
@@ -288,6 +294,43 @@ racon-cli voice status</code></pre>
       </div>
     </section>
 
+    <section class="section section--mesh-modes" id="mesh" aria-labelledby="mesh-home-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="mesh-kicker">New · RACoN Mesh Runtime</p>
+          <h2 id="mesh-home-title">Share one PC. Then blend many.</h2>
+          <p>One switch shares a computer as a private node. Pool your own machines to split a large model layer by layer — head PC holds the GGUF, workers add memory and compute.</p>
+        </header>
+
+        <div class="mesh-mode-grid">
+          <article class="mesh-mode-card">
+            <div class="mesh-mode-card__top">
+              <span class="mesh-mode-card__step">01</span>
+              <span class="artifact-badge">Single node</span>
+            </div>
+            <h3>Share this computer.</h3>
+            <p>Sign in with Google, flip one switch in RACoN Desktop, and this PC advertises a private RPC endpoint. No terminal, no config files, no public ports.</p>
+            <div class="mesh-mode-card__note">A strong AI workstation can serve a larger model as a single node.</div>
+          </article>
+
+          <article class="mesh-mode-card mesh-mode-card--featured">
+            <div class="mesh-mode-card__top">
+              <span class="mesh-mode-card__step">02</span>
+              <span class="artifact-badge">Model parallelism</span>
+            </div>
+            <h3>Pool your own devices.</h3>
+            <p>Pick a model installed on the head PC, select your shared devices, review the exact layer windows, and start. The head PC advertises the cluster as <code>racon-mesh</code> — one serving worker node in RACoN and the public <code>/v1</code> API.</p>
+            <div class="mesh-mode-card__note">RACoN Mesh Runtime runs on llama.cpp RPC — RPC ports stay private on your overlay, public requests use the RACoN API task plane, and credits use measured FLOPs/Watt when wired.</div>
+          </article>
+        </div>
+
+        <div class="more-link">
+          <a class="btn btn--primary" href="/mesh.html">Open the Mesh guide &amp; planner</a>
+          <a class="btn btn--ghost-light" href="/api.html">Mesh API</a>
+        </div>
+      </div>
+    </section>
+
     <section class="section section--network" id="network" aria-labelledby="network-title">
       <div class="container">
         <header class="section-head">
@@ -319,8 +362,8 @@ racon-cli voice status</code></pre>
     <section class="section section--release" id="release" aria-labelledby="release-title">
       <div class="container">
         <header class="section-head">
-          <h2 id="release-title">Release 2.1.</h2>
-          <p>RACoN Desktop 2.1 adds Google account sign-in, verified worker ownership, a browser-ready API with legacy completions, an automatic update popup, and the full 41-model catalog. Windows and Linux 2.1.1 are available now; the macOS 2.1.1 build handoff is on the USB kit.</p>
+          <h2 id="release-title">Release 2.2.</h2>
+          <p>RACoN Desktop 2.2 adds the Mesh page: one-switch “Share this computer”, owner-verified device pools, deterministic layer-split planning, model-parallel serving, and local <code>racon-mesh</code> chat. Linux 2.2.2 is available now; Windows and macOS 2.2.2 build handoff folders are updated for their release builds. CLI 1.10.1 adds <code>racon-cli mesh status|share|nodes|clusters</code> plus Android/Termux setup.</p>
         </header>
 
         <table class="register register--release">
@@ -331,6 +374,14 @@ racon-cli voice status</code></pre>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td class="num">2.2.2 Desktop</td>
+              <td data-label="What changed">Fixed the Mesh RPC runtime error on PCs that also have an external llama.cpp build without RPC support: RACoN now pairs and uses the managed <code>llama-server</code> + <code>ggml-rpc-server</code> runtime automatically, and uses synchronous log descriptors when spawning RPC/head processes. CLI 1.10.1 adds Android/Termux runtime discovery, service handling, and <code>termux_mesh_setup.sh</code>. Linux 2.2.2 published; Windows and macOS 2.2.2 handoff folders updated in <code>windows-build</code> and <code>macos-build</code>.</td>
+            </tr>
+            <tr>
+              <td class="num">2.2.1 Desktop</td>
+              <td data-label="What changed">Mesh Runtime UI and desktop bridge: share a single PC with a private laptop-endpoint, pick owned devices, review the exact layer map, start/stop model-parallel serving, and chat with the cluster as <code>racon-mesh</code>. Worker startup now supervises <code>rpc-server</code> and advertises verified private endpoints. CLI 1.10.0 adds Mesh status/share/nodes/clusters commands and built-in RPC runtime preparation. The head PC worker advertises <code>racon-mesh</code> as one serving node on RACoN; public /v1 requests route to the whole split model. Web chat now renders LaTeX math with bundled KaTeX and supports authenticated read-only thread sharing with optional recipient-email restriction. Linux 2.2.1 packages published; Windows and macOS 2.2.1 build handoff folders updated in <code>windows-build</code> and <code>macos-build</code>.</td>
+            </tr>
             <tr>
               <td class="num">2.1.1 Desktop</td>
               <td data-label="What changed">Automatic update popup with download progress, retry, and Later; browser-ready API with CORS/request IDs, <code>GET /v1/me</code>, legacy <code>POST /v1/completions</code>, and stronger one-active-key documentation; fixed the desktop catalog credential order so all 41 researched models (Qwen3.5, Gemma 4, Muse Glimmer, Inkling, etc.) load after Google sign-in; verified llama.cpp archives and managed runtime; worker-runtime staging and watchdog hardening. Windows and Linux 2.1.1 published; macOS 2.1.1 handoff folder updated.</td>
@@ -404,7 +455,7 @@ racon-cli voice status</code></pre>
       <div class="container">
         <header class="section-head">
           <h2 id="download-title">Download RACoN.</h2>
-          <p>RACoN Desktop 2.1.1 for Windows and Linux. Install, then sign in with Google or connect with your API key in Settings. Build websites, apps, and games on the <a href="/api.html">API</a>.</p>
+          <p>RACoN Desktop 2.2.2 for Linux and 2.1.1 for Windows (the Windows and macOS 2.2.2 build handoff folders are ready for their platform builds; Android/Termux setup is included in the CLI). Install, then sign in with Google or connect with your API key in Settings. Build websites, apps, and games on the <a href="/api.html">API</a>.</p>
         </header>
 
         <div class="download-layout">
@@ -427,25 +478,25 @@ racon-cli voice status</code></pre>
             <article class="artifact" id="linux-card">
               <div class="artifact-top">
                 <h3>Linux</h3>
-                <span class="artifact-badge" id="linux-badge">Desktop 2.1.1 · amd64</span>
+                <span class="artifact-badge" id="linux-badge">Desktop 2.2.2 · amd64</span>
               </div>
-              <p class="artifact-meta" id="linux-meta">RACoN_2.1.1_amd64.deb · size and checksum load below.</p>
+              <p class="artifact-meta" id="linux-meta">RACoN_2.2.2_amd64.deb · size and checksum load below.</p>
               <div class="code-well">
                 <div class="code-head">
                   <span>Install</span>
                   <button class="copy-btn" type="button" data-copy-target="linux-install">Copy</button>
                 </div>
-                <pre><code id="linux-install">sudo apt install ./RACoN_2.1.1_amd64.deb
+                <pre><code id="linux-install">sudo apt install ./RACoN_2.2.2_amd64.deb
 racon-desktop</code></pre>
               </div>
               <div class="artifact-actions">
-                <a class="btn btn--primary" id="linux-btn" href="/downloads/RACoN_2.1.1_amd64.deb" download>Download .deb for Ubuntu</a>
+                <a class="btn btn--primary" id="linux-btn" href="/downloads/RACoN_2.2.2_amd64.deb" download>Download .deb for Ubuntu</a>
                 <details>
                   <summary>SHA-256</summary>
                   <pre id="linux-sha">loading</pre>
                 </details>
               </div>
-              <p class="deb-link" id="linux-appimage-wrap" hidden>Portable AppImage: <a id="linux-appimage" href="#">RACoN_2.1.1_amd64.AppImage</a></p>
+              <p class="deb-link" id="linux-appimage-wrap" hidden>Portable AppImage: <a id="linux-appimage" href="#">RACoN_2.2.2_amd64.AppImage</a></p>
             </article>
 
             <article class="artifact artifact--cli" id="cli-card">
@@ -460,10 +511,11 @@ racon-desktop</code></pre>
                     <span>Install</span>
                     <button class="copy-btn" type="button" data-copy-target="cli-install">Copy</button>
                   </div>
-                  <pre><code id="cli-install">npm install -g @metademic/racon
+                  <pre><code id="cli-install">npm install -g @metademic/racon@1.10.1
 racon-cli login    # paste a key from /chat/profile
 racon-cli setup    # choose/import a model + install startup worker
-racon-cli</code></pre>
+racon-cli mesh share on   # optional: share this PC as a private mesh node
+racon-cli          # Android/Termux: see /downloads/TERMUX_MESH.md</code></pre>
                 </div>
               </div>
               <figure class="cli-plate">

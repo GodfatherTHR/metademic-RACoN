@@ -1,4 +1,4 @@
-export type Page = "overview" | "chat" | "models" | "worker" | "voice" | "activity" | "settings";
+export type Page = "overview" | "chat" | "models" | "mesh" | "worker" | "voice" | "activity" | "settings";
 
 export interface HardwareInfo {
   cpu: string;
@@ -64,6 +64,17 @@ export interface VoiceStatusData {
   envTokenConfigured?: boolean;
 }
 
+export interface WorkerMeshState {
+  enabled?: boolean;
+  running?: boolean;
+  available?: boolean;
+  host?: string;
+  port?: number;
+  endpoint?: string;
+  rpcServer?: string;
+  error?: string;
+}
+
 export interface WorkerStatus {
   pid?: number;
   node_id?: string;
@@ -72,6 +83,7 @@ export interface WorkerStatus {
   trust_state?: string;
   engine?: string;
   models?: string[];
+  mesh?: WorkerMeshState;
   started_at?: number;
   last_heartbeat?: number;
   completed_tasks?: number;
@@ -347,3 +359,204 @@ export interface ToastMessage {
 }
 
 export type Notify = (message: string, tone?: ToastMessage["tone"]) => void;
+
+export interface MeshShareConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  threads: number;
+  cache: boolean;
+  endpoint: string;
+  configPath?: string;
+  exists?: boolean;
+  source?: string;
+  error?: string;
+}
+
+export interface MeshHeadStatus {
+  present?: boolean;
+  running: boolean;
+  pid?: number | null;
+  processAlive?: boolean;
+  port?: number;
+  alias?: string;
+  modelId?: string;
+  sessionId?: string;
+  clusterId?: string;
+  startedAt?: string;
+  error?: string;
+}
+
+export interface MeshNodeCapabilities {
+  rpc_endpoint: string;
+  gpu_name: string;
+  gpu_vram_mb: number | null;
+  ram_available_mb: number;
+  ram_total_mb: number;
+  cpu_cores: number | null;
+  models: string[];
+  features: string[];
+}
+
+export interface MeshNode {
+  id: string;
+  name: string;
+  online: boolean;
+  status: string;
+  host: string;
+  owner?: { user_id?: string; email?: string; display_name?: string } | null;
+  isCurrent: boolean;
+  capabilities: MeshNodeCapabilities;
+}
+
+export interface MeshLocalModel {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  totalLayers: number;
+  contextLength: number;
+  architecture: string;
+  valid: boolean;
+  layersKnown: boolean;
+}
+
+export interface MeshClusterModel {
+  id: string;
+  sha256?: string | null;
+  size_bytes?: number | null;
+  alias: string;
+  total_layers?: number | null;
+}
+
+export interface MeshClusterMember {
+  id?: number;
+  cluster_id?: string;
+  node_id: string;
+  node_name?: string | null;
+  role: "head" | "worker" | string;
+  overlay_address?: string | null;
+  rpc_endpoint?: string | null;
+  max_layers?: number | null;
+  compute_score?: number | null;
+  link_latency_ms?: number | null;
+  link_mbps?: number | null;
+}
+
+export interface MeshLayerAssignment {
+  device: string;
+  layer_start: number;
+  layer_end: number;
+  count: number;
+  param_fraction?: number;
+}
+
+export interface MeshPlan {
+  total_layers: number;
+  policy?: string;
+  head_node_id?: string;
+  device_order: string[];
+  worker_layers: number;
+  head_layers: number;
+  worker_ratios: number[];
+  assignments: MeshLayerAssignment[];
+  dropped: Array<{ node_id: string; reason: string }>;
+  bytes_per_layer_mb?: number;
+  model_total_layers?: number;
+}
+
+export interface MeshSessionRank {
+  node_id: string;
+  rank: number;
+  role: string;
+  overlay_address?: string | null;
+  rpc_endpoint?: string | null;
+  layer_start?: number | null;
+  layer_end?: number | null;
+  state: string;
+  pid?: number | null;
+  error_text?: string | null;
+}
+
+export interface MeshSession {
+  id: string;
+  cluster_id: string;
+  owner_user_id: string;
+  model_id: string;
+  model_sha256?: string | null;
+  state: string;
+  plan: MeshPlan;
+  topology: {
+    head_node_id?: string;
+    workers?: Array<{ node_id: string; rpc_endpoint?: string | null; overlay_address?: string | null }>;
+    dropped?: Array<{ node_id: string; reason: string }>;
+  };
+  ranks: MeshSessionRank[];
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at?: string;
+  started_at?: string | null;
+  ready_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface MeshCluster {
+  id: string;
+  owner_user_id: string;
+  name: string;
+  policy: string;
+  state: string;
+  model: MeshClusterModel;
+  settings?: Record<string, unknown>;
+  members?: MeshClusterMember[];
+  sessions?: MeshSession[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface MeshStatusData {
+  account: { user: AccountUser; base: string } | null;
+  connection: { connected: boolean; error: string };
+  connectionError: string;
+  local: {
+    share: MeshShareConfig;
+    runtime: {
+      available: boolean;
+      supported: boolean;
+      rpcServer: string;
+      llamaServer: string;
+      reason: string;
+      tag: string;
+      managed: boolean;
+    };
+    worker: {
+      nodeId: string;
+      running: boolean;
+      present: boolean;
+      trustState: string;
+      mesh: WorkerMeshState | null;
+      error: string;
+    };
+    head: MeshHeadStatus;
+    service: { installed: boolean; running: boolean; platform: string };
+  };
+  nodes: MeshNode[];
+  clusters: MeshCluster[];
+  models: MeshLocalModel[];
+  detectedHost: string;
+}
+
+export interface MeshShareResult {
+  enabled: boolean;
+  config: MeshShareConfig;
+  runtime: MeshStatusData["local"]["runtime"];
+  service: { installed?: boolean; running?: boolean; platform?: string };
+  result: { ok: boolean; message: string };
+  status: MeshStatusData;
+}
+
+export interface MeshSessionStartResult {
+  session: MeshSession;
+  head: MeshHeadStatus;
+  model: { alias: string; modelId: string; contextSize: number; threads: number };
+  rpc: { endpoints: string[]; workerLayers: number; workerRatios: number[] };
+}

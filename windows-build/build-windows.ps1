@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Builds the RACoN Desktop 2.1 Tauri 2 application for Windows.
+  Builds the RACoN Desktop 2.2 Tauri 2 application for Windows.
 
 .DESCRIPTION
   Uses the portable Node.js runtime bundled in .\vendor (no Node install needed),
@@ -29,7 +29,7 @@ function Write-Step([string]$Message) {
   Write-Host "==> $Message" -ForegroundColor Cyan
 }
 
-Write-Host "RACoN Desktop 2.1 - Windows build" -ForegroundColor Green
+Write-Host "RACoN Desktop 2.2 - Windows build" -ForegroundColor Green
 Write-Host "Folder: $Root"
 
 # 1. Portable Node from vendor zip -------------------------------------------------

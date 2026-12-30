@@ -3,7 +3,7 @@
 This folder is self-contained for a Windows x64 build. Copy the entire `windows-build`
 folder to a USB drive and then to the Windows PC (for example `C:\RACoN-build\windows-build`).
 
-It builds the Tauri 2 desktop app (`RACoN Desktop 2.1`) with a bundled Node.js runtime and
+It builds the Tauri 2 desktop app (`RACoN Desktop 2.2.2`) with a bundled Node.js runtime and
 the RACoN CLI worker core, so the installed app does not need Node.js, Python, or the CLI
 installed on the target PC.
 
@@ -109,11 +109,11 @@ something is missing.
 After a successful build:
 
 - **Installer (NSIS):**
-  `app\src-tauri\target\release\bundle\nsis\RACoN_2.1.1_x64-setup.exe`
+  `app\src-tauri\target\release\bundle\nsis\RACoN_2.2.2_x64-setup.exe`
 - **Standalone executable:**
   `app\src-tauri\target\release\racon-desktop.exe`
 
-Copy the installer `RACoN_2.1.1_x64-setup.exe` to the Windows PC where you want to
+Copy the installer `RACoN_2.2.2_x64-setup.exe` to the Windows PC where you want to
 install RACoN Desktop. The installed app uses the bundled Node + CLI runtime from its
 resources; it does not depend on this build folder after installation.
 
@@ -133,6 +133,7 @@ resources; it does not depend on this build folder after installation.
 - **Voice** — one-command voice setup (portable Python env + faster-whisper-small +
   NeuTTS Mini 1), progress log, optional Hugging Face read token (never saved).
 - **Activity** — live worker service log tail with filter, auto-refresh, copy, refresh.
+- **Mesh** — one-switch “Share this computer” private RPC worker, owned-device picker, layer-split model parallelism planner/start/stop, and local `racon-mesh` chat handoff.
 - **Settings** — sign in with Google (browser device authorization), sign out and revoke
   the account key, or save/test a pasted RACoN API key (`rk_...`); inspect credential files
   and local paths. Signing in links this computer's worker to the verified Google account,
@@ -183,7 +184,7 @@ then rebuild.
 
 ## 7. Verify before shipping the installer
 
-- Install `RACoN_2.1.1_x64-setup.exe` on the Windows PC.
+- Install `RACoN_2.2.2_x64-setup.exe` on the Windows PC.
 - Launch **RACoN** from Start Menu.
 - Overview shows worker/connection state.
 - Settings → **Account → Sign in with Google** opens the browser approval page

@@ -1,6 +1,6 @@
 {
   "name": "@metademic/racon",
-  "version": "1.9.1",
+  "version": "1.10.1",
   "description": "RACoN terminal coding agent, streaming inference client, and distributed worker",
   "license": "Apache-2.0",
   "type": "module",
@@ -11,6 +11,7 @@
     "node": ">=22.19.0"
   },
   "os": [
+    "android",
     "darwin",
     "linux",
     "win32"
@@ -26,11 +27,13 @@
     "worker-service.mjs",
     "voice.mjs",
     "llama.mjs",
+    "mesh.mjs",
     "service.mjs",
     "models.mjs",
     "ui.mjs",
     "scripts/postinstall.mjs",
-    "scripts/voice_runtime.py"
+    "scripts/voice_runtime.py",
+    "scripts/termux_mesh_setup.sh"
   ],
   "keywords": [
     "racon",

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ScrollText,
   Settings,
+  Waypoints,
   Wifi,
   WifiOff,
   X
@@ -39,6 +40,7 @@ import { UpdateDialog } from "./UpdateDialog";
 import { Overview } from "./pages/Overview";
 import { Chat } from "./pages/Chat";
 import { Models } from "./pages/Models";
+import { Mesh } from "./pages/Mesh";
 import { Worker } from "./pages/Worker";
 import { Voice } from "./pages/Voice";
 import { Activity as ActivityPage } from "./pages/Activity";
@@ -59,6 +61,11 @@ const PAGE_META: Record<Page, { kicker: string; title: string; subtitle: string 
     kicker: "Model hub",
     title: "Models",
     subtitle: "Low, medium, and high tiers with local serving control."
+  },
+  mesh: {
+    kicker: "Distributed compute",
+    title: "Mesh",
+    subtitle: "Share this PC, pool your own devices, and serve larger models layer-by-layer."
   },
   worker: {
     kicker: "Local node",
@@ -86,6 +93,7 @@ const NAV_ITEMS: Array<{ page: Page; label: string; icon: typeof LayoutDashboard
   { page: "overview", label: "Overview", icon: LayoutDashboard },
   { page: "chat", label: "Chat", icon: MessageSquare },
   { page: "models", label: "Models", icon: Database },
+  { page: "mesh", label: "Mesh", icon: Waypoints },
   { page: "worker", label: "Worker", icon: Cpu },
   { page: "voice", label: "Voice", icon: Mic },
   { page: "activity", label: "Activity", icon: ScrollText },
@@ -122,6 +130,7 @@ export default function App() {
   const [updateMessage, setUpdateMessage] = useState("");
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [googleAuthOpen, setGoogleAuthOpen] = useState(false);
+  const [meshChatRequest, setMeshChatRequest] = useState<{ model: string; seq: number } | null>(null);
   const refreshingRef = useRef(false);
   const updateBusyRef = useRef(false);
   const toastSeq = useRef(0);
@@ -341,9 +350,30 @@ export default function App() {
       case "overview":
         return <Overview data={bootstrap} refresh={refresh} notify={notify} navigate={navigate} />;
       case "chat":
-        return <Chat connection={bootstrap.connection} notify={notify} onOpenSettings={() => navigate("settings")} />;
+        return (
+          <Chat
+            connection={bootstrap.connection}
+            notify={notify}
+            onOpenSettings={() => navigate("settings")}
+            preferredModel={meshChatRequest?.model}
+            modelRequestSeq={meshChatRequest?.seq}
+          />
+        );
       case "models":
         return <Models data={bootstrap} refresh={refresh} notify={notify} />;
+      case "mesh":
+        return (
+          <Mesh
+            refresh={refresh}
+            notify={notify}
+            navigate={navigate}
+            onGoogleSignIn={() => setGoogleAuthOpen(true)}
+            onOpenMeshChat={alias => {
+              setMeshChatRequest(previous => ({ model: alias, seq: (previous?.seq || 0) + 1 }));
+              navigate("chat");
+            }}
+          />
+        );
       case "worker":
         return <Worker data={bootstrap} refresh={refresh} notify={notify} navigate={navigate} />;
       case "voice":
@@ -382,7 +412,7 @@ export default function App() {
           <BrandMark />
           <div>
             <div className="brand__name">RACoN</div>
-            <div className="brand__sub mono">Desktop 2.1</div>
+            <div className="brand__sub mono">Desktop 2.2</div>
           </div>
         </div>
 
@@ -402,6 +432,9 @@ export default function App() {
                 <span>{item.label}</span>
                 {item.page === "worker" ? (
                   <StatusDot tone={worker.running ? "ok" : worker.present ? "warn" : "neutral"} />
+                ) : null}
+                {item.page === "mesh" ? (
+                  <StatusDot tone={worker.mesh?.running ? "ok" : "neutral"} />
                 ) : null}
                 {item.page === "voice" ? (
                   <StatusDot tone={data.voice.runtime.installed ? "ok" : "neutral"} />

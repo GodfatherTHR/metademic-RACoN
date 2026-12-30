@@ -65,6 +65,11 @@ racon-cli models pull faster-whisper-small   # STT model for web-chat voice inpu
 racon-cli models pull neutts-mini-1          # TTS model (HF_TOKEN + accepted license)
 racon-cli voice setup             # install the Python voice runtime (faster-whisper/neutts)
 racon-cli voice status            # show voice runtime + downloaded voice models
+racon-cli mesh status             # local Mesh sharing, RPC runtime, head, coordinator state
+racon-cli mesh share on           # share this PC as a private mesh RPC worker
+racon-cli mesh share off          # stop mesh sharing on this PC
+racon-cli mesh nodes              # list verified nodes owned by your account
+racon-cli mesh clusters           # list your mesh clusters
 racon-cli models serve faster-whisper-small neutts-mini-1
 racon-cli setup                   # interactive model menu + startup worker
 racon-cli setup --import <file>   # import a local GGUF during setup
