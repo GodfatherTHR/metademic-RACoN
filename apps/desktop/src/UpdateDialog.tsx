@@ -161,7 +161,7 @@ export function UpdateDialog({
         {!busy && state !== "installed" ? (
           <p className="auth-modal__foot">
             Updates are verified with SHA-256 before installation. You can also check again
-            later from Settings → App updates.
+            later from the Updates page.
           </p>
         ) : null}
       </div>

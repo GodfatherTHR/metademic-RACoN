@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isTauriRuntime, mockAppInfo, mockBridgeCall } from "./browserMock";
 import type {
   AppInfo,
   BootstrapData,
@@ -22,6 +23,7 @@ import type {
   ModelsData,
   PullData,
   ServiceActionData,
+  TaskManagerSnapshot,
   UpdateAsset,
   UpdateCheckResult,
   VoiceSetupData,
@@ -54,6 +56,39 @@ export async function bridgeCall<T>(
   payload: Record<string, unknown> = {},
   options: BridgeCallOptions = {}
 ): Promise<T> {
+  if (!isTauriRuntime()) {
+    if (import.meta.env.DEV) {
+      try {
+        const res = await fetch(`/__dev_bridge/${encodeURIComponent(action)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: options.signal,
+        });
+        const parsed = (await res.json().catch(() => null)) as {
+          type?: string;
+          ok?: boolean;
+          data?: T;
+          error?: string;
+          events?: BridgeLine[];
+        } | null;
+        if (parsed && typeof parsed.ok === "boolean") {
+          for (const line of parsed.events || []) {
+            options.onLine?.(line);
+          }
+          if (!parsed.ok) {
+            throw new Error(parsed.error || "RACoN operation failed.");
+          }
+          return parsed.data as T;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message !== "Failed to fetch" && !error.message.includes("Runtime not staged")) {
+          throw error;
+        }
+      }
+    }
+    return mockBridgeCall<T>(action, payload, options);
+  }
   const callId = nextCallId();
   let unlisten: (() => void) | null = null;
 
@@ -187,6 +222,14 @@ export function loadLogs(lines = 250): Promise<{ lines: string[]; path: string }
   return bridgeCall<{ lines: string[]; path: string }>("logs", { lines });
 }
 
+export function loadTaskManager(): Promise<TaskManagerSnapshot> {
+  return bridgeCall<TaskManagerSnapshot>("taskManager", {});
+}
+
+export function endTaskProcess(pid: number): Promise<{ ended: boolean; pid: number }> {
+  return bridgeCall<{ ended: boolean; pid: number }>("endProcess", { pid });
+}
+
 export function sendChat(
   messages: Array<Pick<ChatMessage, "role" | "content">>,
   model: string,
@@ -289,10 +332,12 @@ export function stopMeshSession(sessionId?: string): Promise<{
 }
 
 export function getAppInfo(): Promise<AppInfo> {
+  if (!isTauriRuntime()) return Promise.resolve(mockAppInfo());
   return invoke<AppInfo>("app_info");
 }
 
 export function quitApp(): Promise<void> {
+  if (!isTauriRuntime()) return Promise.resolve();
   return invoke("quit_app");
 }
 
@@ -312,6 +357,7 @@ export function installUpdate(path: string, kind: string): Promise<InstallUpdate
 }
 
 export async function chooseGgufFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
   const selected = await open({
     multiple: false,
     directory: false,

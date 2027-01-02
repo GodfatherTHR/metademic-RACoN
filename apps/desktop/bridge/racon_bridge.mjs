@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { cpus, freemem, hostname, platform, release, totalmem } from 'node:os';
+import { cpus, freemem, hostname, platform, release, totalmem, uptime } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -891,6 +891,7 @@ async function restartIfInstalled() {
   try {
     const current = await serviceStatus();
     if (!current.installed) return { attempted: false, ok: true, message: 'Worker service is not installed.' };
+    if (!current.running) return { attempted: false, ok: true, message: 'Worker service is stopped.' };
     const restarted = await restartService();
     return { attempted: true, ok: Boolean(restarted.ok), message: safe(restarted.message || '') };
   } catch (error) {
@@ -1567,6 +1568,321 @@ async function actionLogs(env, payload) {
   ok({ lines, path: join(resolveWorkerDataDir(env), 'worker-service.log') });
 }
 
+function sampleCpuTimes() {
+  return cpus().map(core => {
+    const times = core.times || {};
+    const idle = Number(times.idle || 0);
+    const total =
+      Number(times.user || 0) +
+      Number(times.nice || 0) +
+      Number(times.sys || 0) +
+      idle +
+      Number(times.irq || 0);
+    return { idle, total, model: core.model, speed: core.speed };
+  });
+}
+
+function runTool(command, args, timeoutMs = 2500) {
+  return new Promise(resolve => {
+    let stdout = '';
+    let stderr = '';
+    let finished = false;
+    let timer = null;
+    let child;
+    try {
+      child = spawn(command, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch {
+      resolve({ ok: false, code: -1, stdout: '', stderr: '' });
+      return;
+    }
+
+    const done = code => {
+      if (finished) return;
+      finished = true;
+      if (timer) clearTimeout(timer);
+      resolve({ ok: code === 0, code, stdout, stderr });
+    };
+
+    timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      done(-1);
+    }, timeoutMs);
+
+    child.stdout?.on('data', chunk => {
+      if (stdout.length < 512 * 1024) stdout += String(chunk);
+    });
+    child.stderr?.on('data', chunk => {
+      if (stderr.length < 32 * 1024) stderr += String(chunk);
+    });
+    child.on('error', () => done(-1));
+    child.on('close', code => done(code ?? -1));
+  });
+}
+
+async function detectNvidiaGpu() {
+  const res = await runTool(
+    'nvidia-smi',
+    ['--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu', '--format=csv,noheader,nounits'],
+    1200
+  );
+  if (!res.ok || !res.stdout.trim()) return [];
+  return res.stdout
+    .trim()
+    .split(/\r?\n/)
+    .map(line => line.split(',').map(part => part.trim()))
+    .filter(parts => parts.length >= 4 && parts[0])
+    .map(parts => ({
+      name: parts[0],
+      utilizationPercent: Number.isFinite(Number(parts[1])) ? Number(parts[1]) : null,
+      memoryUsedMb: Number.isFinite(Number(parts[2])) ? Number(parts[2]) : null,
+      memoryTotalMb: Number.isFinite(Number(parts[3])) ? Number(parts[3]) : null,
+      temperatureC: Number.isFinite(Number(parts[4])) ? Number(parts[4]) : null
+    }));
+}
+
+async function sampleWindowsTelemetry() {
+  if (process.platform !== 'win32') return { processes: [], drives: [], gpus: [] };
+  const psScript = [
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$procs = @(Get-Process | Where-Object { $_.WorkingSet64 -gt 12MB -or $_.ProcessName -match 'llama|rpc|ollama|racon|node|python' } | Sort-Object WorkingSet64 -Descending | Select-Object -First 50 | ForEach-Object {",
+    "  [PSCustomObject]@{ pid=$_.Id; name=$_.ProcessName; memoryMb=[math]::Round($_.WorkingSet64/1MB,1); cpuSeconds=[math]::Round(($_.CPU -as [double]),1); threads=$_.Threads.Count; title=$_.MainWindowTitle }",
+    "} | Where-Object { $_ -ne $null })",
+    "$drives = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object {",
+    "  $tot = [math]::Round($_.TotalSize/1GB,1); $free = [math]::Round($_.AvailableFreeSpace/1GB,1)",
+    "  [PSCustomObject]@{ name=$_.Name.TrimEnd('\\'); label=[string]$_.VolumeLabel; totalGb=$tot; freeGb=$free; usedGb=[math]::Round($tot-$free,1); usedPercent=$(if($tot -gt 0){[math]::Round((($tot-$free)/$tot)*100)}else{0}) }",
+    "} | Where-Object { $_ -ne $null })",
+    "$gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_ -ne $null -and $_.Name } | ForEach-Object {",
+    "  $ram = if($_.AdapterRAM -gt 0){[math]::Round($_.AdapterRAM/1MB)}else{$null}",
+    "  [PSCustomObject]@{ name=[string]$_.Name; utilizationPercent=$null; memoryUsedMb=$null; memoryTotalMb=$ram; temperatureC=$null }",
+    "})",
+    "@{ processes=$procs; drives=$drives; gpus=$gpus } | ConvertTo-Json -Depth 4 -Compress"
+  ].join('; ');
+
+  const res = await runTool(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', psScript],
+    3500
+  );
+  if (!res.ok || !res.stdout.trim()) return { processes: [], drives: [], gpus: [] };
+  try {
+    const parsed = JSON.parse(res.stdout.trim());
+    return {
+      processes: Array.isArray(parsed?.processes) ? parsed.processes.filter(p => p && p.pid) : [],
+      drives: Array.isArray(parsed?.drives) ? parsed.drives.filter(d => d && d.name) : [],
+      gpus: Array.isArray(parsed?.gpus) ? parsed.gpus.filter(g => g && g.name) : []
+    };
+  } catch {
+    return { processes: [], drives: [], gpus: [] };
+  }
+}
+
+async function actionTaskManager(env) {
+  const cpuStart = sampleCpuTimes();
+  const dataDir = resolveWorkerDataDir(env);
+  const [rawWorkerStatus, service, head, localOllama, nvidiaGpus, winTelemetry] = await Promise.all([
+    readWorkerStatus(dataDir).catch(() => ({ running: false, present: false })),
+    refreshService().catch(() => ({ running: false, installed: false })),
+    meshLocalHeadStatus(env).catch(() => ({ running: false })),
+    ollamaModels(env).catch(() => []),
+    detectNvidiaGpu().catch(() => []),
+    sampleWindowsTelemetry().catch(() => ({ processes: [], drives: [], gpus: [] })),
+    new Promise(resolve => setTimeout(resolve, 220))
+  ]);
+  const workerStatus = service?.worker || rawWorkerStatus;
+  const cpuEnd = sampleCpuTimes();
+
+  let totalDelta = 0;
+  let idleDelta = 0;
+  const perCorePercent = cpuEnd.map((endCore, index) => {
+    const startCore = cpuStart[index] || endCore;
+    const dTotal = Math.max(0, endCore.total - startCore.total);
+    const dIdle = Math.max(0, endCore.idle - startCore.idle);
+    totalDelta += dTotal;
+    idleDelta += dIdle;
+    if (dTotal <= 0) return 0;
+    return Math.round(((dTotal - dIdle) / dTotal) * 100);
+  });
+  const cpuPercent = totalDelta > 0 ? Math.round(((totalDelta - idleDelta) / totalDelta) * 100) : 0;
+
+  const ramTotalMb = Math.round(totalmem() / 1048576);
+  const ramFreeMb = Math.round(freemem() / 1048576);
+  const ramUsedMb = Math.max(0, ramTotalMb - ramFreeMb);
+  const ramPercent = ramTotalMb > 0 ? Math.round((ramUsedMb / ramTotalMb) * 100) : 0;
+
+  const share = readMeshShareConfig(dataDir, env);
+  const meshRuntime = meshRuntimeStatus(env);
+  const voiceRuntime = voiceRuntimeStatus(env);
+  const ggufModels = discoverLocalGgufModels(env);
+  const voiceModels = discoverLocalVoiceModels(env);
+  const serving = servingModelIds(env);
+  const recentLogs = readTail(join(dataDir, 'worker-service.log'), 40);
+  const totalSizeBytes =
+    ggufModels.reduce((sum, m) => sum + Number(m.sizeBytes || 0), 0) +
+    voiceModels.reduce((sum, m) => sum + Number(m.sizeBytes || 0), 0);
+
+  const osProcesses = (winTelemetry.processes || []).map(proc => {
+    const pname = String(proc.name || '');
+    const isRaconAi = /^(racon|llama|rpc-server|ollama|python|node)/i.test(pname);
+    return {
+      pid: Number(proc.pid || 0),
+      name: pname,
+      memoryMb: Number(proc.memoryMb || 0),
+      cpuSeconds: Number(proc.cpuSeconds || 0),
+      threads: Number(proc.threads || 0),
+      title: String(proc.title || ''),
+      isRaconAi
+    };
+  });
+
+  const memByPid = new Map(osProcesses.map(p => [p.pid, p.memoryMb]));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const workerUptime =
+    workerStatus.running && workerStatus.started_at
+      ? Math.max(0, nowSec - Number(workerStatus.started_at))
+      : null;
+
+  const workerPid = workerStatus.running && workerStatus.pid ? Number(workerStatus.pid) : null;
+  const headPid = head?.running && head?.pid ? Number(head.pid) : null;
+  const shellPid = process.ppid || process.pid;
+
+  const processes = [
+    {
+      id: 'desktop-shell',
+      name: 'RACoN Desktop UI',
+      category: 'Desktop',
+      status: 'running',
+      pid: shellPid,
+      memoryMb: memByPid.get(shellPid) ?? null,
+      detail: 'Desktop interface & local runtime bridge',
+      uptimeSeconds: null,
+      actionable: null
+    },
+    {
+      id: 'worker-service',
+      name: 'RACoN Worker Service',
+      category: 'Service',
+      status: service.running ? 'running' : service.installed ? 'stopped' : 'inactive',
+      pid: workerPid,
+      memoryMb: workerPid ? (memByPid.get(workerPid) ?? null) : null,
+      detail: service.running
+        ? `Serving ${serving.length ? serving.join(', ') : 'auto models'}`
+        : service.installed
+          ? 'Startup service paused'
+          : 'Startup service not installed',
+      uptimeSeconds: workerUptime,
+      actionable: 'worker'
+    },
+    {
+      id: 'mesh-head',
+      name: 'Mesh Head (llama-server)',
+      category: 'Network',
+      status: head?.running ? 'running' : 'inactive',
+      pid: headPid,
+      memoryMb: headPid ? (memByPid.get(headPid) ?? null) : null,
+      detail: head?.running
+        ? `${head.alias || head.modelId || 'mesh'} on port ${head.port || 8080}`
+        : 'No active distributed head session',
+      uptimeSeconds: null,
+      actionable: 'meshHead'
+    },
+    {
+      id: 'mesh-rpc',
+      name: 'Mesh Compute Share (rpc-server)',
+      category: 'Network',
+      status: share?.enabled ? 'running' : 'inactive',
+      pid: null,
+      memoryMb: null,
+      detail: share?.enabled ? share.endpoint || 'enabled' : 'Sharing disabled',
+      uptimeSeconds: null,
+      actionable: 'meshShare'
+    },
+    {
+      id: 'voice-runtime',
+      name: 'Voice Runtime (STT/TTS)',
+      category: 'Runtime',
+      status: voiceRuntime?.installed ? 'running' : 'inactive',
+      pid: null,
+      memoryMb: null,
+      detail: voiceRuntime?.installed
+        ? `${voiceModels.length} local voice model${voiceModels.length === 1 ? '' : 's'}`
+        : 'Not installed',
+      uptimeSeconds: null,
+      actionable: null
+    }
+  ];
+
+  const gpus = (nvidiaGpus.length ? nvidiaGpus : (winTelemetry.gpus || [])).filter(g => g && g.name);
+  const drives = (winTelemetry.drives || []).filter(d => d && d.name);
+
+  ok({
+    timestamp: Date.now(),
+    source: 'live',
+    system: {
+      hostname: hostname(),
+      os: `${platform()} ${release()}`,
+      arch: process.arch,
+      uptimeSeconds: Math.floor(uptime()),
+      cpuModel: String(cpuEnd[0]?.model || 'Unknown CPU').trim(),
+      cpuSpeedMhz: Number(cpuEnd[0]?.speed || 0),
+      cpuPercent,
+      perCorePercent,
+      ramTotalMb,
+      ramUsedMb,
+      ramFreeMb,
+      ramPercent,
+      nodeVersion: process.version
+    },
+    gpus,
+    drives,
+    osProcesses,
+    processes,
+    worker: workerStatus,
+    service,
+    mesh: {
+      shareEnabled: Boolean(share?.enabled),
+      endpoint: String(share?.endpoint || ''),
+      runtimeAvailable: Boolean(meshRuntime?.available),
+      head: head || { running: false }
+    },
+    voice: {
+      installed: Boolean(voiceRuntime?.installed),
+      modelsCount: voiceModels.length
+    },
+    models: {
+      serving,
+      gguf: ggufModels,
+      voice: voiceModels,
+      ollama: localOllama,
+      totalSizeBytes
+    },
+    recentLogs
+  });
+}
+
+async function actionEndProcess(_env, payload) {
+  const pid = Number(payload?.pid);
+  if (!Number.isInteger(pid) || pid <= 4) {
+    throw new Error('Cannot terminate critical system process.');
+  }
+  if (pid === process.pid || pid === process.ppid) {
+    throw new Error('Refusing to terminate the active RACoN Desktop process.');
+  }
+  if (process.platform === 'win32') {
+    const res = await runTool('taskkill.exe', ['/PID', String(pid), '/T', '/F'], 4000);
+    if (!res.ok) {
+      throw new Error(safe(res.stderr || res.stdout || `Could not terminate PID ${pid} (may require administrator rights).`));
+    }
+    ok({ ended: true, pid });
+    return;
+  }
+  process.kill(pid, 'SIGTERM');
+  ok({ ended: true, pid });
+}
+
 async function actionChat(env, payload) {
   const messages = Array.isArray(payload.messages)
     ? payload.messages
@@ -2163,6 +2479,8 @@ const handlers = {
   openUrl: actionOpenUrl,
   logout: actionLogout,
   logs: actionLogs,
+  taskManager: actionTaskManager,
+  endProcess: actionEndProcess,
   chat: actionChat,
   meshStatus: actionMeshStatus,
   meshShare: actionMeshShare,

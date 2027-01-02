@@ -1,4 +1,15 @@
-export type Page = "overview" | "chat" | "models" | "mesh" | "worker" | "voice" | "activity" | "settings";
+export type Page =
+  | "overview"
+  | "chat"
+  | "models"
+  | "mesh"
+  | "worker"
+  | "taskmanager"
+  | "voice"
+  | "activity"
+  | "updates"
+  | "profile"
+  | "settings";
 
 export interface HardwareInfo {
   cpu: string;
@@ -559,4 +570,85 @@ export interface MeshSessionStartResult {
   head: MeshHeadStatus;
   model: { alias: string; modelId: string; contextSize: number; threads: number };
   rpc: { endpoints: string[]; workerLayers: number; workerRatios: number[] };
+}
+
+export interface TaskManagerGpu {
+  name: string;
+  utilizationPercent: number | null;
+  memoryUsedMb: number | null;
+  memoryTotalMb: number | null;
+  temperatureC: number | null;
+}
+
+export interface TaskManagerDrive {
+  name: string;
+  label: string;
+  totalGb: number;
+  freeGb: number;
+  usedGb: number;
+  usedPercent: number;
+}
+
+export interface TaskManagerOsProcess {
+  pid: number;
+  name: string;
+  memoryMb: number;
+  cpuSeconds: number;
+  threads: number;
+  title: string;
+  isRaconAi: boolean;
+}
+
+export interface TaskManagerSnapshot {
+  timestamp: number;
+  source?: string;
+  system: {
+    hostname: string;
+    os: string;
+    arch: string;
+    uptimeSeconds: number;
+    cpuModel: string;
+    cpuSpeedMhz: number;
+    cpuPercent: number;
+    perCorePercent: number[];
+    ramTotalMb: number;
+    ramUsedMb: number;
+    ramFreeMb: number;
+    ramPercent: number;
+    nodeVersion: string;
+  };
+  gpus: TaskManagerGpu[];
+  drives: TaskManagerDrive[];
+  osProcesses: TaskManagerOsProcess[];
+  processes: Array<{
+    id: string;
+    name: string;
+    category: "Service" | "Runtime" | "Network" | "Desktop";
+    status: "running" | "stopped" | "inactive";
+    pid: number | null;
+    memoryMb?: number | null;
+    detail: string;
+    uptimeSeconds: number | null;
+    actionable?: "worker" | "meshHead" | "meshShare" | null;
+  }>;
+  worker: WorkerStatus;
+  service: ServiceStatus;
+  mesh: {
+    shareEnabled: boolean;
+    endpoint: string;
+    runtimeAvailable: boolean;
+    head: MeshHeadStatus;
+  };
+  voice: {
+    installed: boolean;
+    modelsCount: number;
+  };
+  models: {
+    serving: string[];
+    gguf: LocalModel[];
+    voice: VoiceModelInfo[];
+    ollama: string[];
+    totalSizeBytes: number;
+  };
+  recentLogs: string[];
 }

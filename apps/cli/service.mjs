@@ -269,10 +269,35 @@ export async function restartService() {
 export async function stopService() {
   const worker = await readWorkerStatus();
   if (worker.running && worker.pid) {
-    try { process.kill(Number(worker.pid)); } catch {}
-    try { process.kill(Number(worker.pid), 'SIGKILL'); } catch {}
+    const pid = Number(worker.pid);
+    try { process.kill(pid); } catch {}
+    const deadline = Date.now() + 1200;
+    let alive = true;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } catch {
+        alive = false;
+        break;
+      }
+    }
+    if (alive) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
   if (process.platform === 'win32') {
+    try {
+      if (worker.path && existsSync(worker.path)) {
+        const stoppedState = { ...worker, running: false, pid: 0, updated_at: Math.floor(Date.now() / 1000) };
+        delete stoppedState.path;
+        delete stoppedState.present;
+        writeFileSync(worker.path, `${JSON.stringify(stoppedState, null, 2)}\n`, 'utf8');
+      }
+    } catch {
+      /* best effort status cleanup */
+    }
     return worker.running
       ? { ok: true, message: 'Worker stopped.' }
       : { ok: true, message: 'Worker is not running.' };

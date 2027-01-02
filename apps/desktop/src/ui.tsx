@@ -56,6 +56,63 @@ export function StatusDot({ tone = "neutral" }: { tone?: "ok" | "warn" | "danger
   return <span className={`status-dot status-dot--${tone}`} aria-hidden="true" />;
 }
 
+export function HeartbeatWave({
+  active,
+  tone = active ? "ok" : "neutral",
+}: {
+  active: boolean;
+  tone?: "ok" | "warn" | "danger" | "neutral";
+}) {
+  const ecgPath =
+    "M1 8.5h7l2.1-5.5 3.1 10.5 2.7-7 1.9 2h8.2l2.1-5.5 3.1 10.5 2.7-7 1.9 2H47";
+  return (
+    <span
+      className={`hb-wave hb-wave--${tone}${active ? " is-beating" : ""}`}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 48 16" fill="none">
+        {active ? (
+          <>
+            <path className="hb-wave__track" d={ecgPath} />
+            <path className="hb-wave__pulse" d={ecgPath} />
+          </>
+        ) : (
+          <path className="hb-wave__flat" d="M1 8.5h46" />
+        )}
+      </svg>
+    </span>
+  );
+}
+
+export function WifiStatusIcon({
+  state,
+}: {
+  state: "connected" | "connecting" | "offline";
+}) {
+  return (
+    <span className={`wifi-icon wifi-icon--${state}`} aria-hidden="true">
+      <svg viewBox="0 0 20 16" fill="none">
+        <path
+          className="wifi-arc wifi-arc--3"
+          d="M2.2 5.6a11.2 11.2 0 0 1 15.6 0"
+        />
+        <path
+          className="wifi-arc wifi-arc--2"
+          d="M5 8.5a7.2 7.2 0 0 1 10 0"
+        />
+        <path
+          className="wifi-arc wifi-arc--1"
+          d="M7.8 11.3a3.3 3.3 0 0 1 4.4 0"
+        />
+        <circle className="wifi-dot" cx="10" cy="13.8" r="1.25" fill="currentColor" />
+        {state === "offline" ? (
+          <path className="wifi-slash" d="M3.5 14 16.5 2" />
+        ) : null}
+      </svg>
+    </span>
+  );
+}
+
 export function Panel({
   title,
   description,

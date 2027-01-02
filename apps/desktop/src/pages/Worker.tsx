@@ -1,9 +1,21 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowRight, Play, Power, RotateCcw, Square, Trash2, Waypoints } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  PauseCircle,
+  Play,
+  Power,
+  PowerOff,
+  RotateCcw,
+  ShieldCheck,
+  Square,
+  Trash2,
+  Waypoints,
+} from "lucide-react";
 import type { BootstrapData, Notify, Page } from "../types";
-import { serviceAction } from "../api";
-import { formatTimestamp } from "../api";
-import { Badge, Button, DataRow, EmptyState, Panel, StatusDot } from "../ui";
+import { formatTimestamp, serviceAction } from "../api";
+import { Badge, Button, CopyButton, DataRow, EmptyState, HeartbeatWave, Panel, StatusDot } from "../ui";
 
 interface WorkerProps {
   data: BootstrapData;
@@ -18,6 +30,44 @@ export function Worker({ data, refresh, notify, navigate }: WorkerProps) {
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const worker = data.worker.status;
   const service = data.service;
+  const platformLabel =
+    service.platform === "win32"
+      ? "Windows"
+      : service.platform === "darwin"
+        ? "macOS"
+        : service.platform === "linux"
+          ? "Linux"
+          : service.platform || "This PC";
+  const serviceState: "running" | "stopped" | "missing" = service.running
+    ? "running"
+    : service.installed
+      ? "stopped"
+      : "missing";
+  const serviceMeta =
+    serviceState === "running"
+      ? {
+          title: "Service is running",
+          subtitle: `Your worker is active right now and starts automatically when you sign in to ${platformLabel}.`,
+          pill: "Running",
+          tone: "ok" as const,
+          Icon: CheckCircle2,
+        }
+      : serviceState === "stopped"
+        ? {
+            title: "Service is stopped",
+            subtitle: `Auto-start is set up for ${platformLabel} sign-in, but the worker is paused right now.`,
+            pill: "Stopped",
+            tone: "warn" as const,
+            Icon: PauseCircle,
+          }
+        : {
+            title: "Auto-start is turned off",
+            subtitle: `Install the startup service so this ${platformLabel} PC runs your worker automatically at sign-in.`,
+            pill: "Not installed",
+            tone: "neutral" as const,
+            Icon: PowerOff,
+          };
+  const ServiceIcon = serviceMeta.Icon;
   const servicePathKeys =
     service.platform === "win32"
       ? ["dataDir", "script", "node", "log", "vbs", "startup"]
@@ -58,6 +108,214 @@ export function Worker({ data, refresh, notify, navigate }: WorkerProps) {
 
   return (
     <div className="two-column">
+      <div className="page-stack">
+        <Panel
+          title="Startup service"
+          description={`Runs the worker automatically at ${platformLabel} sign-in.`}
+          actions={
+            <span className={`svc-pill svc-pill--${serviceMeta.tone}`}>
+              <HeartbeatWave active={Boolean(service.running)} tone={serviceMeta.tone} />
+              <span>{serviceMeta.pill}</span>
+            </span>
+          }
+        >
+          <div className={`svc-hero svc-hero--${serviceMeta.tone}`} role="status" aria-live="polite">
+            <div className="svc-hero__top">
+              <div className="svc-hero__identity">
+                <div className={`svc-hero__icon svc-hero__icon--${serviceMeta.tone}`} aria-hidden="true">
+                  <ServiceIcon size={22} />
+                </div>
+                <div className="svc-hero__content">
+                  <div className="svc-hero__title">{serviceMeta.title}</div>
+                  <p className="svc-hero__subtitle">{serviceMeta.subtitle}</p>
+                </div>
+              </div>
+
+              <div className="svc-hero__controls">
+                {serviceState === "missing" ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<Power size={14} />}
+                    busy={busy === "install"}
+                    disabled={Boolean(busy)}
+                    onClick={() => runAction("install")}
+                  >
+                    Install &amp; enable
+                  </Button>
+                ) : serviceState === "stopped" ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<Play size={14} />}
+                      busy={busy === "start"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("start")}
+                    >
+                      Start
+                    </Button>
+                    <Button
+                      size="sm"
+                      icon={<RotateCcw size={14} />}
+                      busy={busy === "restart"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("restart")}
+                    >
+                      Restart
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon={<Trash2 size={14} />}
+                      busy={busy === "uninstall"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("uninstall")}
+                    >
+                      Uninstall
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      icon={<Square size={13} />}
+                      busy={busy === "stop"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("stop")}
+                    >
+                      Stop
+                    </Button>
+                    <Button
+                      size="sm"
+                      icon={<RotateCcw size={13} />}
+                      busy={busy === "restart"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("restart")}
+                    >
+                      Restart
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon={<Trash2 size={13} />}
+                      busy={busy === "uninstall"}
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction("uninstall")}
+                    >
+                      Uninstall
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="svc-tiles">
+              <div className={`svc-tile svc-tile--${service.installed ? "ok" : "neutral"}`}>
+                <span className="svc-tile__label">
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  Sign-in auto-start
+                </span>
+                <strong className="svc-tile__value">
+                  {service.installed ? "Enabled" : "Disabled"}
+                </strong>
+              </div>
+              <div className={`svc-tile svc-tile--${service.running ? "ok" : service.installed ? "warn" : "neutral"}`}>
+                <span className="svc-tile__label">
+                  <HeartbeatWave active={Boolean(service.running)} tone={service.running ? "ok" : service.installed ? "warn" : "neutral"} />
+                  Background process
+                </span>
+                <strong className="svc-tile__value">
+                  {service.running ? "Active now" : service.installed ? "Paused" : "Inactive"}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          {service.error ? (
+            <div className="inline-result inline-result--error" role="alert" style={{ marginBottom: 12 }}>
+              {service.error}
+            </div>
+          ) : null}
+
+          {confirmUninstall ? (
+            <div className="confirm-bar" role="alert" style={{ marginBottom: 12 }}>
+              <div className="confirm-bar__text">
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>Uninstall the startup service? The worker will stop and will not restart at sign-in.</span>
+              </div>
+              <div className="button-row">
+                <Button variant="danger" size="sm" busy={busy === "uninstall"} onClick={() => runAction("uninstall")}>
+                  Confirm uninstall
+                </Button>
+                <Button size="sm" variant="ghost" onClick={resetConfirm}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {result ? (
+            <div className={`inline-result ${result.ok ? "inline-result--ok" : "inline-result--error"}`} role="status" style={{ marginBottom: 12 }}>
+              {result.message}
+            </div>
+          ) : null}
+
+          <div className="svc-meta-box">
+            <div className="data-list">
+              <DataRow label="Detail" value={service.detail || service.error || "-"} />
+              <DataRow
+                label="Platform"
+                value={service.platform ? `${platformLabel} (${service.platform})` : "-"}
+                mono
+              />
+              <DataRow label="Script">
+                {service.script || data.paths.service.script ? (
+                  <div className="inline-copy">
+                    <code>{service.script || data.paths.service.script}</code>
+                    <CopyButton
+                      text={String(service.script || data.paths.service.script)}
+                      label=""
+                      className="copy-btn--icon"
+                    />
+                  </div>
+                ) : (
+                  <span className="muted">-</span>
+                )}
+              </DataRow>
+              <DataRow label="Log">
+                {service.log || data.paths.workerLog ? (
+                  <div className="inline-copy">
+                    <code>{service.log || data.paths.workerLog}</code>
+                    <CopyButton
+                      text={String(service.log || data.paths.workerLog)}
+                      label=""
+                      className="copy-btn--icon"
+                    />
+                  </div>
+                ) : (
+                  <span className="muted">-</span>
+                )}
+              </DataRow>
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title="Service paths" description="Where the startup launcher and logs live.">
+          <div className="path-list">
+            {Object.entries(data.paths.service || {})
+              .filter(([key, value]) => Boolean(value) && servicePathKeys.includes(key))
+              .map(([key, value]) => (
+                <div className="path-row" key={key}>
+                  <span className="path-row__key">{key}</span>
+                  <code>{String(value)}</code>
+                  <CopyButton text={String(value)} label="" className="copy-btn--icon" />
+                </div>
+              ))}
+          </div>
+        </Panel>
+      </div>
+
       <div className="page-stack">
         <Panel
           title="Worker status"
@@ -145,111 +403,6 @@ export function Worker({ data, refresh, notify, navigate }: WorkerProps) {
             <Button size="sm" variant="ghost" icon={<ArrowRight size={14} />} onClick={() => navigate("voice")}>
               Voice setup
             </Button>
-          </div>
-        </Panel>
-      </div>
-
-      <div className="page-stack">
-        <Panel
-          title="Startup service"
-          description="Runs the worker automatically at sign-in."
-          actions={
-            <Badge tone={service.running ? "ok" : service.installed ? "warn" : "neutral"}>
-              {service.running ? "Running" : service.installed ? "Stopped" : "Not installed"}
-            </Badge>
-          }
-        >
-          <div className="data-list">
-            <DataRow label="Installed">
-              <Badge tone={service.installed ? "ok" : "neutral"}>{service.installed ? "Yes" : "No"}</Badge>
-            </DataRow>
-            <DataRow label="Running">
-              <Badge tone={service.running ? "ok" : "neutral"}>{service.running ? "Yes" : "No"}</Badge>
-            </DataRow>
-            <DataRow label="Detail" value={service.detail || service.error || "-"} />
-            <DataRow label="Platform" value={service.platform || "-"} mono />
-            <DataRow label="Script" value={service.script || data.paths.service.script || "-"} mono />
-            <DataRow label="Log" value={service.log || data.paths.workerLog} mono />
-          </div>
-          <div className="button-row">
-            <Button
-              variant="primary"
-              icon={<Power size={14} />}
-              busy={busy === "install"}
-              disabled={Boolean(busy)}
-              onClick={() => runAction("install")}
-            >
-              Install
-            </Button>
-            <Button
-              icon={<Play size={14} />}
-              busy={busy === "start"}
-              disabled={Boolean(busy) || !service.installed}
-              onClick={() => runAction("start")}
-            >
-              Start
-            </Button>
-            <Button
-              icon={<Square size={14} />}
-              busy={busy === "stop"}
-              disabled={Boolean(busy) || !service.installed}
-              onClick={() => runAction("stop")}
-            >
-              Stop
-            </Button>
-            <Button
-              icon={<RotateCcw size={14} />}
-              busy={busy === "restart"}
-              disabled={Boolean(busy) || !service.installed}
-              onClick={() => runAction("restart")}
-            >
-              Restart
-            </Button>
-            <Button
-              variant="danger"
-              icon={<Trash2 size={14} />}
-              busy={busy === "uninstall"}
-              disabled={Boolean(busy) || !service.installed}
-              onClick={() => runAction("uninstall")}
-            >
-              Uninstall
-            </Button>
-          </div>
-
-          {confirmUninstall ? (
-            <div className="confirm-bar" role="alert">
-              <div className="confirm-bar__text">
-                <AlertTriangle size={16} aria-hidden="true" />
-                <span>Uninstall the startup service? The worker will stop and will not restart at sign-in.</span>
-              </div>
-              <div className="button-row">
-                <Button variant="danger" size="sm" busy={busy === "uninstall"} onClick={() => runAction("uninstall")}>
-                  Confirm uninstall
-                </Button>
-                <Button size="sm" variant="ghost" onClick={resetConfirm}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          {result ? (
-            <div className={`inline-result ${result.ok ? "inline-result--ok" : "inline-result--error"}`} role="status">
-              {result.message}
-            </div>
-          ) : null}
-        </Panel>
-
-        <Panel title="Service paths" description="Where the startup launcher and logs live.">
-          <div className="path-list">
-            {Object.entries(data.paths.service || {})
-              .filter(([key, value]) => Boolean(value) && servicePathKeys.includes(key))
-              .map(([key, value]) => (
-                <div className="path-row" key={key}>
-                  <span className="path-row__key">{key}</span>
-                  <code>{String(value)}</code>
-                </div>
-              ))}
           </div>
         </Panel>
       </div>

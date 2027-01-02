@@ -79,12 +79,14 @@ export function Overview({ data, refresh, notify, navigate }: OverviewProps) {
           <span className="stat__meta mono">{worker.node_id ? worker.node_id.slice(0, 18) : "no node identity"}</span>
         </button>
         <button type="button" className="stat" onClick={() => navigate("worker")}>
-          <span className="stat__label">Service</span>
+          <span className="stat__label">Startup service</span>
           <span className="stat__value">
             <StatusDot tone={service.running ? "ok" : service.installed ? "warn" : "neutral"} />
-            {service.running ? "Running" : service.installed ? "Installed" : "Not installed"}
+            {service.running ? "Running" : service.installed ? "Stopped" : "Not installed"}
           </span>
-          <span className="stat__meta">{service.detail || service.platform || "startup service"}</span>
+          <span className="stat__meta">
+            {service.installed ? "Sign-in auto-start enabled" : "Auto-start off"}
+          </span>
         </button>
         <button type="button" className="stat" onClick={() => navigate("models")}>
           <span className="stat__label">Models advertised</span>
