@@ -600,7 +600,7 @@ export default function App() {
             ref={profileTriggerRef}
             type="button"
             className={`rail-profile${profileMenuOpen || page === "profile" ? " is-active" : ""}`}
-            aria-label={signedIn ? `Profile: ${displayName}` : "Profiles"}
+            aria-label={signedIn ? `Profile: ${displayName}` : "Profile"}
             aria-expanded={profileMenuOpen}
             aria-haspopup="dialog"
             onClick={() => setProfileMenuOpen(open => !open)}
@@ -620,7 +620,7 @@ export default function App() {
             />
             {!profileMenuOpen ? (
               <span className="rail-speech-tip" role="tooltip">
-                {signedIn ? "Profiles" : "Sign in"}
+                Profile
               </span>
             ) : null}
           </button>
